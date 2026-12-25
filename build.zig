@@ -7,26 +7,201 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    // Optional local checkout roots for multi-repo development (before upstream
+    // PRs merge onto ra8-firmware / ra8-emulator dev branches).
+    const fw_root = b.option([]const u8, "fw-root", "Path to local bsikar/ra8-firmware checkout with libs/fw_os & libs/fw_drv_*");
+    const with_emu = b.option(bool, "with-emu", "Enable ra8-emulator CustomPart/BoardRegistry integration & MCP targets") orelse false;
+
+    const build_options = b.addOptions();
+    build_options.addOption(bool, "has_fw_libs", fw_root != null);
+    const opts_mod = build_options.createModule();
+
+    const test_step = b.step("test", "Run host unit and integration tests for ra8-ereader");
+
+    // Standalone tests (always available without external checkouts).
+    const standalone_roots = [_][]const u8{
+        "src/board/root.zig",
+        "src/apps/dap/root.zig",
+        "src/apps/camera/root.zig",
+        "src/apps/settings/root.zig",
+        "src/apps/launcher/root.zig",
+        "emu/ics/root.zig",
+        "emu/epd_panel.zig",
+    };
+    for (standalone_roots) |root_path| {
+        const mod = b.createModule(.{
+            .root_source_file = b.path(root_path),
+            .target = target,
+            .optimize = optimize,
+        });
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
+    }
+
+    // Wire reusable firmware libraries when -Dfw-root is provided.
+    var fw_os_mod: ?*std.Build.Module = null;
+    var fw_os_audio_mod: ?*std.Build.Module = null;
+    var fw_drv_audio_mod: ?*std.Build.Module = null;
+    var fw_drv_display_mod: ?*std.Build.Module = null;
+    var fw_drv_power_mod: ?*std.Build.Module = null;
+    var fw_drv_camera_mod: ?*std.Build.Module = null;
+
+    if (fw_root) |fw| {
+        const fw_rpc_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_rpc/src/fw_rpc.zig" }) },
+        });
+        const fw_audio_dsp_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/dsp/root.zig" }) },
+        });
+        fw_os_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os/src/fw_os.zig" }) },
+        });
+        fw_os_audio_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_audio/src/root.zig" }) },
+            .imports = &.{
+                .{ .name = "fw_rpc", .module = fw_rpc_mod },
+                .{ .name = "fw_audio_dsp", .module = fw_audio_dsp_mod },
+            },
+        });
+        fw_drv_audio_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_audio/src/root.zig" }) },
+        });
+        fw_drv_display_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_display/src/root.zig" }) },
+        });
+        fw_drv_power_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_power/src/root.zig" }) },
+        });
+        fw_drv_camera_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_camera/src/root.zig" }) },
+        });
+
+        // Reader app unit tests (depends on fw_os).
+        const reader_mod = b.createModule(.{
+            .root_source_file = b.path("src/apps/reader/root.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "fw_os", .module = fw_os_mod.? }},
+        });
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = reader_mod })).step);
+    }
+
     const cpu0_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "build_options", .module = opts_mod }},
     });
     const cpu1_mod = b.createModule(.{
         .root_source_file = b.path("src/cpu1_main.zig"),
         .target = target,
         .optimize = optimize,
-    });
-    const emu_mod = b.createModule(.{
-        .root_source_file = b.path("emu/mcp_main.zig"),
-        .target = target,
-        .optimize = optimize,
+        .imports = &.{.{ .name = "build_options", .module = opts_mod }},
     });
 
-    const test_step = b.step("test", "Run host unit tests for ra8-ereader");
-    for ([_]*std.Build.Module{ cpu0_mod, cpu1_mod, emu_mod }) |mod| {
-        const t = b.addTest(.{ .root_module = mod });
-        test_step.dependOn(&b.addRunArtifact(t).step);
+    if (fw_os_mod) |os_m| {
+        cpu0_mod.addImport("fw_os", os_m);
+        cpu0_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
+        cpu0_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
+        cpu0_mod.addImport("fw_drv_display", fw_drv_display_mod.?);
+        cpu0_mod.addImport("fw_drv_power", fw_drv_power_mod.?);
+        cpu0_mod.addImport("fw_drv_camera", fw_drv_camera_mod.?);
+
+        cpu1_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
+        cpu1_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
+    }
+
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cpu0_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cpu1_mod })).step);
+
+    // Freestanding Cortex-M85 (cpu0) & Cortex-M33 (cpu1) compile verification.
+    const m85_target = b.resolveTargetQuery(.{
+        .cpu_arch = .thumb,
+        .os_tag = .freestanding,
+        .abi = .eabihf,
+        .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_m85 },
+    });
+    const m33_target = b.resolveTargetQuery(.{
+        .cpu_arch = .thumb,
+        .os_tag = .freestanding,
+        .abi = .eabihf,
+        .cpu_model = .{ .explicit = &std.Target.arm.cpu.cortex_m33 },
+    });
+    const cpu0_m85_mod = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = m85_target,
+        .optimize = .ReleaseSmall,
+        .imports = &.{.{ .name = "build_options", .module = opts_mod }},
+    });
+    const cpu1_m33_mod = b.createModule(.{
+        .root_source_file = b.path("src/cpu1_main.zig"),
+        .target = m33_target,
+        .optimize = .ReleaseSmall,
+        .imports = &.{.{ .name = "build_options", .module = opts_mod }},
+    });
+    if (fw_os_mod) |os_m| {
+        cpu0_m85_mod.addImport("fw_os", os_m);
+        cpu0_m85_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_display", fw_drv_display_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_power", fw_drv_power_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_camera", fw_drv_camera_mod.?);
+
+        cpu1_m33_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
+        cpu1_m33_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
+    }
+    const cpu0_elf = b.addExecutable(.{
+        .name = "ra8_ereader_cpu0_m85.elf",
+        .root_module = cpu0_m85_mod,
+    });
+    cpu0_elf.entry = .{ .symbol_name = "_start" };
+    const cpu1_elf = b.addExecutable(.{
+        .name = "ra8_ereader_cpu1_m33.elf",
+        .root_module = cpu1_m33_mod,
+    });
+    cpu1_elf.entry = .{ .symbol_name = "_start" };
+    const fs_step = b.step("freestanding", "Build freestanding Cortex-M85 (cpu0) and Cortex-M33 (cpu1) ELFs");
+    fs_step.dependOn(&b.addInstallArtifact(cpu0_elf, .{}).step);
+    fs_step.dependOn(&b.addInstallArtifact(cpu1_elf, .{}).step);
+
+    // Optional custom ra8-emulator BoardRegistry / MCP wiring (use with Zig 0.17.0 --fork).
+    if (with_emu) {
+        const ra8_dep = b.lazyDependency("ra8_emulator", .{
+            .target = target,
+            .optimize = optimize,
+        });
+        if (ra8_dep) |dep| {
+            const ra8_mod = dep.module("ra8");
+            const emu_root_mod = b.createModule(.{
+                .root_source_file = b.path("emu/root.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "ra8", .module = ra8_mod }},
+            });
+            const mcp_mod = b.createModule(.{
+                .root_source_file = b.path("emu/mcp_main.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "ra8", .module = ra8_mod }},
+            });
+
+            const test_emu = b.step("test-emu", "Run custom ereader emulator board integration tests");
+            test_emu.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = emu_root_mod })).step);
+            test_emu.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mcp_mod })).step);
+
+            const mcp_exe = b.addExecutable(.{
+                .name = "ra8-ereader-mcp",
+                .root_module = mcp_mod,
+            });
+            b.installArtifact(mcp_exe);
+
+            const mcp_step = b.step("mcp", "Run ra8-ereader MCP server (stdio)");
+            mcp_step.dependOn(&b.addRunArtifact(mcp_exe).step);
+
+            const mcp_http_step = b.step("mcp-http", "Run ra8-ereader MCP server (--mcp-http)");
+            const run_mcp_http = b.addRunArtifact(mcp_exe);
+            run_mcp_http.addArg("--mcp-http");
+            mcp_http_step.dependOn(&run_mcp_http.step);
+        }
     }
 
     const fmt_check = b.addFmt(.{
