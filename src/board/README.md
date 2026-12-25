@@ -1,0 +1,66 @@
+# RA8P1 E-Reader Board Support Package (`src/board/`)
+
+Pure-Zig, zero-dependency, freestanding-compatible board support package for the
+Renesas `R7KA8P1KFLCAC#UC0` (`PLBG0289JA-A`, BGA289 12x12 mm) ereader and
+audiophile DAP board.
+
+Every ball, port, alternate function, IRQ channel, voltage domain, clock source,
+I2C bus/address, memory window, and open bringup TBD is derived 100% read-only
+from `bsikar/ra8-hardware`:
+- `specs/ra8p1_pinmux.json` (v1.1.0, `RA8HW-78`)
+- `specs/specialty_modules.json` (v1.1.0, `RA8HW-76`)
+- `specs/power_budget.json` (v1.0.0, `RA8HW-77`)
+
+## Layout
+
+- `root.zig` -- Public facade re-exporting all namespaces with a `comptime`
+  `validate.validateAll()` check so invalid tables fail compilation.
+- `mcu.zig` -- Part identity, 17x17 BGA289 `Ball` coordinate type, RA8P1
+  `PortId`, and `+3V3_MCU` / `+1V8_MIPI_HOST` / `+3V3_AON` voltage domains.
+- `dedicated.zig` -- All 90 non-GPIO power, ground, core-cap, DCDC inductor,
+  reset, USBHS PHY, and MIPI CSI-2 PHY balls.
+- `pinmux.zig` -- Complete 199-port pinmux table across all 17 subsystems with
+  ball, port, signal, alternate function, direction, pull, drive class, IRQ
+  channel (with deep-standby wake flag), and IO/external voltage domain.
+- `clocks.zig` -- 24 MHz main crystal, 32.768 kHz RTC sub-oscillator, dedicated
+  24 MHz `USB2512B` crystal, dual 45.1584/49.152 MHz audio master clock bank,
+  and RPi Cam 3 (`IMX708`) 24 MHz onboard XVCLK / 672 Mbps/lane CSI-2 budget.
+- `memory_map.zig` -- Reconciled RA8P1 CPU0 (Cortex-M85) / CPU1 (Cortex-M33)
+  MRAM, SRAM, TCM, 64 MiB 16-bit SDRAM (`IS42S16320F-6BLI` at `0x6800_0000`),
+  and 64 MiB Octal SPI NOR (`IS25LX512M-JHLE` on `OM_0_CS1` at `0x9000_0000`).
+- `i2c.zig` -- Complete 5-bus I2C registry (`I2C_PD_LOCAL`, `I2C_PWR`,
+  `I2C_SENS`, `IIC1_CAM`, `I2C_PDB_LOCAL`), 17 devices, power-gate isolators,
+  and `BQ25798` (`0x6B`) `I2Cr`/`I2Cw` proxy metadata through `TPS25751` (`0x20`).
+- `gpio.zig` -- Typed signal constants grouped by subsystem (`epd`, `touch`,
+  `frontlight`, `camera`, `audio`, `usb`, `power`, `microsd`, `radio`,
+  `buttons`, `nor`), including the Port 9 atomic `EPD_D0..D7` + `EPD_SPH` mask.
+- `power.zig` -- 2S battery safety envelope (`<= 3.0 A` continuous J201 cap),
+  thermal foldback limits (`50 C` / `55 C`), 1072x1448 Carta 1300 panel geometry,
+  and all 25 power rails with regulator MPNs and enable GPIO links.
+- `tbds.zig` -- Explicit registry of `open_for_sample_receipt` hardware gates,
+  silicon bringup TBDs, and locked Rev 1.1 deltas (such as RPi Cam 3 `IMX708`
+  `0x1A` + `DW9807` `0x0C` superseding `OV5640` `0x3C`).
+- `validate.zig` -- Compile-time and runtime invariant suite enforcing zero
+  duplicate balls/ports/signals/IRQs, zero overlap with dedicated PHY/power
+  balls, valid non-reserved 7-bit I2C addresses unique per bus, and memory-map
+  non-overlap.
+
+## Usage
+
+```zig
+const board = @import("board/root.zig");
+
+const pmic_addr = board.i2c.addr.tps651851; // 0x68 on I2C_PWR (gated by PERIPH_5V_EN)
+const sdram_base = board.memory_map.sdram.base; // 0x6800_0000 (64 MiB)
+const nor_base = board.memory_map.octal_nor.base; // 0x9000_0000 (OSPI0 CS1, 64 MiB)
+const mute_pin = board.gpio.audio.mute_relay_n.port; // P600 / P3
+```
+
+## Verification
+
+```sh
+zig fmt --check src/board
+zig test src/board/root.zig
+zig build-obj -target thumb-freestanding-eabihf -mcpu=cortex_m85 -O ReleaseSmall src/board/root.zig
+zig build-obj -target thumb-freestanding-eabihf -mcpu=cortex_m33 -O ReleaseSmall src/board/root.zig
+```
