@@ -24,6 +24,8 @@ pub const clock_tree_hw = @import("clock_tree_hw.zig");
 pub const sdram_ospi_init = @import("sdram_ospi_init.zig");
 pub const power_modes = @import("power_modes.zig");
 pub const dma_channels = @import("dma_channels.zig");
+pub const bsp_bindings = @import("bsp_bindings.zig");
+pub const board_selftest = @import("board_selftest.zig");
 pub const bringup = @import("bringup.zig");
 
 // Compile-time guarantee that every BSP table, IPC layout, partition contract,
@@ -57,5 +59,7 @@ test {
     _ = sdram_ospi_init;
     _ = power_modes;
     _ = dma_channels;
+    _ = bsp_bindings;
+    _ = board_selftest;
     _ = bringup;
 }

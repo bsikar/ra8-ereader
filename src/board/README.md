@@ -70,6 +70,14 @@ from `bsikar/ra8-hardware`:
 - `dma_channels.zig` -- Static zero-conflict DMAC0 (8 channels) and DTC0
   (11 vector slots) assignment table for EPD, SSI1 audio, OSPI0, SDHI0/1,
   Camera, SPI, I2C, UART, and GPT10 with `comptime validateAll()`.
+- `bsp_bindings.zig` -- Comptime hardware-trait adapters mapping
+  `hal_mmio.MmioBus` + `pinmux` + `dma_channels` to the exact `I2cBus`,
+  `GpioPin`, `Clock`, `PwmOut`, `UartBus`, and `RegBus` traits of
+  `fw_drv_{power,display,audio,camera,sensors,comms,rtc}` with `PCA9306`
+  isolator enforcement and `TPS25751S`->`BQ25798` 4CC proxy routing.
+- `board_selftest.zig` -- Non-destructive 7-check BSP boot selftest covering
+  clocks, SDRAM, OSPI0 JEDEC ID, `KILL#` latch, all 5 I2C buses, DMA/pinmux
+  contracts, and `NOINIT_CRASHLOG` readability.
 - `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
   with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero
