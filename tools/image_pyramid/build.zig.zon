@@ -5,7 +5,7 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         // Shared host-target selection (see tools/zig_build/macos_host.zig, RA8FW-330).
-        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/zig_build" },
+        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/host_ar" },
         // The JPEG encoder is Zig, so it is linked as an archive
         // rather than compiled from C sources here.
         .fw_jpeg = .{ .path = "../../../ra8-firmware/libs/codecs/fw_jpeg" },

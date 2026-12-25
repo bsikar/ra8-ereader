@@ -8,7 +8,7 @@
         .fw_imgdec = .{ .path = "../../../ra8-firmware/libs/codecs/fw_imgdec" },
         .fw_mem = .{ .path = "../../../ra8-firmware/libs/core/fw_mem" },
         .fw_fs = .{ .path = "../../../ra8-firmware/libs/core/fw_fs" },
-        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/zig_build" },
+        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/host_ar" },
     },
     .paths = .{
         "build.zig",
