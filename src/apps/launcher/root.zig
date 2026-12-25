@@ -11,12 +11,17 @@ pub const os_adapter = @import("os_adapter.zig");
 pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
 pub const ui_wiring = @import("ui_wiring.zig");
+pub const interaction = @import("interaction.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
 pub const OsLauncherBridge = drivers.OsLauncherBridge;
 pub const PersistenceBridge = ui_wiring.PersistenceBridge;
 pub const UiShell = ui_wiring.UiShell;
+pub const TouchController = interaction.TouchController;
+pub const HallCoverController = interaction.HallCoverController;
+pub const OrientationController = interaction.OrientationController;
+pub const ScreenAngle = interaction.ScreenAngle;
 
 pub const LauncherApp = app.LauncherApp;
 pub const Action = app.Action;

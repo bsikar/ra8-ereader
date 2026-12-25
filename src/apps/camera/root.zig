@@ -11,6 +11,7 @@ pub const os_adapter = @import("os_adapter.zig");
 pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
 pub const pipeline_wiring = @import("pipeline_wiring.zig");
+pub const interaction = @import("interaction.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -19,6 +20,9 @@ pub const ThermalBridge = drivers.ThermalBridge;
 pub const ViewfinderPipelineBridge = pipeline_wiring.ViewfinderPipelineBridge;
 pub const PersistenceBridge = pipeline_wiring.PersistenceBridge;
 pub const UiShell = pipeline_wiring.UiShell;
+pub const TouchController = interaction.TouchController;
+pub const PreviewZoom = interaction.PreviewZoom;
+pub const IspAeAdapter = interaction.IspAeAdapter;
 
 pub const CameraApp = app.CameraApp;
 pub const Screen = app.Screen;
