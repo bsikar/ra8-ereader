@@ -10,6 +10,10 @@ const epub_mod = @import("epub_adapter.zig");
 
 pub const MAX_ZIP_ENTRIES: usize = 128;
 pub const MAX_ENTRY_NAME_LEN: usize = 128;
+pub const MAX_UNCOMPRESSED_ENTRY_BYTES: u32 = 8 * 1024 * 1024;
+pub const MAX_COMPRESSION_RATIO: u64 = 100;
+pub const ZIP_BOMB_RATIO_THRESHOLD_BYTES: u32 = 64 * 1024;
+pub const MAX_DEFLATE_BLOCKS: usize = 4096;
 
 const EOCD_SIG: u32 = 0x0605_4b50;
 const CDH_SIG: u32 = 0x0201_4b50;
@@ -28,7 +32,27 @@ pub const ZipError = error{
     InvalidDeflateStream,
     InvalidHuffmanTree,
     InvalidBackReference,
+    ZipBombDetected,
+    UnsafePath,
 };
+
+/// Returns true iff `path` is a safe relative ZIP archive path (no empty path,
+/// no leading `/`, no `\`, no control/NUL bytes, and no `..` traversal segment).
+pub fn isSafeZipPath(path: []const u8) bool {
+    if (path.len == 0 or path[0] == '/') return false;
+    var seg_start: usize = 0;
+    for (path, 0..) |c, idx| {
+        if (c == '\\' or c == 0 or c < 0x20 or c == 0x7F) return false;
+        if (c == '/') {
+            const seg = path[seg_start..idx];
+            if (std.mem.eql(u8, seg, "..")) return false;
+            seg_start = idx + 1;
+        }
+    }
+    const tail = path[seg_start..];
+    if (std.mem.eql(u8, tail, "..")) return false;
+    return true;
+}
 
 pub const CompressionMethod = enum(u16) {
     stored = 0,
@@ -64,31 +88,12 @@ pub const ZipArchive = struct {
 
     /// Parses the ZIP End-of-Central-Directory and Central Directory headers.
     pub fn parse(data: []const u8) ZipError!ZipArchive {
-        if (data.len < 22) return error.TruncatedArchive;
-
-        const max_search: usize = @min(data.len, 22 + 65535);
-        const search_start: usize = data.len - max_search;
-        var eocd_pos: ?usize = null;
-
-        var pos: usize = data.len - 22;
-        while (true) {
-            if (readU32Le(data, pos) == EOCD_SIG) {
-                const comment_len = readU16Le(data, pos + 20);
-                if (pos + 22 + @as(usize, comment_len) == data.len) {
-                    eocd_pos = pos;
-                    break;
-                }
-            }
-            if (pos == search_start) break;
-            pos -= 1;
-        }
-
-        const eocd = eocd_pos orelse return error.InvalidArchive;
+        const eocd = try locateEocd(data);
         const total_entries: usize = readU16Le(data, eocd + 10);
         const cd_size: u32 = readU32Le(data, eocd + 12);
         const cd_offset: u32 = readU32Le(data, eocd + 16);
 
-        if (@as(u64, cd_offset) + @as(u64, cd_size) > eocd) {
+        if (@as(u64, cd_offset) + @as(u64, cd_size) > @as(u64, eocd)) {
             return error.TruncatedArchive;
         }
 
@@ -97,28 +102,32 @@ pub const ZipArchive = struct {
             .central_dir_size = cd_size,
         };
 
-        var cur: usize = cd_offset;
-        const cd_end: usize = @as(usize, cd_offset) + @as(usize, cd_size);
+        var cur: u64 = cd_offset;
+        const cd_end: u64 = @as(u64, cd_offset) + @as(u64, cd_size);
         var seen: usize = 0;
 
         while (cur < cd_end and seen < total_entries) : (seen += 1) {
             if (cur + 46 > cd_end) return error.TruncatedArchive;
-            if (readU32Le(data, cur) != CDH_SIG) return error.InvalidArchive;
+            const cur_idx: usize = @intCast(cur);
+            if (readU32Le(data, cur_idx) != CDH_SIG) return error.InvalidArchive;
 
-            const method_raw = readU16Le(data, cur + 10);
-            const crc = readU32Le(data, cur + 16);
-            const comp_sz = readU32Le(data, cur + 20);
-            const uncomp_sz = readU32Le(data, cur + 24);
-            const name_len = readU16Le(data, cur + 28);
-            const extra_len = readU16Le(data, cur + 30);
-            const comment_len = readU16Le(data, cur + 32);
-            const lfh_off = readU32Le(data, cur + 42);
+            const method_raw = readU16Le(data, cur_idx + 10);
+            const crc = readU32Le(data, cur_idx + 16);
+            const comp_sz = readU32Le(data, cur_idx + 20);
+            const uncomp_sz = readU32Le(data, cur_idx + 24);
+            const name_len: u64 = readU16Le(data, cur_idx + 28);
+            const extra_len: u64 = readU16Le(data, cur_idx + 30);
+            const comment_len: u64 = readU16Le(data, cur_idx + 32);
+            const lfh_off = readU32Le(data, cur_idx + 42);
 
-            const rec_end = cur + 46 + @as(usize, name_len) + @as(usize, extra_len) + @as(usize, comment_len);
+            const rec_end: u64 = cur + 46 + name_len + extra_len + comment_len;
             if (rec_end > cd_end) return error.TruncatedArchive;
 
-            const name_slice = data[cur + 46 .. cur + 46 + @as(usize, name_len)];
+            const name_start: usize = cur_idx + 46;
+            const name_slice = data[name_start .. name_start + @as(usize, @intCast(name_len))];
             cur = rec_end;
+
+            if (!isSafeZipPath(name_slice)) return error.UnsafePath;
 
             // Skip explicit directory records so bounded slot capacity stays available for files.
             if (name_slice.len > 0 and name_slice[name_slice.len - 1] == '/') continue;
@@ -162,17 +171,33 @@ pub const ZipArchive = struct {
         out_buf: []u8,
     ) ZipError![]const u8 {
         _ = self;
-        const lfh_off: usize = entry.local_header_offset;
-        if (lfh_off + 30 > archive_bytes.len) return error.TruncatedArchive;
-        if (readU32Le(archive_bytes, lfh_off) != LFH_SIG) return error.InvalidArchive;
+        if (entry.uncompressed_size > MAX_UNCOMPRESSED_ENTRY_BYTES) {
+            return error.ZipBombDetected;
+        }
+        if (entry.method == .deflate and entry.uncompressed_size > 0) {
+            if (entry.compressed_size == 0) return error.ZipBombDetected;
+            if (entry.uncompressed_size > ZIP_BOMB_RATIO_THRESHOLD_BYTES and
+                @as(u64, entry.uncompressed_size) > @as(u64, entry.compressed_size) * MAX_COMPRESSION_RATIO)
+            {
+                return error.ZipBombDetected;
+            }
+        }
 
-        const name_len: usize = readU16Le(archive_bytes, lfh_off + 26);
-        const extra_len: usize = readU16Le(archive_bytes, lfh_off + 28);
-        const data_start: usize = lfh_off + 30 + name_len + extra_len;
-        const comp_end: usize = data_start + @as(usize, entry.compressed_size);
-        if (comp_end > archive_bytes.len) return error.TruncatedArchive;
+        const archive_len: u64 = archive_bytes.len;
+        const lfh_off: u64 = entry.local_header_offset;
+        if (lfh_off + 30 > archive_len) return error.TruncatedArchive;
+        const lfh_idx: usize = @intCast(lfh_off);
+        if (readU32Le(archive_bytes, lfh_idx) != LFH_SIG) return error.InvalidArchive;
 
-        if (entry.uncompressed_size > out_buf.len) return error.OutputBufferTooSmall;
+        const name_len: u64 = readU16Le(archive_bytes, lfh_idx + 26);
+        const extra_len: u64 = readU16Le(archive_bytes, lfh_idx + 28);
+        const data_start_u64: u64 = lfh_off + 30 + name_len + extra_len;
+        const comp_end_u64: u64 = data_start_u64 + @as(u64, entry.compressed_size);
+        if (comp_end_u64 > archive_len) return error.TruncatedArchive;
+
+        if (@as(u64, entry.uncompressed_size) > @as(u64, out_buf.len)) return error.OutputBufferTooSmall;
+        const data_start: usize = @intCast(data_start_u64);
+        const comp_end: usize = @intCast(comp_end_u64);
         const payload = archive_bytes[data_start..comp_end];
 
         const out_len: usize = switch (entry.method) {
@@ -220,22 +245,24 @@ pub fn inspectCentralDir(data: []const u8) ZipError!CentralDirSummary {
     const total_entries: usize = readU16Le(data, eocd + 10);
     const cd_size: u32 = readU32Le(data, eocd + 12);
     const cd_offset: u32 = readU32Le(data, eocd + 16);
-    if (@as(u64, cd_offset) + @as(u64, cd_size) > eocd) return error.TruncatedArchive;
+    if (@as(u64, cd_offset) + @as(u64, cd_size) > @as(u64, eocd)) return error.TruncatedArchive;
 
-    var cur: usize = cd_offset;
-    const cd_end: usize = @as(usize, cd_offset) + @as(usize, cd_size);
+    var cur: u64 = cd_offset;
+    const cd_end: u64 = @as(u64, cd_offset) + @as(u64, cd_size);
     var seen: u32 = 0;
     var files: u32 = 0;
 
     while (cur < cd_end and seen < total_entries) : (seen += 1) {
         if (cur + 46 > cd_end) return error.TruncatedArchive;
-        if (readU32Le(data, cur) != CDH_SIG) return error.InvalidArchive;
-        const name_len: usize = readU16Le(data, cur + 28);
-        const extra_len: usize = readU16Le(data, cur + 30);
-        const comment_len: usize = readU16Le(data, cur + 32);
-        const rec_end = cur + 46 + name_len + extra_len + comment_len;
+        const cur_idx: usize = @intCast(cur);
+        if (readU32Le(data, cur_idx) != CDH_SIG) return error.InvalidArchive;
+        const name_len: u64 = readU16Le(data, cur_idx + 28);
+        const extra_len: u64 = readU16Le(data, cur_idx + 30);
+        const comment_len: u64 = readU16Le(data, cur_idx + 32);
+        const rec_end: u64 = cur + 46 + name_len + extra_len + comment_len;
         if (rec_end > cd_end) return error.TruncatedArchive;
-        const name_slice = data[cur + 46 .. cur + 46 + name_len];
+        const name_slice = data[cur_idx + 46 .. cur_idx + 46 + @as(usize, @intCast(name_len))];
+        if (!isSafeZipPath(name_slice)) return error.UnsafePath;
         if (name_slice.len == 0 or name_slice[name_slice.len - 1] != '/') files += 1;
         cur = rec_end;
     }
@@ -250,31 +277,33 @@ pub fn inspectCentralDir(data: []const u8) ZipError!CentralDirSummary {
 
 /// Scans the ZIP Central Directory in O(1) RAM to locate a single entry by exact path.
 pub fn findEntryStreaming(data: []const u8, target_name: []const u8) ZipError!ZipEntry {
+    if (!isSafeZipPath(target_name)) return error.UnsafePath;
     const eocd = try locateEocd(data);
     const total_entries: usize = readU16Le(data, eocd + 10);
     const cd_size: u32 = readU32Le(data, eocd + 12);
     const cd_offset: u32 = readU32Le(data, eocd + 16);
-    if (@as(u64, cd_offset) + @as(u64, cd_size) > eocd) return error.TruncatedArchive;
+    if (@as(u64, cd_offset) + @as(u64, cd_size) > @as(u64, eocd)) return error.TruncatedArchive;
 
-    var cur: usize = cd_offset;
-    const cd_end: usize = @as(usize, cd_offset) + @as(usize, cd_size);
+    var cur: u64 = cd_offset;
+    const cd_end: u64 = @as(u64, cd_offset) + @as(u64, cd_size);
     var seen: usize = 0;
     while (cur < cd_end and seen < total_entries) : (seen += 1) {
         if (cur + 46 > cd_end) return error.TruncatedArchive;
-        if (readU32Le(data, cur) != CDH_SIG) return error.InvalidArchive;
+        const cur_idx: usize = @intCast(cur);
+        if (readU32Le(data, cur_idx) != CDH_SIG) return error.InvalidArchive;
 
-        const method_raw = readU16Le(data, cur + 10);
-        const crc = readU32Le(data, cur + 16);
-        const comp_sz = readU32Le(data, cur + 20);
-        const uncomp_sz = readU32Le(data, cur + 24);
-        const name_len: usize = readU16Le(data, cur + 28);
-        const extra_len: usize = readU16Le(data, cur + 30);
-        const comment_len: usize = readU16Le(data, cur + 32);
-        const lfh_off = readU32Le(data, cur + 42);
-        const rec_end = cur + 46 + name_len + extra_len + comment_len;
+        const method_raw = readU16Le(data, cur_idx + 10);
+        const crc = readU32Le(data, cur_idx + 16);
+        const comp_sz = readU32Le(data, cur_idx + 20);
+        const uncomp_sz = readU32Le(data, cur_idx + 24);
+        const name_len: u64 = readU16Le(data, cur_idx + 28);
+        const extra_len: u64 = readU16Le(data, cur_idx + 30);
+        const comment_len: u64 = readU16Le(data, cur_idx + 32);
+        const lfh_off = readU32Le(data, cur_idx + 42);
+        const rec_end: u64 = cur + 46 + name_len + extra_len + comment_len;
         if (rec_end > cd_end) return error.TruncatedArchive;
 
-        const name_slice = data[cur + 46 .. cur + 46 + name_len];
+        const name_slice = data[cur_idx + 46 .. cur_idx + 46 + @as(usize, @intCast(name_len))];
         if (std.mem.eql(u8, name_slice, target_name)) {
             var entry = ZipEntry{
                 .method = @fromBackingInt(@intCast(method_raw)),
@@ -320,39 +349,46 @@ fn locateEocd(data: []const u8) ZipError!usize {
     return error.InvalidArchive;
 }
 
-/// Extracts the OPF `full-path` from EPUB `META-INF/container.xml`.
+/// Extracts the OPF `full-path` from EPUB `META-INF/container.xml`, rejecting traversal paths.
 pub fn extractContainerRootfile(container_xml: []const u8) ?[]const u8 {
     const key = "full-path=\"";
     if (std.mem.indexOf(u8, container_xml, key)) |pos| {
         const s = pos + key.len;
         const e = std.mem.indexOfScalar(u8, container_xml[s..], '"') orelse return null;
-        return container_xml[s .. s + e];
+        const candidate = container_xml[s .. s + e];
+        return if (isSafeZipPath(candidate)) candidate else null;
     }
     const key_sq = "full-path='";
     if (std.mem.indexOf(u8, container_xml, key_sq)) |pos| {
         const s = pos + key_sq.len;
         const e = std.mem.indexOfScalar(u8, container_xml[s..], '\'') orelse return null;
-        return container_xml[s .. s + e];
+        const candidate = container_xml[s .. s + e];
+        return if (isSafeZipPath(candidate)) candidate else null;
     }
     return null;
 }
 
 /// Joins an OPF directory prefix (e.g. `epub/content.opf` -> `epub/`) with a relative href.
 pub fn resolveOpfHref(opf_path: []const u8, href: []const u8, out: []u8) ?[]const u8 {
+    if (!isSafeZipPath(href)) return null;
     const dir_end: usize = if (std.mem.lastIndexOfScalar(u8, opf_path, '/')) |slash| slash + 1 else 0;
     const prefix = opf_path[0..dir_end];
     if (prefix.len + href.len > out.len) return null;
     @memcpy(out[0..prefix.len], prefix);
     @memcpy(out[prefix.len .. prefix.len + href.len], href);
-    return out[0 .. prefix.len + href.len];
+    const joined = out[0 .. prefix.len + href.len];
+    return if (isSafeZipPath(joined)) joined else null;
 }
 
 /// Pure-Zig zero-heap RFC 1951 raw DEFLATE decompressor.
 pub fn inflateRaw(src: []const u8, out: []u8) ZipError!usize {
     var br = BitReader{ .src = src };
     var out_pos: usize = 0;
+    var block_count: usize = 0;
 
     while (true) {
+        block_count += 1;
+        if (block_count > MAX_DEFLATE_BLOCKS) return error.ZipBombDetected;
         const bfinal = try br.readBits(1);
         const btype = try br.readBits(2);
 
@@ -445,26 +481,26 @@ pub fn inflateRaw(src: []const u8, out: []u8) ZipError!usize {
 const BitReader = struct {
     src: []const u8,
     byte_pos: usize = 0,
-    bit_buf: u32 = 0,
-    bit_count: u5 = 0,
+    bit_buf: u64 = 0,
+    bit_count: u6 = 0,
 
     fn readBits(self: *BitReader, count: u5) ZipError!u32 {
         if (count == 0) return 0;
         while (self.bit_count < count) {
             if (self.byte_pos >= self.src.len) return error.InvalidDeflateStream;
-            self.bit_buf |= @as(u32, self.src[self.byte_pos]) << self.bit_count;
+            self.bit_buf |= @as(u64, self.src[self.byte_pos]) << self.bit_count;
             self.byte_pos += 1;
             self.bit_count += 8;
         }
-        const mask: u32 = (@as(u32, 1) << count) - 1;
-        const val = self.bit_buf & mask;
+        const mask: u64 = (@as(u64, 1) << count) - 1;
+        const val: u32 = @intCast(self.bit_buf & mask);
         self.bit_buf >>= count;
         self.bit_count -= count;
         return val;
     }
 
     fn alignToByte(self: *BitReader) void {
-        const drop: u5 = self.bit_count & 7;
+        const drop: u6 = self.bit_count & 7;
         if (drop > 0) {
             self.bit_buf >>= drop;
             self.bit_count -= drop;

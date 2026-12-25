@@ -95,6 +95,11 @@ pub const InBookSearch = struct {
             const b = chapter_bytes[i];
 
             if (self.options.strip_html and b == '<') {
+                if (std.mem.startsWith(u8, chapter_bytes[i..], "<!--")) {
+                    const close_rel = std.mem.indexOf(u8, chapter_bytes[i + 4 ..], "-->") orelse break;
+                    i = i + 4 + close_rel + 3;
+                    continue;
+                }
                 const gt = std.mem.indexOfScalar(u8, chapter_bytes[i..], '>') orelse break;
                 const tag = chapter_bytes[i .. i + gt + 1];
                 if (isSkipOpen(tag)) {
@@ -231,8 +236,10 @@ fn pushRing(bytes: []u8, offsets: []u32, len: *usize, b: u8, off: u32) void {
 }
 
 fn buildSnippet(src: []const u8, match_off: u32, match_len: usize, strip_html: bool, hit: *InBookHit) void {
+    if (match_off >= src.len) return;
     const start_scan: usize = if (match_off > 32) @as(usize, match_off) - 32 else 0;
-    const end_scan: usize = @min(@as(usize, match_off) + match_len + 56, src.len);
+    const end_u64: u64 = @as(u64, match_off) + @as(u64, match_len) + 56;
+    const end_scan: usize = @intCast(@min(end_u64, @as(u64, src.len)));
     var out_i: usize = 0;
     var last_space = true;
     var match_marked = false;

@@ -264,13 +264,15 @@ pub const CbzAdapter = struct {
         const w_pm: u16 = @intCast(std.math.clamp((1000 * 100) / scale, 10, 1000));
         const h_pm: u16 = @intCast(std.math.clamp((1000 * 100) / scale, 10, 1000));
 
-        const scaled_w: u32 = @max((@as(u32, viewport_w) * scale) / 100, 1);
-        const scaled_h: u32 = @max((@as(u32, viewport_h) * scale) / 100, 1);
-        const px: u32 = @intCast(@max(zoom.pan_x, 0));
-        const py: u32 = @intCast(@max(zoom.pan_y, 0));
+        const scaled_w: u64 = @max((@as(u64, viewport_w) * scale) / 100, 1);
+        const scaled_h: u64 = @max((@as(u64, viewport_h) * scale) / 100, 1);
+        const px: u64 = @intCast(@max(zoom.pan_x, 0));
+        const py: u64 = @intCast(@max(zoom.pan_y, 0));
 
-        const x_pm: u16 = @min(@as(u16, @intCast((px * 1000) / scaled_w)), 1000 - w_pm);
-        const y_pm: u16 = @min(@as(u16, @intCast((py * 1000) / scaled_h)), 1000 - h_pm);
+        const max_x: u64 = 1000 - w_pm;
+        const max_y: u64 = 1000 - h_pm;
+        const x_pm: u16 = @intCast(@min((px * 1000) / scaled_w, max_x));
+        const y_pm: u16 = @intCast(@min((py * 1000) / scaled_h, max_y));
         return .{ .x_pm = x_pm, .y_pm = y_pm, .w_pm = w_pm, .h_pm = h_pm };
     }
 
@@ -318,9 +320,8 @@ fn naturalCompare(a: []const u8, b: []const u8) std.math.Order {
             while (ia < a.len and std.ascii.isDigit(a[ia])) : (ia += 1) {}
             const sb = ib;
             while (ib < b.len and std.ascii.isDigit(b[ib])) : (ib += 1) {}
-            const na = std.fmt.parseInt(u64, a[sa..ia], 10) catch 0;
-            const nb = std.fmt.parseInt(u64, b[sb..ib], 10) catch 0;
-            if (na != nb) return std.math.order(na, nb);
+            const ord = compareDigitRuns(a[sa..ia], b[sb..ib]);
+            if (ord != .eq) return ord;
             continue;
         }
         const ca = std.ascii.toLower(a[ia]);
@@ -330,6 +331,13 @@ fn naturalCompare(a: []const u8, b: []const u8) std.math.Order {
         ib += 1;
     }
     return std.math.order(a.len, b.len);
+}
+
+fn compareDigitRuns(a: []const u8, b: []const u8) std.math.Order {
+    const ta = std.mem.trimStart(u8, a, "0");
+    const tb = std.mem.trimStart(u8, b, "0");
+    if (ta.len != tb.len) return std.math.order(ta.len, tb.len);
+    return std.mem.order(u8, ta, tb);
 }
 
 test "CBZ natural sorting, RTL dual-page spread pairing, and landscape solo handling" {

@@ -28,6 +28,7 @@ First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs
 | `comms_sensors_bridge.zig` | Comptime bridges for `fw_drv_comms` (`HttpClient` OPDS/KOSync + `SdhiBlockDevice` hot-eject) and `fw_drv_sensors` (`TT21100` gestures + `LIS2DTW12` 0/90/180/270 deg orientation). |
 | `storage_sync_bridge.zig` | Comptime bridges for `fw_drv_comms.fat32` (`/books/` directory walk -> `catalog_scanner` -> `LibraryShelf`), `fw_drv_display.{bitmap_font,transitions}` (4-bpp AA typography, icons, `DU` strip page turns, `GC16` anti-ghost clear), and `fw_drv_rtc.calendar` (UTC/local DST timestamps for bookmarks & reading stats). |
 | `sync_security_bridge.zig` | Comptime bridges for `fw_os_sync` (`SyncQueue` offline turn coalescing, `LamportClock` + `mergeAnnotations` union, `SyncScheduler` battery/thermal/DSD512 gate, `CatalogBrowser`/`DownloadQueue`, and `BundleWriter`/`BundleReader` `'FBK1'` secret-excluding backup/restore), `fw_os_security` (`EncryptedSecretStore` at-rest KOSync/OPDS credentials + fail-closed `TlsPinTable` SPKI pinning), and `fw_os_diagnostics` (`FlightRecorder` structured telemetry). |
+| `epub_fuzz.zig` | Adversarial ZIP/EPUB/OPF/NCX/XHTML/OPDS/JSON hardening helpers (`HardeningPolicy`, `auditZipArchive`, `validateEntryLimits`) and deterministic fuzz/regression test suite covering zip-bombs, 32-bit offset wraparounds, Zip-Slip traversal, DEFLATE block floods, XML nesting DoS, and real-EPUB corpus mutation fuzzing. |
 | `root.zig` | Package facade re-exporting all sub-modules and `ReaderApp`. |
 
 ## Testing

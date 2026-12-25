@@ -25,6 +25,7 @@ pub const os_wiring = @import("os_wiring.zig");
 pub const comms_sensors_bridge = @import("comms_sensors_bridge.zig");
 pub const storage_sync_bridge = @import("storage_sync_bridge.zig");
 pub const sync_security_bridge = @import("sync_security_bridge.zig");
+pub const epub_fuzz = @import("epub_fuzz.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
 pub const FontFamily = settings.FontFamily;
@@ -76,6 +77,8 @@ pub const SecurityBridge = sync_security_bridge.SecurityBridge;
 pub const DiagnosticsBridge = sync_security_bridge.DiagnosticsBridge;
 pub const encodeFbk1Backup = sync_security_bridge.encodeFbk1Backup;
 pub const decodeFbk1Backup = sync_security_bridge.decodeFbk1Backup;
+pub const HardeningPolicy = epub_fuzz.HardeningPolicy;
+pub const auditZipArchive = epub_fuzz.auditZipArchive;
 
 test {
     _ = settings;
@@ -100,4 +103,5 @@ test {
     _ = comms_sensors_bridge;
     _ = storage_sync_bridge;
     _ = sync_security_bridge;
+    _ = epub_fuzz;
 }

@@ -83,10 +83,12 @@ pub fn importJson(json: []const u8, mgr: *AnnotationManager) ExportError!ImportR
     const book_id = parseJsonU32(trimmed, "book_id") orelse return error.InvalidJson;
     var report = ImportReport{ .book_id = book_id };
 
-    if (extractJsonArray(trimmed, "bookmarks")) |bm_arr| {
+    if (try extractJsonArray(trimmed, "bookmarks")) |bm_arr| {
         var cur: usize = 0;
         while (nextJsonObject(bm_arr, &cur)) |obj| {
-            const ch: u16 = @intCast(parseJsonU32(obj, "ch") orelse return error.InvalidJson);
+            const ch_u32 = parseJsonU32(obj, "ch") orelse return error.InvalidJson;
+            if (ch_u32 > std.math.maxInt(u16)) return error.InvalidJson;
+            const ch: u16 = @intCast(ch_u32);
             const pg: u32 = parseJsonU32(obj, "page") orelse return error.InvalidJson;
             const ts: u64 = parseJsonU64(obj, "ts") orelse 0;
             const raw_lbl = extractJsonStringRaw(obj, "label") orelse "";
@@ -98,10 +100,12 @@ pub fn importJson(json: []const u8, mgr: *AnnotationManager) ExportError!ImportR
         if (!isOnlyWhitespaceAndCommas(bm_arr[cur..])) return error.InvalidJson;
     }
 
-    if (extractJsonArray(trimmed, "highlights")) |hl_arr| {
+    if (try extractJsonArray(trimmed, "highlights")) |hl_arr| {
         var cur: usize = 0;
         while (nextJsonObject(hl_arr, &cur)) |obj| {
-            const ch: u16 = @intCast(parseJsonU32(obj, "ch") orelse return error.InvalidJson);
+            const ch_u32 = parseJsonU32(obj, "ch") orelse return error.InvalidJson;
+            if (ch_u32 > std.math.maxInt(u16)) return error.InvalidJson;
+            const ch: u16 = @intCast(ch_u32);
             const pg: u32 = parseJsonU32(obj, "page") orelse return error.InvalidJson;
             const start_off: u32 = parseJsonU32(obj, "start") orelse 0;
             const end_off: u32 = parseJsonU32(obj, "end") orelse 0;
@@ -322,12 +326,12 @@ fn unescapeJsonString(raw: []const u8, out: []u8) ExportError![]const u8 {
     return out[0..utf8SafeLen(out[0..out_i])];
 }
 
-fn extractJsonArray(json: []const u8, comptime key: []const u8) ?[]const u8 {
+fn extractJsonArray(json: []const u8, comptime key: []const u8) ExportError!?[]const u8 {
     const pat = "\"" ++ key ++ "\"";
     var pos = std.mem.indexOf(u8, json, pat) orelse return null;
     pos += pat.len;
     while (pos < json.len and (json[pos] == ' ' or json[pos] == '\t' or json[pos] == ':')) : (pos += 1) {}
-    if (pos >= json.len or json[pos] != '[') return null;
+    if (pos >= json.len or json[pos] != '[') return error.InvalidJson;
     const start = pos + 1;
     var depth: usize = 1;
     var in_str = false;
@@ -351,7 +355,7 @@ fn extractJsonArray(json: []const u8, comptime key: []const u8) ?[]const u8 {
             else => {},
         }
     }
-    return null;
+    return error.InvalidJson;
 }
 
 fn nextJsonObject(arr: []const u8, cursor: *usize) ?[]const u8 {

@@ -485,11 +485,25 @@ fn copyJsonUnescapedUtf8(dst: []u8, src: []const u8) ProtocolError!u8 {
 fn extractXmlTag(xml: []const u8, comptime tag: []const u8) ?[]const u8 {
     const open = "<" ++ tag;
     const close = "</" ++ tag ++ ">";
-    const start = std.mem.indexOf(u8, xml, open) orelse return null;
-    const gt = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return null;
-    const body = start + gt + 1;
-    const end = std.mem.indexOf(u8, xml[body..], close) orelse return null;
-    return std.mem.trim(u8, xml[body .. body + end], " \t\r\n");
+    var cur: usize = 0;
+    while (cur < xml.len) {
+        const rel = std.mem.indexOf(u8, xml[cur..], open) orelse return null;
+        const start = cur + rel;
+        const after = start + open.len;
+        if (after >= xml.len or (xml[after] != '>' and xml[after] != '/' and xml[after] != ' ' and xml[after] != '\t' and xml[after] != '\r' and xml[after] != '\n')) {
+            cur = after;
+            continue;
+        }
+        const gt = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return null;
+        if (gt > 0 and xml[start + gt - 1] == '/') {
+            cur = start + gt + 1;
+            continue;
+        }
+        const body = start + gt + 1;
+        const end = std.mem.indexOf(u8, xml[body..], close) orelse return null;
+        return std.mem.trim(u8, xml[body .. body + end], " \t\r\n");
+    }
+    return null;
 }
 
 fn extractXmlAttr(tag: []const u8, comptime attr: []const u8) ?[]const u8 {

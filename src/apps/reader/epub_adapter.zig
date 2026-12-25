@@ -20,6 +20,8 @@ pub const MAX_LINE_BYTES: usize = 128;
 pub const MAX_ID_LEN: usize = 48;
 pub const MAX_HREF_LEN: usize = 96;
 pub const MAX_META_LEN: usize = 96;
+pub const MAX_XML_NESTING_DEPTH: usize = 64;
+const MAX_NCX_LOOKAHEAD: usize = 4096;
 
 pub const EpubError = error{
     InvalidOpf,
@@ -391,14 +393,17 @@ pub fn parseNcx(xml: []const u8, out_toc: []TocNavPoint) EpubError!usize {
             continue;
         }
         if (std.mem.startsWith(u8, tag, "<navPoint") and (tag.len > 9 and isTagDelimiter(tag[9]))) {
+            if (depth >= MAX_XML_NESTING_DEPTH) return error.MalformedTag;
             const cur_depth: u8 = @intCast(@min(depth, 3));
             depth += 1;
             if (count >= out_toc.len) continue;
 
-            // Search ahead to the next <navPoint or </navPoint for this node's label & content.
-            const next_open = std.mem.indexOf(u8, xml[cursor..], "<navPoint") orelse (xml.len - cursor);
-            const next_close = std.mem.indexOf(u8, xml[cursor..], "</navPoint") orelse (xml.len - cursor);
-            const span = xml[cursor .. cursor + @min(next_open, next_close)];
+            // Search ahead within bounded window to prevent O(N^2) DoS on unclosed navPoints.
+            const look_len = @min(xml.len - cursor, MAX_NCX_LOOKAHEAD);
+            const look_win = xml[cursor .. cursor + look_len];
+            const next_open = std.mem.indexOf(u8, look_win, "<navPoint") orelse look_len;
+            const next_close = std.mem.indexOf(u8, look_win, "</navPoint") orelse look_len;
+            const span = look_win[0..@min(next_open, next_close)];
 
             var pt = TocNavPoint{ .depth = cur_depth };
             if (extractTagDecoded(span, "text")) |lbl| {
@@ -438,7 +443,8 @@ pub fn decodeEntity(body: []const u8, out: []u8) usize {
         else
             std.fmt.parseInt(u21, body[1..], 10) catch null;
         if (cp_opt) |cp| {
-            if (cp == 0 or !std.unicode.utf8ValidCodepoint(cp)) return 0;
+            if (cp == 0 or cp == 0x7F or (cp < 0x20 and cp != '\t' and cp != '\n' and cp != '\r')) return 0;
+            if (!std.unicode.utf8ValidCodepoint(cp)) return 0;
             const needed = std.unicode.utf8CodepointSequenceLength(cp) catch return 0;
             if (needed > out.len) return 0;
             return std.unicode.utf8Encode(cp, out) catch 0;
@@ -466,12 +472,22 @@ pub fn streamReflowXhtml(
     while (i < xhtml.len) {
         const b = xhtml[i];
         if (b == '<') {
+            if (std.mem.startsWith(u8, xhtml[i..], "<!--")) {
+                const close_rel = std.mem.indexOf(u8, xhtml[i + 4 ..], "-->") orelse break;
+                i = i + 4 + close_rel + 3;
+                continue;
+            }
+            if (std.mem.startsWith(u8, xhtml[i..], "<![CDATA[")) {
+                const close_rel = std.mem.indexOf(u8, xhtml[i + 9 ..], "]]>") orelse break;
+                i = i + 9 + close_rel + 3;
+                continue;
+            }
             const gt_rel = std.mem.indexOfScalar(u8, xhtml[i..], '>') orelse break;
             const tag = xhtml[i .. i + gt_rel + 1];
             const tag_end: u32 = @intCast(i + gt_rel + 1);
 
             if (isSkippedContainerOpen(tag)) {
-                skip_depth += 1;
+                if (skip_depth < MAX_XML_NESTING_DEPTH) skip_depth += 1;
             } else if (isSkippedContainerClose(tag)) {
                 if (skip_depth > 0) skip_depth -= 1;
             } else if (skip_depth == 0 and isBlockBreakTag(tag)) {
@@ -586,6 +602,7 @@ pub fn extractPageLines(
     const span = page_index_table.pages[page_index];
     const start: usize = @min(span.start_byte, xhtml.len);
     const end: usize = @min(span.end_byte, xhtml.len);
+    if (start >= end) return 0;
 
     const Collector = struct {
         out: []ReflowLine,
@@ -696,16 +713,28 @@ fn stripFragment(href: []const u8) []const u8 {
 
 fn extractAttr(tag: []const u8, comptime attr_name: []const u8) ?[]const u8 {
     const dq = attr_name ++ "=\"";
-    if (std.mem.indexOf(u8, tag, dq)) |pos| {
-        const s = pos + dq.len;
-        const e = std.mem.indexOfScalar(u8, tag[s..], '"') orelse return null;
-        return tag[s .. s + e];
+    var cur: usize = 0;
+    while (cur < tag.len) {
+        const rel = std.mem.indexOf(u8, tag[cur..], dq) orelse break;
+        const pos = cur + rel;
+        if (pos == 0 or isAsciiSpace(tag[pos - 1])) {
+            const s = pos + dq.len;
+            const e = std.mem.indexOfScalar(u8, tag[s..], '"') orelse return null;
+            return tag[s .. s + e];
+        }
+        cur = pos + 1;
     }
     const sq = attr_name ++ "='";
-    if (std.mem.indexOf(u8, tag, sq)) |pos| {
-        const s = pos + sq.len;
-        const e = std.mem.indexOfScalar(u8, tag[s..], '\'') orelse return null;
-        return tag[s .. s + e];
+    cur = 0;
+    while (cur < tag.len) {
+        const rel = std.mem.indexOf(u8, tag[cur..], sq) orelse break;
+        const pos = cur + rel;
+        if (pos == 0 or isAsciiSpace(tag[pos - 1])) {
+            const s = pos + sq.len;
+            const e = std.mem.indexOfScalar(u8, tag[s..], '\'') orelse return null;
+            return tag[s .. s + e];
+        }
+        cur = pos + 1;
     }
     return null;
 }
