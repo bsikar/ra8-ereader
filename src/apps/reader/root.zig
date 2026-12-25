@@ -14,6 +14,9 @@ pub const render = @import("render.zig");
 pub const epub_adapter = @import("epub_adapter.zig");
 pub const cbz_adapter = @import("cbz_adapter.zig");
 pub const sync_protocol = @import("sync_protocol.zig");
+pub const zip_reader = @import("zip_reader.zig");
+pub const search = @import("search.zig");
+pub const dict_popup = @import("dict_popup.zig");
 pub const app = @import("app.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
@@ -42,6 +45,12 @@ pub const SpreadMode = cbz_adapter.SpreadMode;
 pub const OpdsFeed = sync_protocol.OpdsFeed;
 pub const KosyncPayload = sync_protocol.KosyncPayload;
 pub const LanDropReceiver = sync_protocol.LanDropReceiver;
+pub const ZipArchive = zip_reader.ZipArchive;
+pub const ZipEntry = zip_reader.ZipEntry;
+pub const InBookSearch = search.InBookSearch;
+pub const InBookHit = search.InBookHit;
+pub const DictPopup = dict_popup.DictPopup;
+pub const DictEntry = dict_popup.DictEntry;
 pub const ReaderApp = app.ReaderApp;
 pub const APP_DESCRIPTOR = app.APP_DESCRIPTOR;
 
@@ -57,5 +66,8 @@ test {
     _ = epub_adapter;
     _ = cbz_adapter;
     _ = sync_protocol;
+    _ = zip_reader;
+    _ = search;
+    _ = dict_popup;
     _ = app;
 }

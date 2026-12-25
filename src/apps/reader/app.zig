@@ -15,6 +15,9 @@ const translate_mod = @import("translate_overlay.zig");
 const epub_mod = @import("epub_adapter.zig");
 const cbz_mod = @import("cbz_adapter.zig");
 const sync_proto_mod = @import("sync_protocol.zig");
+const zip_mod = @import("zip_reader.zig");
+const search_mod = @import("search.zig");
+const dict_mod = @import("dict_popup.zig");
 
 pub const ReaderController = controller_mod.ReaderController;
 pub const Screen = controller_mod.Screen;
@@ -25,6 +28,9 @@ pub const OpfPackage = epub_mod.OpfPackage;
 pub const ChapterPageIndex = epub_mod.ChapterPageIndex;
 pub const CbzAdapter = cbz_mod.CbzAdapter;
 pub const LanDropReceiver = sync_proto_mod.LanDropReceiver;
+pub const ZipArchive = zip_mod.ZipArchive;
+pub const InBookSearch = search_mod.InBookSearch;
+pub const DictPopup = dict_mod.DictPopup;
 
 pub const APP_DESCRIPTOR = os.AppDescriptor{
     .id = "reader",
@@ -41,6 +47,8 @@ pub const ReaderApp = struct {
     epub_pages: ChapterPageIndex = .{},
     cbz: CbzAdapter = CbzAdapter.init(true),
     lan_rx: LanDropReceiver = LanDropReceiver.init(0, null),
+    book_search: InBookSearch = InBookSearch.init(),
+    dict_popup: DictPopup = DictPopup.init(null),
     theme: ThemeMode = .light,
     initialized: bool = false,
     frame_count: u32 = 0,
@@ -122,6 +130,90 @@ pub const ReaderApp = struct {
         return self.ctrl.applyRemoteKosync(decoded.toSnapshot(book_id));
     }
 
+    /// Opens a raw EPUB ZIP byte buffer zero-heap using `scratch_buf`, extracts
+    /// container.xml -> OPF -> first spine chapter, and opens the reader engine.
+    pub fn openEpubArchive(
+        self: *ReaderApp,
+        book_id: u32,
+        archive_bytes: []const u8,
+        scratch_buf: []u8,
+    ) (zip_mod.ZipError || epub_mod.EpubError)!usize {
+        const archive = try zip_mod.ZipArchive.parse(archive_bytes);
+        var cont_buf: [1024]u8 = undefined;
+        const cont_xml = try archive.readEntryByName(archive_bytes, "META-INF/container.xml", &cont_buf);
+        const opf_path = zip_mod.extractContainerRootfile(cont_xml) orelse return error.InvalidOpf;
+
+        const opf_xml = try archive.readEntryByName(archive_bytes, opf_path, scratch_buf);
+        const pkg = try epub_mod.parseOpf(opf_xml);
+        self.epub_pkg = pkg;
+
+        var ch_path_buf: [160]u8 = undefined;
+        const ch_path = zip_mod.resolveOpfHref(opf_path, pkg.spine[0].href(), &ch_path_buf) orelse return error.InvalidOpf;
+        const ch_xhtml = try archive.readEntryByName(archive_bytes, ch_path, scratch_buf);
+
+        const cfg = epub_mod.ReflowConfig.fromSettings(
+            self.ctrl.settings,
+            self.ctrl.engine.viewport_w,
+            self.ctrl.engine.viewport_h,
+        );
+        self.epub_pages = epub_mod.indexChapterPages(ch_xhtml, 0, cfg);
+        const pages_u32: u32 = @max(@as(u32, @intCast(self.epub_pages.page_count)), 1);
+
+        self.ctrl.engine.openBook(.{
+            .book_id = book_id,
+            .format = .epub,
+            .total_pages = pages_u32,
+            .rtl_override = if (pkg.rtl_progression) true else null,
+        }, self.ctrl.settings);
+
+        self.ctrl.screen = .reading;
+        self.ctrl.needs_redraw = true;
+        self.ctrl.pending_refresh = .gc16_full;
+        return self.epub_pages.page_count;
+    }
+
+    /// Runs an in-book full-text search over `chapter_bytes` and jumps to the first hit if found.
+    pub fn searchActiveChapter(
+        self: *ReaderApp,
+        query: []const u8,
+        options: search_mod.SearchOptions,
+        chapter_bytes: []const u8,
+    ) usize {
+        self.book_search.startQuery(query, options);
+        const found = self.book_search.scanChapter(
+            self.ctrl.engine.book_id,
+            self.ctrl.engine.current_chapter,
+            chapter_bytes,
+            if (self.epub_pages.page_count > 0) &self.epub_pages else null,
+        );
+        if (found > 0) {
+            if (self.book_search.currentHit()) |hit| {
+                _ = self.ctrl.engine.jumpToPage(
+                    @min(hit.page_index, self.ctrl.engine.total_pages - 1),
+                    true,
+                    self.ctrl.settings,
+                ) catch {};
+                self.ctrl.needs_redraw = true;
+                self.ctrl.pending_refresh = .gc16_full;
+            }
+        }
+        return found;
+    }
+
+    /// Opens the offline dictionary popup for a tapped word and schedules redraw.
+    pub fn lookupWord(self: *ReaderApp, raw_word: []const u8, x: u16, y: u16) bool {
+        const found = self.dict_popup.openForWord(
+            raw_word,
+            x,
+            y,
+            self.ctrl.engine.viewport_w,
+            self.ctrl.engine.viewport_h,
+        );
+        self.ctrl.needs_redraw = true;
+        self.ctrl.pending_refresh = .du_fast;
+        return found;
+    }
+
     pub fn setThemeMode(self: *ReaderApp, mode: ThemeMode) void {
         if (self.theme != mode) {
             self.theme = mode;
@@ -178,6 +270,9 @@ pub const ReaderApp = struct {
 
         self.frame_count +|= 1;
         self.last_render_stats = render_mod.renderScreen(&self.ctrl, canvas, self.theme);
+        if (self.dict_popup.visible) {
+            _ = self.dict_popup.render(canvas, self.theme == .dark);
+        }
 
         const mode = mapRefreshHint(hint);
         canvas.requestRefresh(canvas.bounds(), mode);
@@ -208,6 +303,12 @@ pub const ReaderApp = struct {
                 self.last_tap_ms = ctx.uptime_ms;
                 self.last_tap_x = t.x;
                 self.last_tap_y = t.y;
+                if (self.dict_popup.visible) {
+                    _ = self.dict_popup.handleTap(t.x, t.y);
+                    self.ctrl.needs_redraw = true;
+                    self.ctrl.pending_refresh = .du_fast;
+                    break :blk true;
+                }
                 if (is_double and self.ctrl.screen == .reading) {
                     break :blk self.ctrl.handleDoubleTap(t.x, t.y);
                 }
@@ -235,6 +336,12 @@ pub const ReaderApp = struct {
             .page_next => self.ctrl.handleButton(.page_next),
             .page_prev => self.ctrl.handleButton(.page_prev),
             .back => blk: {
+                if (self.dict_popup.visible) {
+                    self.dict_popup.close();
+                    self.ctrl.needs_redraw = true;
+                    self.ctrl.pending_refresh = .gc16_full;
+                    break :blk true;
+                }
                 if (self.ctrl.screen == .library) {
                     ctx.goHome() catch {};
                     break :blk true;
@@ -419,4 +526,46 @@ test "ReaderApp Phase 3 EPUB reflow, CBZ spread, and KOSync JSON integration" {
     const action = try reader_app.ingestKosyncJson(11, "{\"document\":\"h11\",\"progress\":\"p.1\",\"percentage\":0.800,\"device\":\"tablet\",\"timestamp\":2000}");
     try std.testing.expectEqual(@import("sync.zig").SyncAction.pull_remote, action);
     try std.testing.expectEqual(@as(u32, 1), reader_app.ctrl.engine.current_page);
+}
+
+test "ReaderApp opens real Gutenberg EPUB archive, searches chapter, and opens dict popup" {
+    var runtime = os.Os.init(.{});
+    defer runtime.deinit();
+
+    var reader_app = ReaderApp.create();
+    _ = try runtime.registerApp(reader_app.asApp());
+    try runtime.launchApp("reader");
+    _ = runtime.runTick(16);
+
+    const epub_raw = try std.Io.Dir.cwd().readFileAlloc(
+        std.testing.io,
+        "content/library/Frankenstein - Mary Shelley.epub",
+        std.testing.allocator,
+        .limited(4 * 1024 * 1024),
+    );
+    defer std.testing.allocator.free(epub_raw);
+
+    const scratch = try std.testing.allocator.alloc(u8, 256 * 1024);
+    defer std.testing.allocator.free(scratch);
+
+    const pages = try reader_app.openEpubArchive(42, epub_raw, scratch);
+    try std.testing.expect(pages >= 1);
+    try std.testing.expect(reader_app.epub_pkg != null);
+    try std.testing.expect(std.mem.indexOf(u8, reader_app.epub_pkg.?.title(), "Frankenstein") != null);
+
+    // Run in-book search over a synthetic chapter slice and verify jump + dict popup render.
+    const sample_ch = "<html><body><p>A solitary glacier loomed above Geneva.</p></body></html>";
+    const hits = reader_app.searchActiveChapter("glacier", .{ .whole_word = true }, sample_ch);
+    try std.testing.expectEqual(@as(usize, 1), hits);
+
+    try std.testing.expect(reader_app.lookupWord("glacier", 400, 600));
+    try std.testing.expect(reader_app.dict_popup.visible);
+    _ = runtime.runTick(16);
+    try std.testing.expectEqual(@as(u32, 0), reader_app.last_render_stats.oob_draws);
+
+    // Back button dismisses dictionary popup cleanly without exiting book.
+    try std.testing.expect(runtime.pushButton(.{ .button = .back, .pressed = true }));
+    _ = runtime.runTick(16);
+    try std.testing.expect(!reader_app.dict_popup.visible);
+    try std.testing.expectEqual(Screen.reading, reader_app.ctrl.screen);
 }

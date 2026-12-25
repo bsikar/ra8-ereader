@@ -1,0 +1,574 @@
+//! SPDX-License-Identifier: MIT
+//! Copyright (c) 2026 Brighton Sikarskie
+//!
+//! Pure-Zig zero-heap ZIP central directory parser and RFC 1951 raw DEFLATE
+//! (stored, fixed Huffman, and dynamic Huffman) entry reader with IEEE CRC-32
+//! integrity verification. Freestanding Cortex-M85 compatible.
+
+const std = @import("std");
+const epub_mod = @import("epub_adapter.zig");
+
+pub const MAX_ZIP_ENTRIES: usize = 128;
+pub const MAX_ENTRY_NAME_LEN: usize = 128;
+
+const EOCD_SIG: u32 = 0x0605_4b50;
+const CDH_SIG: u32 = 0x0201_4b50;
+const LFH_SIG: u32 = 0x0403_4b50;
+const MAX_BITS: usize = 15;
+
+pub const ZipError = error{
+    InvalidArchive,
+    TruncatedArchive,
+    ArchiveEntriesFull,
+    EntryNotFound,
+    UnsupportedMethod,
+    OutputBufferTooSmall,
+    SizeMismatch,
+    CrcMismatch,
+    InvalidDeflateStream,
+    InvalidHuffmanTree,
+    InvalidBackReference,
+};
+
+pub const CompressionMethod = enum(u16) {
+    stored = 0,
+    deflate = 8,
+    _,
+};
+
+pub const ZipEntry = struct {
+    name_buf: [MAX_ENTRY_NAME_LEN]u8 = @splat(0),
+    name_len: u16 = 0,
+    method: CompressionMethod = .stored,
+    crc32: u32 = 0,
+    compressed_size: u32 = 0,
+    uncompressed_size: u32 = 0,
+    local_header_offset: u32 = 0,
+
+    pub fn name(self: *const ZipEntry) []const u8 {
+        return self.name_buf[0..self.name_len];
+    }
+
+    pub fn isDirectory(self: *const ZipEntry) bool {
+        return self.name_len > 0 and self.name_buf[self.name_len - 1] == '/';
+    }
+};
+
+pub const ZipArchive = struct {
+    entries: [MAX_ZIP_ENTRIES]ZipEntry = @splat(.{}),
+    entry_count: usize = 0,
+    central_dir_offset: u32 = 0,
+    central_dir_size: u32 = 0,
+
+    /// Parses the ZIP End-of-Central-Directory and Central Directory headers.
+    pub fn parse(data: []const u8) ZipError!ZipArchive {
+        if (data.len < 22) return error.TruncatedArchive;
+
+        const max_search: usize = @min(data.len, 22 + 65535);
+        const search_start: usize = data.len - max_search;
+        var eocd_pos: ?usize = null;
+
+        var pos: usize = data.len - 22;
+        while (true) {
+            if (readU32Le(data, pos) == EOCD_SIG) {
+                const comment_len = readU16Le(data, pos + 20);
+                if (pos + 22 + @as(usize, comment_len) == data.len) {
+                    eocd_pos = pos;
+                    break;
+                }
+            }
+            if (pos == search_start) break;
+            pos -= 1;
+        }
+
+        const eocd = eocd_pos orelse return error.InvalidArchive;
+        const total_entries: usize = readU16Le(data, eocd + 10);
+        const cd_size: u32 = readU32Le(data, eocd + 12);
+        const cd_offset: u32 = readU32Le(data, eocd + 16);
+
+        if (@as(u64, cd_offset) + @as(u64, cd_size) > eocd) {
+            return error.TruncatedArchive;
+        }
+
+        var archive = ZipArchive{
+            .central_dir_offset = cd_offset,
+            .central_dir_size = cd_size,
+        };
+
+        var cur: usize = cd_offset;
+        const cd_end: usize = @as(usize, cd_offset) + @as(usize, cd_size);
+        var seen: usize = 0;
+
+        while (cur < cd_end and seen < total_entries) : (seen += 1) {
+            if (cur + 46 > cd_end) return error.TruncatedArchive;
+            if (readU32Le(data, cur) != CDH_SIG) return error.InvalidArchive;
+
+            const method_raw = readU16Le(data, cur + 10);
+            const crc = readU32Le(data, cur + 16);
+            const comp_sz = readU32Le(data, cur + 20);
+            const uncomp_sz = readU32Le(data, cur + 24);
+            const name_len = readU16Le(data, cur + 28);
+            const extra_len = readU16Le(data, cur + 30);
+            const comment_len = readU16Le(data, cur + 32);
+            const lfh_off = readU32Le(data, cur + 42);
+
+            const rec_end = cur + 46 + @as(usize, name_len) + @as(usize, extra_len) + @as(usize, comment_len);
+            if (rec_end > cd_end) return error.TruncatedArchive;
+
+            const name_slice = data[cur + 46 .. cur + 46 + @as(usize, name_len)];
+            cur = rec_end;
+
+            // Skip explicit directory records so bounded slot capacity stays available for files.
+            if (name_slice.len > 0 and name_slice[name_slice.len - 1] == '/') continue;
+            if (archive.entry_count >= MAX_ZIP_ENTRIES) return error.ArchiveEntriesFull;
+
+            var entry = ZipEntry{
+                .method = @fromBackingInt(@intCast(method_raw)),
+                .crc32 = crc,
+                .compressed_size = comp_sz,
+                .uncompressed_size = uncomp_sz,
+                .local_header_offset = lfh_off,
+            };
+            const copy_n = @min(name_slice.len, MAX_ENTRY_NAME_LEN);
+            @memcpy(entry.name_buf[0..copy_n], name_slice[0..copy_n]);
+            entry.name_len = @intCast(copy_n);
+            archive.entries[archive.entry_count] = entry;
+            archive.entry_count += 1;
+        }
+
+        return archive;
+    }
+
+    pub fn findEntry(self: *const ZipArchive, target_name: []const u8) ?*const ZipEntry {
+        for (0..self.entry_count) |i| {
+            if (std.mem.eql(u8, self.entries[i].name(), target_name)) {
+                return &self.entries[i];
+            }
+        }
+        return null;
+    }
+
+    /// Reads and decompresses `entry` into `out_buf`, verifying exact size and IEEE CRC-32.
+    pub fn readEntry(
+        self: *const ZipArchive,
+        archive_bytes: []const u8,
+        entry: *const ZipEntry,
+        out_buf: []u8,
+    ) ZipError![]const u8 {
+        _ = self;
+        const lfh_off: usize = entry.local_header_offset;
+        if (lfh_off + 30 > archive_bytes.len) return error.TruncatedArchive;
+        if (readU32Le(archive_bytes, lfh_off) != LFH_SIG) return error.InvalidArchive;
+
+        const name_len: usize = readU16Le(archive_bytes, lfh_off + 26);
+        const extra_len: usize = readU16Le(archive_bytes, lfh_off + 28);
+        const data_start: usize = lfh_off + 30 + name_len + extra_len;
+        const comp_end: usize = data_start + @as(usize, entry.compressed_size);
+        if (comp_end > archive_bytes.len) return error.TruncatedArchive;
+
+        if (entry.uncompressed_size > out_buf.len) return error.OutputBufferTooSmall;
+        const payload = archive_bytes[data_start..comp_end];
+
+        const out_len: usize = switch (entry.method) {
+            .stored => blk: {
+                if (payload.len != entry.uncompressed_size) return error.SizeMismatch;
+                @memcpy(out_buf[0..payload.len], payload);
+                break :blk payload.len;
+            },
+            .deflate => try inflateRaw(payload, out_buf[0..entry.uncompressed_size]),
+            else => return error.UnsupportedMethod,
+        };
+
+        if (out_len != entry.uncompressed_size) return error.SizeMismatch;
+        const actual_crc = ieeeCrc32(out_buf[0..out_len]);
+        if (actual_crc != entry.crc32) return error.CrcMismatch;
+        return out_buf[0..out_len];
+    }
+
+    pub fn readEntryByName(
+        self: *const ZipArchive,
+        archive_bytes: []const u8,
+        entry_name: []const u8,
+        out_buf: []u8,
+    ) ZipError![]const u8 {
+        const entry = self.findEntry(entry_name) orelse return error.EntryNotFound;
+        return self.readEntry(archive_bytes, entry, out_buf);
+    }
+};
+
+/// Extracts the OPF `full-path` from EPUB `META-INF/container.xml`.
+pub fn extractContainerRootfile(container_xml: []const u8) ?[]const u8 {
+    const key = "full-path=\"";
+    if (std.mem.indexOf(u8, container_xml, key)) |pos| {
+        const s = pos + key.len;
+        const e = std.mem.indexOfScalar(u8, container_xml[s..], '"') orelse return null;
+        return container_xml[s .. s + e];
+    }
+    const key_sq = "full-path='";
+    if (std.mem.indexOf(u8, container_xml, key_sq)) |pos| {
+        const s = pos + key_sq.len;
+        const e = std.mem.indexOfScalar(u8, container_xml[s..], '\'') orelse return null;
+        return container_xml[s .. s + e];
+    }
+    return null;
+}
+
+/// Joins an OPF directory prefix (e.g. `epub/content.opf` -> `epub/`) with a relative href.
+pub fn resolveOpfHref(opf_path: []const u8, href: []const u8, out: []u8) ?[]const u8 {
+    const dir_end: usize = if (std.mem.lastIndexOfScalar(u8, opf_path, '/')) |slash| slash + 1 else 0;
+    const prefix = opf_path[0..dir_end];
+    if (prefix.len + href.len > out.len) return null;
+    @memcpy(out[0..prefix.len], prefix);
+    @memcpy(out[prefix.len .. prefix.len + href.len], href);
+    return out[0 .. prefix.len + href.len];
+}
+
+/// Pure-Zig zero-heap RFC 1951 raw DEFLATE decompressor.
+pub fn inflateRaw(src: []const u8, out: []u8) ZipError!usize {
+    var br = BitReader{ .src = src };
+    var out_pos: usize = 0;
+
+    while (true) {
+        const bfinal = try br.readBits(1);
+        const btype = try br.readBits(2);
+
+        switch (btype) {
+            0 => {
+                br.alignToByte();
+                const len = try br.readU16Le();
+                const nlen = try br.readU16Le();
+                if (len != ~nlen) return error.InvalidDeflateStream;
+                if (br.byte_pos + len > src.len) return error.InvalidDeflateStream;
+                if (out_pos + len > out.len) return error.OutputBufferTooSmall;
+                @memcpy(out[out_pos .. out_pos + len], src[br.byte_pos .. br.byte_pos + len]);
+                br.byte_pos += len;
+                out_pos += len;
+            },
+            1 => {
+                var lit_lens: [288]u8 = undefined;
+                for (0..144) |i| lit_lens[i] = 8;
+                for (144..256) |i| lit_lens[i] = 9;
+                for (256..280) |i| lit_lens[i] = 7;
+                for (280..288) |i| lit_lens[i] = 8;
+                var dist_lens: [32]u8 = @splat(5);
+
+                var lit_tree: HuffmanTree(288) = .{};
+                var dist_tree: HuffmanTree(32) = .{};
+                try lit_tree.build(&lit_lens);
+                try dist_tree.build(&dist_lens);
+                out_pos = try decodeHuffmanBlock(&br, &lit_tree, &dist_tree, out, out_pos);
+            },
+            2 => {
+                const hlit: usize = (try br.readBits(5)) + 257;
+                const hdist: usize = (try br.readBits(5)) + 1;
+                const hclen: usize = (try br.readBits(4)) + 4;
+                if (hlit > 286 or hdist > 30) return error.InvalidDeflateStream;
+
+                const order = [19]u8{ 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+                var cl_lens: [19]u8 = @splat(0);
+                for (0..hclen) |i| {
+                    cl_lens[order[i]] = @intCast(try br.readBits(3));
+                }
+                var cl_tree: HuffmanTree(19) = .{};
+                try cl_tree.build(&cl_lens);
+
+                var lengths: [286 + 30]u8 = @splat(0);
+                const total = hlit + hdist;
+                var idx: usize = 0;
+                while (idx < total) {
+                    const sym = try cl_tree.decode(&br);
+                    if (sym < 16) {
+                        lengths[idx] = @intCast(sym);
+                        idx += 1;
+                    } else if (sym == 16) {
+                        if (idx == 0) return error.InvalidHuffmanTree;
+                        const rep: usize = 3 + (try br.readBits(2));
+                        if (idx + rep > total) return error.InvalidHuffmanTree;
+                        const prev = lengths[idx - 1];
+                        @memset(lengths[idx .. idx + rep], prev);
+                        idx += rep;
+                    } else if (sym == 17) {
+                        const rep: usize = 3 + (try br.readBits(3));
+                        if (idx + rep > total) return error.InvalidHuffmanTree;
+                        @memset(lengths[idx .. idx + rep], 0);
+                        idx += rep;
+                    } else if (sym == 18) {
+                        const rep: usize = 11 + (try br.readBits(7));
+                        if (idx + rep > total) return error.InvalidHuffmanTree;
+                        @memset(lengths[idx .. idx + rep], 0);
+                        idx += rep;
+                    } else {
+                        return error.InvalidHuffmanTree;
+                    }
+                }
+
+                if (lengths[256] == 0) return error.InvalidHuffmanTree;
+                var lit_tree: HuffmanTree(288) = .{};
+                var dist_tree: HuffmanTree(32) = .{};
+                try lit_tree.build(lengths[0..hlit]);
+                try dist_tree.build(lengths[hlit .. hlit + hdist]);
+                out_pos = try decodeHuffmanBlock(&br, &lit_tree, &dist_tree, out, out_pos);
+            },
+            else => return error.InvalidDeflateStream,
+        }
+
+        if (bfinal != 0) break;
+    }
+
+    return out_pos;
+}
+
+const BitReader = struct {
+    src: []const u8,
+    byte_pos: usize = 0,
+    bit_buf: u32 = 0,
+    bit_count: u5 = 0,
+
+    fn readBits(self: *BitReader, count: u5) ZipError!u32 {
+        if (count == 0) return 0;
+        while (self.bit_count < count) {
+            if (self.byte_pos >= self.src.len) return error.InvalidDeflateStream;
+            self.bit_buf |= @as(u32, self.src[self.byte_pos]) << self.bit_count;
+            self.byte_pos += 1;
+            self.bit_count += 8;
+        }
+        const mask: u32 = (@as(u32, 1) << count) - 1;
+        const val = self.bit_buf & mask;
+        self.bit_buf >>= count;
+        self.bit_count -= count;
+        return val;
+    }
+
+    fn alignToByte(self: *BitReader) void {
+        const drop: u5 = self.bit_count & 7;
+        if (drop > 0) {
+            self.bit_buf >>= drop;
+            self.bit_count -= drop;
+        }
+        // Rewind any whole buffered bytes back into byte_pos.
+        while (self.bit_count >= 8) {
+            self.byte_pos -= 1;
+            self.bit_count -= 8;
+        }
+        self.bit_buf = 0;
+        self.bit_count = 0;
+    }
+
+    fn readU16Le(self: *BitReader) ZipError!u16 {
+        if (self.byte_pos + 2 > self.src.len) return error.InvalidDeflateStream;
+        const v = std.mem.readInt(u16, self.src[self.byte_pos..][0..2], .little);
+        self.byte_pos += 2;
+        return v;
+    }
+};
+
+fn HuffmanTree(comptime MAX_SYMS: usize) type {
+    return struct {
+        counts: [MAX_BITS + 1]u16 = @splat(0),
+        symbols: [MAX_SYMS]u16 = @splat(0),
+
+        const Self = @This();
+
+        fn build(self: *Self, lengths: []const u8) ZipError!void {
+            self.counts = @splat(0);
+            for (lengths) |l| {
+                if (l > MAX_BITS) return error.InvalidHuffmanTree;
+                self.counts[l] += 1;
+            }
+            if (self.counts[0] == lengths.len) return;
+
+            var left: i32 = 1;
+            for (1..MAX_BITS + 1) |bits| {
+                left <<= 1;
+                left -= @as(i32, self.counts[bits]);
+                if (left < 0) return error.InvalidHuffmanTree;
+            }
+
+            var offsets: [MAX_BITS + 1]u16 = @splat(0);
+            var sum: u16 = 0;
+            for (1..MAX_BITS + 1) |bits| {
+                offsets[bits] = sum;
+                sum += self.counts[bits];
+            }
+
+            for (lengths, 0..) |l, sym| {
+                if (l != 0) {
+                    self.symbols[offsets[l]] = @intCast(sym);
+                    offsets[l] += 1;
+                }
+            }
+        }
+
+        fn decode(self: *const Self, br: *BitReader) ZipError!u16 {
+            var code: i32 = 0;
+            var first: i32 = 0;
+            var index: usize = 0;
+            for (1..MAX_BITS + 1) |bits| {
+                code |= @intCast(try br.readBits(1));
+                const count: i32 = self.counts[bits];
+                if (code - count < first) {
+                    const slot: usize = index + @as(usize, @intCast(code - first));
+                    if (slot >= MAX_SYMS) return error.InvalidHuffmanTree;
+                    return self.symbols[slot];
+                }
+                index += @as(usize, @intCast(count));
+                first += count;
+                first <<= 1;
+                code <<= 1;
+            }
+            return error.InvalidHuffmanTree;
+        }
+    };
+}
+
+fn decodeHuffmanBlock(
+    br: *BitReader,
+    lit_tree: *const HuffmanTree(288),
+    dist_tree: *const HuffmanTree(32),
+    out: []u8,
+    start_pos: usize,
+) ZipError!usize {
+    const len_base = [29]u16{
+        3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23,  27,
+        31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+    };
+    const len_extra = [29]u5{
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
+        2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    };
+    const dist_base = [30]u16{
+        1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
+        33,   49,   65,   97,   129,  193,  257,  385,   513,   769,
+        1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    };
+    const dist_extra = [30]u5{
+        0, 0, 0,  0,  1,  1,  2,  2,  3,  3,
+        4, 4, 5,  5,  6,  6,  7,  7,  8,  8,
+        9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    };
+
+    var out_pos = start_pos;
+    while (true) {
+        const sym = try lit_tree.decode(br);
+        if (sym < 256) {
+            if (out_pos >= out.len) return error.OutputBufferTooSmall;
+            out[out_pos] = @intCast(sym);
+            out_pos += 1;
+        } else if (sym == 256) {
+            break;
+        } else {
+            if (sym > 285) return error.InvalidDeflateStream;
+            const li: usize = sym - 257;
+            const match_len: usize = @as(usize, len_base[li]) + @as(usize, @intCast(try br.readBits(len_extra[li])));
+
+            const dsym = try dist_tree.decode(br);
+            if (dsym >= 30) return error.InvalidDeflateStream;
+            const dist: usize = @as(usize, dist_base[dsym]) + @as(usize, @intCast(try br.readBits(dist_extra[dsym])));
+            if (dist == 0 or dist > out_pos) return error.InvalidBackReference;
+            if (out_pos + match_len > out.len) return error.OutputBufferTooSmall;
+
+            for (0..match_len) |_| {
+                out[out_pos] = out[out_pos - dist];
+                out_pos += 1;
+            }
+        }
+    }
+    return out_pos;
+}
+
+fn readU16Le(data: []const u8, off: usize) u16 {
+    return std.mem.readInt(u16, data[off..][0..2], .little);
+}
+
+fn readU32Le(data: []const u8, off: usize) u32 {
+    return std.mem.readInt(u32, data[off..][0..4], .little);
+}
+
+pub fn ieeeCrc32(bytes: []const u8) u32 {
+    var crc: u32 = 0xFFFF_FFFF;
+    for (bytes) |b| {
+        crc ^= @as(u32, b);
+        for (0..8) |_| {
+            const mask: u32 = if ((crc & 1) != 0) 0xEDB8_8320 else 0;
+            crc = (crc >> 1) ^ mask;
+        }
+    }
+    return ~crc;
+}
+
+test "zip_reader parses and inflates real Project Gutenberg EPUBs from content/library" {
+    const cases = [_]struct {
+        path: []const u8,
+        expected_title_substr: []const u8,
+    }{
+        .{ .path = "content/library/A Doll's House - Henrik Ibsen.epub", .expected_title_substr = "Doll" },
+        .{ .path = "content/library/Frankenstein - Mary Shelley.epub", .expected_title_substr = "Frankenstein" },
+        .{ .path = "content/library/Dracula - Bram Stoker.epub", .expected_title_substr = "Dracula" },
+    };
+
+    const scratch = try std.testing.allocator.alloc(u8, 256 * 1024);
+    defer std.testing.allocator.free(scratch);
+
+    for (cases) |tc| {
+        const raw = try std.Io.Dir.cwd().readFileAlloc(
+            std.testing.io,
+            tc.path,
+            std.testing.allocator,
+            .limited(4 * 1024 * 1024),
+        );
+        defer std.testing.allocator.free(raw);
+
+        const archive = try ZipArchive.parse(raw);
+        try std.testing.expect(archive.entry_count >= 5);
+
+        // 1. STORED entry: mimetype
+        var mime_buf: [64]u8 = undefined;
+        const mime = try archive.readEntryByName(raw, "mimetype", &mime_buf);
+        try std.testing.expectEqualStrings("application/epub+zip", mime);
+
+        // 2. DEFLATE entry: META-INF/container.xml
+        var cont_buf: [1024]u8 = undefined;
+        const cont_xml = try archive.readEntryByName(raw, "META-INF/container.xml", &cont_buf);
+        const opf_path = extractContainerRootfile(cont_xml) orelse return error.TestUnexpectedResult;
+
+        // 3. DEFLATE entry: OPF package + epub_adapter.parseOpf
+        const opf_xml = try archive.readEntryByName(raw, opf_path, scratch);
+        const pkg = try epub_mod.parseOpf(opf_xml);
+        try std.testing.expect(std.mem.indexOf(u8, pkg.title(), tc.expected_title_substr) != null);
+        try std.testing.expect(pkg.spine_count >= 3);
+
+        // 4. Inflate a real chapter XHTML from spine and reflow it cleanly!
+        var ch_path_buf: [160]u8 = undefined;
+        const ch_path = resolveOpfHref(opf_path, pkg.spine[0].href(), &ch_path_buf) orelse return error.TestUnexpectedResult;
+        const ch_xhtml = try archive.readEntryByName(raw, ch_path, scratch);
+        try std.testing.expect(ch_xhtml.len > 64);
+
+        const page_idx = epub_mod.indexChapterPages(ch_xhtml, 0, .{});
+        try std.testing.expect(page_idx.page_count >= 1);
+    }
+}
+
+test "zip_reader stored/deflate edge cases and adversarial rejection" {
+    // Stored DEFLATE block (BTYPE=0): bfinal=1, btype=0, len=5, nlen=~5, "hello"
+    const stored_block = [_]u8{ 0x01, 0x05, 0x00, 0xFA, 0xFF, 'h', 'e', 'l', 'l', 'o' };
+    var out: [16]u8 = undefined;
+    const n = try inflateRaw(&stored_block, &out);
+    try std.testing.expectEqualStrings("hello", out[0..n]);
+
+    // Bad NLEN rejected
+    const bad_nlen = [_]u8{ 0x01, 0x05, 0x00, 0x00, 0x00, 'h', 'e', 'l', 'l', 'o' };
+    try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&bad_nlen, &out));
+
+    // Reserved BTYPE=3 rejected
+    const bad_btype = [_]u8{0x07};
+    try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&bad_btype, &out));
+
+    // Output buffer too small rejected
+    var tiny: [2]u8 = undefined;
+    try std.testing.expectError(error.OutputBufferTooSmall, inflateRaw(&stored_block, &tiny));
+
+    // Truncated/invalid ZIP archives rejected cleanly
+    try std.testing.expectError(error.TruncatedArchive, ZipArchive.parse("PK\x05\x06"));
+    const junk: [64]u8 = @splat(0xAA);
+    try std.testing.expectError(error.InvalidArchive, ZipArchive.parse(&junk));
+}
