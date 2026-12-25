@@ -142,27 +142,26 @@ pub const OpdsBrowser = struct {
         self.entry_count = 0;
         self.selected_entry = 0;
 
-        const first_entry_pos = std.mem.indexOf(u8, xml, "<entry") orelse xml.len;
+        const first_entry_pos = findTagOpen(xml, "entry", 0) orelse xml.len;
         if (extractTagText(xml[0..first_entry_pos], "title")) |ft| {
-            self.feed_title_len = copyTrunc(&self.feed_title_buf, ft);
+            self.feed_title_len = copyUnescapedUtf8(&self.feed_title_buf, ft);
         } else {
             self.feed_title_len = 0;
         }
 
         var cursor: usize = first_entry_pos;
         while (cursor < xml.len and self.entry_count < MAX_OPDS_ENTRIES) {
-            const open_rel = std.mem.indexOf(u8, xml[cursor..], "<entry") orelse break;
-            const open_idx = cursor + open_rel;
+            const open_idx = findTagOpen(xml, "entry", cursor) orelse break;
             const close_rel = std.mem.indexOf(u8, xml[open_idx..], "</entry>") orelse break;
             const block = xml[open_idx .. open_idx + close_rel];
             cursor = open_idx + close_rel + "</entry>".len;
 
             var entry = OpdsEntry{};
             if (extractTagText(block, "title")) |t| {
-                entry.title_len = copyTrunc(&entry.title_buf, t);
+                entry.title_len = copyUnescapedUtf8(&entry.title_buf, t);
             }
             if (extractTagText(block, "name")) |a| {
-                entry.author_len = copyTrunc(&entry.author_buf, a);
+                entry.author_len = copyUnescapedUtf8(&entry.author_buf, a);
             }
             parseBestLink(block, &entry);
             self.entries[self.entry_count] = entry;
@@ -198,7 +197,9 @@ pub const LanDropItem = struct {
 
     pub fn progressPercent(self: *const LanDropItem) u8 {
         if (self.bytes_total == 0) return 0;
-        return @intCast(@min((self.bytes_received * 100) / self.bytes_total, 100));
+        if (self.bytes_received >= self.bytes_total) return 100;
+        const pct: u128 = (@as(u128, self.bytes_received) * 100) / @as(u128, self.bytes_total);
+        return @intCast(@min(pct, 100));
     }
 };
 
@@ -462,7 +463,7 @@ pub const UsbMscRefresh = struct {
         } else {
             self.last_summary = .{};
         }
-        self.rescan_count += 1;
+        self.rescan_count +|= 1;
         self.state = .ready;
         return true;
     }
@@ -483,21 +484,43 @@ pub const SyncManager = struct {
     }
 };
 
+fn isTagDelim(c: u8) bool {
+    return c == '>' or c == '/' or c == ' ' or c == '\t' or c == '\r' or c == '\n';
+}
+
+fn findTagOpen(xml: []const u8, comptime tag: []const u8, from: usize) ?usize {
+    const open = "<" ++ tag;
+    var cur = from;
+    while (cur < xml.len) {
+        const rel = std.mem.indexOf(u8, xml[cur..], open) orelse return null;
+        const idx = cur + rel;
+        const after = idx + open.len;
+        if (after < xml.len and isTagDelim(xml[after])) return idx;
+        cur = after;
+    }
+    return null;
+}
+
 fn extractTagText(xml: []const u8, comptime tag: []const u8) ?[]const u8 {
-    const open = "<" ++ tag ++ ">";
     const close = "</" ++ tag ++ ">";
-    const start_idx = std.mem.indexOf(u8, xml, open) orelse return null;
-    const content_start = start_idx + open.len;
-    const end_rel = std.mem.indexOf(u8, xml[content_start..], close) orelse return null;
-    return std.mem.trim(u8, xml[content_start .. content_start + end_rel], " \t\r\n");
+    var cur: usize = 0;
+    while (findTagOpen(xml, tag, cur)) |start_idx| {
+        const gt_rel = std.mem.indexOfScalar(u8, xml[start_idx..], '>') orelse return null;
+        if (gt_rel > 0 and xml[start_idx + gt_rel - 1] == '/') {
+            cur = start_idx + gt_rel + 1;
+            continue;
+        }
+        const content_start = start_idx + gt_rel + 1;
+        const end_rel = std.mem.indexOf(u8, xml[content_start..], close) orelse return null;
+        return std.mem.trim(u8, xml[content_start .. content_start + end_rel], " \t\r\n");
+    }
+    return null;
 }
 
 fn parseBestLink(block: []const u8, entry: *OpdsEntry) void {
     var cursor: usize = 0;
     var found_any = false;
-    while (cursor < block.len) {
-        const rel_start = std.mem.indexOf(u8, block[cursor..], "<link") orelse break;
-        const start = cursor + rel_start;
+    while (findTagOpen(block, "link", cursor)) |start| {
         const rel_end = std.mem.indexOfScalar(u8, block[start..], '>') orelse break;
         const tag = block[start .. start + rel_end + 1];
         cursor = start + rel_end + 1;
@@ -509,8 +532,8 @@ fn parseBestLink(block: []const u8, entry: *OpdsEntry) void {
 
         if (!found_any or is_acq) {
             entry.kind = if (is_acq) .acquisition else .navigation;
-            entry.href_len = copyTrunc(&entry.href_buf, href);
-            entry.mime_len = copyTrunc(&entry.mime_buf, mime);
+            entry.href_len = copyUnescapedUtf8(&entry.href_buf, href);
+            entry.mime_len = copyUnescapedUtf8(&entry.mime_buf, mime);
             found_any = true;
             if (is_acq) break;
         }
@@ -518,15 +541,80 @@ fn parseBestLink(block: []const u8, entry: *OpdsEntry) void {
 }
 
 fn extractAttr(tag: []const u8, comptime attr_name: []const u8) ?[]const u8 {
-    const pat = attr_name ++ "=\"";
-    const pos = std.mem.indexOf(u8, tag, pat) orelse return null;
-    const val_start = pos + pat.len;
-    const end_rel = std.mem.indexOfScalar(u8, tag[val_start..], '"') orelse return null;
-    return tag[val_start .. val_start + end_rel];
+    const quotes = [_]u8{ '"', '\'' };
+    for (quotes) |q| {
+        var cur: usize = 0;
+        while (cur < tag.len) {
+            const rel = std.mem.indexOf(u8, tag[cur..], attr_name) orelse break;
+            const pos = cur + rel;
+            const before_ok = pos > 0 and (tag[pos - 1] == ' ' or tag[pos - 1] == '\t' or tag[pos - 1] == '\r' or tag[pos - 1] == '\n');
+            const after = pos + attr_name.len;
+            if (before_ok and after + 2 <= tag.len and tag[after] == '=' and tag[after + 1] == q) {
+                const val_start = after + 2;
+                const end_rel = std.mem.indexOfScalar(u8, tag[val_start..], q) orelse return null;
+                return tag[val_start .. val_start + end_rel];
+            }
+            cur = after;
+        }
+    }
+    return null;
+}
+
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
+
+fn copyUnescapedUtf8(dst: []u8, src: []const u8) u8 {
+    var out_i: usize = 0;
+    var i: usize = 0;
+    while (i < src.len and out_i < dst.len) {
+        if (src[i] == '&') {
+            if (std.mem.startsWith(u8, src[i..], "&amp;")) {
+                dst[out_i] = '&';
+                out_i += 1;
+                i += 5;
+                continue;
+            } else if (std.mem.startsWith(u8, src[i..], "&lt;")) {
+                dst[out_i] = '<';
+                out_i += 1;
+                i += 4;
+                continue;
+            } else if (std.mem.startsWith(u8, src[i..], "&gt;")) {
+                dst[out_i] = '>';
+                out_i += 1;
+                i += 4;
+                continue;
+            } else if (std.mem.startsWith(u8, src[i..], "&quot;")) {
+                dst[out_i] = '"';
+                out_i += 1;
+                i += 6;
+                continue;
+            } else if (std.mem.startsWith(u8, src[i..], "&apos;")) {
+                dst[out_i] = '\'';
+                out_i += 1;
+                i += 6;
+                continue;
+            }
+        }
+        dst[out_i] = src[i];
+        out_i += 1;
+        i += 1;
+    }
+    return @intCast(utf8SafeLen(dst[0..out_i]));
 }
 
 fn copyTrunc(dst: []u8, src: []const u8) u8 {
-    const n = @min(dst.len, src.len);
+    const n = utf8SafeLen(src[0..@min(dst.len, src.len)]);
     @memcpy(dst[0..n], src[0..n]);
     return @intCast(n);
 }

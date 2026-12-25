@@ -337,6 +337,9 @@ pub const TranslateOverlay = struct {
             },
             .completed => |count| {
                 self.bubble_count = @min(count, MAX_BUBBLES);
+                for (self.bubbles[0..self.bubble_count]) |*b| {
+                    b.confidence_pct = @min(b.confidence_pct, 100);
+                }
                 self.status = .ready;
                 self.progress_pct = 100;
                 self.setStatusMsg("Translation ready");
@@ -396,10 +399,10 @@ pub const TranslateOverlay = struct {
             .confidence_pct = @min(confidence_pct, 100),
             .vertical_source = vertical_source,
         };
-        const sn = @min(src.len, MAX_SOURCE_TEXT_LEN);
+        const sn = utf8SafeLen(src[0..@min(src.len, MAX_SOURCE_TEXT_LEN)]);
         @memcpy(b.source_buf[0..sn], src[0..sn]);
         b.source_len = @intCast(sn);
-        const dn = @min(dst.len, MAX_TRANSLATED_TEXT_LEN);
+        const dn = utf8SafeLen(dst[0..@min(dst.len, MAX_TRANSLATED_TEXT_LEN)]);
         @memcpy(b.translated_buf[0..dn], dst[0..dn]);
         b.translated_len = @intCast(dn);
         return b;
@@ -410,11 +413,25 @@ pub const TranslateOverlay = struct {
     }
 
     fn setStatusMsg(self: *TranslateOverlay, msg: []const u8) void {
-        const n = @min(msg.len, MAX_STATUS_MSG_LEN);
+        const n = utf8SafeLen(msg[0..@min(msg.len, MAX_STATUS_MSG_LEN)]);
         @memcpy(self.status_msg_buf[0..n], msg[0..n]);
         self.status_msg_len = @intCast(n);
     }
 };
+
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
 
 test "translate overlay graceful fallback when NPU is absent or throttled" {
     var ov = TranslateOverlay.init(null);

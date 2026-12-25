@@ -369,7 +369,9 @@ pub const ReaderController = struct {
         const metrics = self.shelf.layoutMetrics(self.engine.viewport_w, self.engine.viewport_h);
         const col: usize = @min(x / @max(metrics.cell_width_px, 1), metrics.columns - 1);
         const row: usize = y / @max(metrics.cell_height_px, 1);
-        const slot = self.shelf.page_index * metrics.items_per_page + row * metrics.columns + col;
+        const page_off = std.math.mul(usize, self.shelf.page_index, metrics.items_per_page) catch return false;
+        const row_off = std.math.mul(usize, row, metrics.columns) catch return false;
+        const slot = std.math.add(usize, page_off, row_off +| col) catch return false;
         if (slot >= visible) return false;
 
         const book_id = self.shelf.books[indices[slot]].id;

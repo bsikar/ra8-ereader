@@ -108,7 +108,7 @@ pub const ReadingStats = struct {
             }
         }
 
-        const day_idx: u32 = @intCast(now_ts / 86400);
+        const day_idx: u32 = @intCast(@min(now_ts / 86400, std.math.maxInt(u32)));
         self.addDailyReading(day_idx, dt_s, 1);
     }
 
@@ -122,7 +122,7 @@ pub const ReadingStats = struct {
 
         self.session_elapsed_s +|= dt_s;
         self.total_seconds_read +|= dt_s;
-        const day_idx: u32 = @intCast(now_ts / 86400);
+        const day_idx: u32 = @intCast(@min(now_ts / 86400, std.math.maxInt(u32)));
         self.addDailyReading(day_idx, dt_s, 0);
     }
 
@@ -164,7 +164,8 @@ pub const ReadingStats = struct {
         if (remaining_pages == 0 or avg_words_per_page == 0) return 0;
         const wpm: u64 = @max(self.rollingWpm(), MIN_VALID_WPM);
         const total_words: u64 = @as(u64, remaining_pages) * @as(u64, avg_words_per_page);
-        return @intCast((total_words + wpm - 1) / wpm);
+        const mins: u64 = (total_words +| (wpm - 1)) / wpm;
+        return @intCast(@min(mins, std.math.maxInt(u32)));
     }
 
     pub fn secondsReadOnDay(self: *const ReadingStats, day_index: u32) u32 {
@@ -270,6 +271,9 @@ pub const ReadingStats = struct {
             return error.CorruptPayload;
         }
         if (st.wpm_sample_head >= MAX_WPM_SAMPLES) return error.CorruptPayload;
+        if (st.wpm_sample_count < MAX_WPM_SAMPLES and st.wpm_sample_head != st.wpm_sample_count) {
+            return error.CorruptPayload;
+        }
 
         const expected_len: usize = 30 + @as(usize, st.wpm_sample_count) * 8 + @as(usize, st.day_count) * 12;
         if (expected_len != payload_end) return error.CorruptPayload;

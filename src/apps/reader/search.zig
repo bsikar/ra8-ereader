@@ -62,7 +62,7 @@ pub const InBookSearch = struct {
     pub fn startQuery(self: *InBookSearch, query: []const u8, options: SearchOptions) void {
         self.clear();
         const trimmed = std.mem.trim(u8, query, " \t\r\n");
-        const n = @min(trimmed.len, MAX_QUERY_LEN);
+        const n = utf8SafeLen(trimmed[0..@min(trimmed.len, MAX_QUERY_LEN)]);
         @memcpy(self.query_buf[0..n], trimmed[0..n]);
         self.query_len = @intCast(n);
         self.options = options;
@@ -102,11 +102,11 @@ pub const InBookSearch = struct {
                 }
                 const gt = std.mem.indexOfScalar(u8, chapter_bytes[i..], '>') orelse break;
                 const tag = chapter_bytes[i .. i + gt + 1];
-                if (isSkipOpen(tag)) {
-                    skip_depth += 1;
+                if (isSkipOpen(tag) and !isSelfClosingTag(tag)) {
+                    skip_depth +|= 1;
                 } else if (isSkipClose(tag)) {
                     if (skip_depth > 0) skip_depth -= 1;
-                } else if (skip_depth == 0 and !last_was_space) {
+                } else if (skip_depth == 0 and isBlockTag(tag) and !last_was_space) {
                     pushRing(&ring_bytes, &ring_offsets, &ring_len, ' ', @intCast(i));
                     last_was_space = true;
                 }
@@ -237,7 +237,9 @@ fn pushRing(bytes: []u8, offsets: []u32, len: *usize, b: u8, off: u32) void {
 
 fn buildSnippet(src: []const u8, match_off: u32, match_len: usize, strip_html: bool, hit: *InBookHit) void {
     if (match_off >= src.len) return;
-    const start_scan: usize = if (match_off > 32) @as(usize, match_off) - 32 else 0;
+    var start_scan: usize = if (match_off > 32) @as(usize, match_off) - 32 else 0;
+    // Advance past any orphan UTF-8 continuation bytes so snippet starts on a valid codepoint.
+    while (start_scan < match_off and (src[start_scan] & 0xC0) == 0x80) : (start_scan += 1) {}
     const end_u64: u64 = @as(u64, match_off) + @as(u64, match_len) + 56;
     const end_scan: usize = @intCast(@min(end_u64, @as(u64, src.len)));
     var out_i: usize = 0;
@@ -252,14 +254,34 @@ fn buildSnippet(src: []const u8, match_off: u32, match_len: usize, strip_html: b
         }
         const b = src[i];
         if (strip_html and b == '<') {
+            if (std.mem.startsWith(u8, src[i..end_scan], "<!--")) {
+                const close_rel = std.mem.indexOf(u8, src[i + 4 .. end_scan], "-->") orelse break;
+                i = i + 4 + close_rel + 3;
+                continue;
+            }
             const gt = std.mem.indexOfScalar(u8, src[i..end_scan], '>') orelse break;
-            if (!last_space and out_i < MAX_SNIPPET_LEN) {
+            const tag = src[i .. i + gt + 1];
+            if (isBlockTag(tag) and !last_space and out_i < MAX_SNIPPET_LEN) {
                 hit.snippet_buf[out_i] = ' ';
                 out_i += 1;
                 last_space = true;
             }
             i += gt + 1;
             continue;
+        }
+        if (strip_html and b == '&') {
+            if (std.mem.indexOfScalar(u8, src[i..@min(i + 12, end_scan)], ';')) |semi| {
+                var dec_buf: [8]u8 = undefined;
+                const dlen = epub_mod.decodeEntity(src[i + 1 .. i + semi], &dec_buf);
+                if (dlen > 0) {
+                    const copy_n = @min(dlen, MAX_SNIPPET_LEN - out_i);
+                    @memcpy(hit.snippet_buf[out_i .. out_i + copy_n], dec_buf[0..copy_n]);
+                    out_i += copy_n;
+                    last_space = (dec_buf[copy_n - 1] == ' ');
+                    i += semi + 1;
+                    continue;
+                }
+            }
         }
         if (isAsciiSpace(b)) {
             if (!last_space) {
@@ -282,9 +304,16 @@ fn peekNextPlainByte(src: []const u8, start: usize, strip_html: bool) ?u8 {
     var i = start;
     while (i < src.len) {
         if (strip_html and src[i] == '<') {
+            if (std.mem.startsWith(u8, src[i..], "<!--")) {
+                const close_rel = std.mem.indexOf(u8, src[i + 4 ..], "-->") orelse return null;
+                i = i + 4 + close_rel + 3;
+                continue;
+            }
             const gt = std.mem.indexOfScalar(u8, src[i..], '>') orelse return null;
+            const tag = src[i .. i + gt + 1];
             i += gt + 1;
-            return ' ';
+            if (isBlockTag(tag)) return ' ';
+            continue;
         }
         return src[i];
     }
@@ -306,6 +335,24 @@ fn isWordChar(c: u8) bool {
 
 fn isAsciiSpace(c: u8) bool {
     return c == ' ' or c == '\t' or c == '\r' or c == '\n';
+}
+
+fn isSelfClosingTag(tag: []const u8) bool {
+    return tag.len >= 2 and tag[tag.len - 2] == '/';
+}
+
+fn isBlockTag(tag: []const u8) bool {
+    const names = [_][]const u8{
+        "<p",       "</p",       "<br",  "<div", "</div",       "<li",          "</li",
+        "<h1",      "</h1",      "<h2",  "</h2", "<h3",         "</h3",         "<h4",
+        "</h4",     "<h5",       "</h5", "<h6",  "</h6",        "<tr",          "</tr",
+        "<td",      "</td",      "<th",  "</th", "<blockquote", "</blockquote", "<hr",
+        "<section", "</section",
+    };
+    inline for (names) |nm| {
+        if (startsWithTag(tag, nm)) return true;
+    }
+    return false;
 }
 
 fn isSkipOpen(tag: []const u8) bool {

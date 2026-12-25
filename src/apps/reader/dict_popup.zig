@@ -204,17 +204,30 @@ pub const DictPopup = struct {
             self.queryWord();
 
         const max_hdr_chars: usize = (r.w -| 28) / 12;
-        canvas.drawText(r.x + 14, r.y + 16, hdr[0..@min(hdr.len, max_hdr_chars)], fg, 2);
+        const hdr_end = utf8SafeLen(hdr[0..@min(hdr.len, max_hdr_chars)]);
+        canvas.drawText(r.x + 14, r.y + 16, hdr[0..hdr_end], fg, 2);
 
         const body = if (self.entry.found) self.entry.definition() else "NO DEFINITION FOUND";
         const max_body_chars: usize = @max((r.w -| 28) / 12, 1);
         var y: u16 = r.y + 62;
         var off: usize = 0;
         while (off < body.len and @as(u32, y) + 18 < @as(u32, r.y) + @as(u32, r.h) -| 10) {
-            const end = @min(off + max_body_chars, body.len);
+            while (off < body.len and body[off] == ' ') : (off += 1) {}
+            if (off >= body.len) break;
+            const raw_end = @min(off + max_body_chars, body.len);
+            var end = off + utf8SafeLen(body[off..raw_end]);
+            if (end < body.len and body[end] != ' ') {
+                if (std.mem.lastIndexOfScalar(u8, body[off..end], ' ')) |sp| {
+                    if (sp > 0) end = off + sp;
+                }
+            }
+            if (end <= off) {
+                const seq = std.unicode.utf8ByteSequenceLength(body[off]) catch 1;
+                end = @min(off + seq, body.len);
+            }
             canvas.drawText(r.x + 14, y, body[off..end], if (self.entry.found) fg else muted, 2);
             off = end;
-            y += 22;
+            y +|= 22;
         }
         return true;
     }
@@ -310,18 +323,35 @@ fn computePopupRect(anchor_x: u16, anchor_y: u16, vp_w: u16, vp_h: u16) os.Rect 
 
     const half_w: u16 = pw / 2;
     const raw_x: u16 = if (anchor_x > half_w) anchor_x - half_w else 24;
-    const x: u16 = std.math.clamp(raw_x, 24, vp_w -| (pw + 24));
+    const max_x: u16 = @max(vp_w -| (pw +| 24), 24);
+    const x: u16 = std.math.clamp(raw_x, 24, max_x);
 
-    const y: u16 = if (anchor_y > ph + 40)
-        anchor_y - (ph + 24)
+    const max_y: u16 = vp_h -| (ph +| 24);
+    const raw_y: u16 = if (anchor_y > ph +| 40)
+        anchor_y - (ph +| 24)
     else
-        @min(anchor_y + 28, vp_h -| (ph + 24));
+        anchor_y +| 28;
+    const y: u16 = @min(raw_y, max_y);
 
     return os.Rect.init(x, y, pw, ph);
 }
 
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
+
 fn copyTrunc(dst: []u8, src: []const u8) u8 {
-    const n = @min(dst.len, src.len);
+    const n = utf8SafeLen(src[0..@min(dst.len, src.len)]);
     @memcpy(dst[0..n], src[0..n]);
     return @intCast(n);
 }

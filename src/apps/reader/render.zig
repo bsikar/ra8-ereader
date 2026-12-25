@@ -244,7 +244,8 @@ pub fn renderLibrary(ctrl: *const ReaderController, canvas: *os.Canvas, mode: Th
     var indices: [library_mod.MAX_BOOKS]usize = undefined;
     const total_visible = ctrl.shelf.queryShelf(search_query, &indices);
     const metrics = ctrl.shelf.layoutMetrics(w -| 24, avail_h);
-    const start = ctrl.shelf.page_index * metrics.items_per_page;
+    const per_page: usize = @max(metrics.items_per_page, 1);
+    const start = std.math.mul(usize, ctrl.shelf.page_index, per_page) catch total_visible;
 
     if (total_visible == 0) {
         p.drawTextFit(32, content_top + 48, w -| 64, "NO BOOKS MATCH CURRENT FILTER", p.palette.fg_muted, 2);
@@ -258,10 +259,10 @@ pub fn renderLibrary(ctrl: *const ReaderController, canvas: *os.Canvas, mode: Th
     const fy = h -| footer_h;
     p.drawHLine(0, fy, w, p.palette.border);
     var foot_buf: [64]u8 = undefined;
-    const total_pages: usize = @max((total_visible + metrics.items_per_page - 1) / @max(metrics.items_per_page, 1), 1);
+    const total_pages: usize = @max((total_visible + per_page - 1) / per_page, 1);
     const foot = std.fmt.bufPrint(&foot_buf, "{d} BOOKS | PAGE {d}/{d}", .{
         total_visible,
-        ctrl.shelf.page_index + 1,
+        ctrl.shelf.page_index +| 1,
         total_pages,
     }) catch "";
     p.drawTextFit(20, fy + 12, w -| 40, foot, p.palette.fg_muted, 2);
@@ -284,7 +285,7 @@ pub fn renderTocDrawer(ctrl: *const ReaderController, canvas: *os.Canvas, mode: 
 
     const w = p.width();
     const h = p.height();
-    const drawer_w: u16 = @min(@max((w * 3) / 5, 280), w);
+    const drawer_w: u16 = @intCast(@min(@max((@as(u32, w) * 3) / 5, 280), @as(u32, w)));
     const drawer_x: u16 = if (ctrl.engine.rtl_active) (w - drawer_w) else 0;
     const drawer = os.Rect.init(drawer_x, 0, drawer_w, h);
 
@@ -312,8 +313,8 @@ pub fn renderTocDrawer(ctrl: *const ReaderController, canvas: *os.Canvas, mode: 
             const tx = row.x + 10 + @min(indent, row.w / 3);
             p.drawTextFit(tx, row.y + 16, row.w -| (100 + indent), entry.title(), text_color, 2);
 
-            var pg_buf: [16]u8 = undefined;
-            const pg_txt = std.fmt.bufPrint(&pg_buf, "P.{d}", .{entry.page_index + 1}) catch "";
+            var pg_buf: [20]u8 = undefined;
+            const pg_txt = std.fmt.bufPrint(&pg_buf, "P.{d}", .{@as(u64, entry.page_index) + 1}) catch "";
             p.drawTextFit(row.x + row.w -| 78, row.y + 16, 70, pg_txt, text_color, 2);
             y += 54;
         }
@@ -354,8 +355,11 @@ pub fn renderAnnotationsDrawer(ctrl: *const ReaderController, canvas: *os.Canvas
             const row = os.Rect.init(20, y, w -| 40, 40);
             p.fillRect(row, p.palette.surface_alt);
             p.strokeRect(row, 1, p.palette.border);
-            var loc_buf: [24]u8 = undefined;
-            const loc = std.fmt.bufPrint(&loc_buf, "CH.{d} P.{d}", .{ bm.chapter_index + 1, bm.page_index + 1 }) catch "";
+            var loc_buf: [32]u8 = undefined;
+            const loc = std.fmt.bufPrint(&loc_buf, "CH.{d} P.{d}", .{
+                @as(u32, bm.chapter_index) + 1,
+                @as(u64, bm.page_index) + 1,
+            }) catch "";
             p.drawPill(row.x + 8, row.y + 6, 128, 28, loc, false, 1);
             p.drawTextFit(row.x + 148, row.y + 13, row.w -| 160, bm.label(), p.palette.fg, 2);
             y += 48;
@@ -551,14 +555,14 @@ pub fn renderKosyncConflictModal(ctrl: *const ReaderController, canvas: *os.Canv
     const conf = ctrl.sync.kosync.pending_conflict;
     var buf: [96]u8 = undefined;
     const loc_line = std.fmt.bufPrint(&buf, "LOCAL: P.{d} ({d}%) [{s}]", .{
-        conf.local.page_index + 1,
+        @as(u64, conf.local.page_index) + 1,
         conf.local.progress_permille / 10,
         conf.local.deviceName(),
     }) catch "";
     p.drawTextFit(box.x + 24, box.y + 92, box.w -| 48, loc_line, p.palette.fg, 2);
 
     const rem_line = std.fmt.bufPrint(&buf, "REMOTE: P.{d} ({d}%) [{s}]", .{
-        conf.remote.page_index + 1,
+        @as(u64, conf.remote.page_index) + 1,
         conf.remote.progress_permille / 10,
         conf.remote.deviceName(),
     }) catch "";
@@ -624,7 +628,7 @@ fn drawReadingContents(p: *Painter, ctrl: *const ReaderController) void {
         var pg_buf: [32]u8 = undefined;
         var pct_buf: [16]u8 = undefined;
         const pg_txt = std.fmt.bufPrint(&pg_buf, "P.{d}/{d}", .{
-            ctrl.engine.current_page + 1,
+            @as(u64, ctrl.engine.current_page) + 1,
             ctrl.engine.total_pages,
         }) catch "";
         const pct_txt = std.fmt.bufPrint(&pct_buf, "{d}%", .{
@@ -692,12 +696,14 @@ fn drawZoomMinimap(p: *Painter, ctrl: *const ReaderController, page: os.Rect, rt
     const scale: u32 = @max(ctrl.engine.zoom.scale_pct, 100);
     const vw: u16 = @max(@as(u16, @intCast((@as(u32, map_w - 8) * 100) / scale)), 8);
     const vh: u16 = @max(@as(u16, @intCast((@as(u32, map_h - 26) * 100) / scale)), 8);
-    const scaled_full_w: u32 = @max((@as(u32, ctrl.engine.viewport_w) * scale) / 100, 1);
-    const scaled_full_h: u32 = @max((@as(u32, ctrl.engine.viewport_h) * scale) / 100, 1);
-    const pan_x_u: u32 = @intCast(@max(ctrl.engine.zoom.pan_x, 0));
-    const pan_y_u: u32 = @intCast(@max(ctrl.engine.zoom.pan_y, 0));
-    const vx_off: u16 = @min(@as(u16, @intCast((pan_x_u * @as(u32, map_w - 8)) / scaled_full_w)), (map_w - 8) -| vw);
-    const vy_off: u16 = @min(@as(u16, @intCast((pan_y_u * @as(u32, map_h - 26)) / scaled_full_h)), (map_h - 26) -| vh);
+    const scaled_full_w: u64 = @max((@as(u64, ctrl.engine.viewport_w) * scale) / 100, 1);
+    const scaled_full_h: u64 = @max((@as(u64, ctrl.engine.viewport_h) * scale) / 100, 1);
+    const pan_x_u: u64 = @intCast(@max(ctrl.engine.zoom.pan_x, 0));
+    const pan_y_u: u64 = @intCast(@max(ctrl.engine.zoom.pan_y, 0));
+    const max_vx: u64 = @as(u64, (map_w - 8) -| vw);
+    const max_vy: u64 = @as(u64, (map_h - 26) -| vh);
+    const vx_off: u16 = @intCast(@min((pan_x_u * @as(u64, map_w - 8)) / scaled_full_w, max_vx));
+    const vy_off: u16 = @intCast(@min((pan_y_u * @as(u64, map_h - 26)) / scaled_full_h, max_vy));
 
     p.fillRect(os.Rect.init(box.x + 4 + vx_off, box.y + 4 + vy_off, vw, vh), p.palette.surface);
     p.strokeRect(os.Rect.init(box.x + 4 + vx_off, box.y + 4 + vy_off, vw, vh), 2, p.palette.fg);
@@ -734,7 +740,7 @@ fn drawTranslateOverlay(p: *Painter, ctrl: *const ReaderController) void {
                 const pop_y: u16 = if (box.y >= pop_h + 8)
                     box.y - (pop_h + 6)
                 else
-                    @min(box.y + box.h + 6, h -| pop_h);
+                    @min(box.y +| box.h +| 6, h -| pop_h);
                 const pop = clampRectTo(os.Rect.init(pop_x, pop_y, pop_w, pop_h), w, h);
                 if (pop.w >= 48 and pop.h >= 36) {
                     p.fillRect(pop, p.palette.surface);
@@ -772,10 +778,13 @@ fn renderLibraryGrid(
     var slot: usize = 0;
     while (slot < metrics.items_per_page and start + slot < indices.len) : (slot += 1) {
         const book = &ctrl.shelf.books[indices[start + slot]];
-        const col: u16 = @intCast(slot % metrics.columns);
-        const row: u16 = @intCast(slot / metrics.columns);
-        const cx: u16 = 12 + col * metrics.cell_width_px + 10;
-        const cy: u16 = top + row * metrics.cell_height_px + 8;
+        const col: u32 = @intCast(slot % @max(metrics.columns, 1));
+        const row: u32 = @intCast(slot / @max(metrics.columns, 1));
+        const cx_u32: u32 = 12 + col * @as(u32, metrics.cell_width_px) + 10;
+        const cy_u32: u32 = @as(u32, top) + row * @as(u32, metrics.cell_height_px) + 8;
+        if (cx_u32 >= p.width() or cy_u32 >= p.height() -| 42) continue;
+        const cx: u16 = @intCast(cx_u32);
+        const cy: u16 = @intCast(cy_u32);
         const cw: u16 = metrics.cell_width_px -| 20;
         const ch: u16 = metrics.cell_height_px -| 16;
         const card = clampRectTo(os.Rect.init(cx, cy, cw, ch), p.width(), p.height() -| 42);
@@ -815,7 +824,9 @@ fn renderLibraryList(
     var slot: usize = 0;
     while (slot < metrics.items_per_page and start + slot < indices.len) : (slot += 1) {
         const book = &ctrl.shelf.books[indices[start + slot]];
-        const ry: u16 = top + @as(u16, @intCast(slot)) * metrics.cell_height_px + 6;
+        const ry_u32: u32 = @as(u32, top) + @as(u32, @intCast(slot)) * @as(u32, metrics.cell_height_px) + 6;
+        if (ry_u32 >= p.height() -| 42) break;
+        const ry: u16 = @intCast(ry_u32);
         const row = clampRectTo(os.Rect.init(16, ry, p.width() -| 32, metrics.cell_height_px -| 12), p.width(), p.height() -| 42);
         if (row.w < 120 or row.h < 48) continue;
 
@@ -845,13 +856,28 @@ fn drawSettingsRow(p: *Painter, x: u16, y: u16, w: u16, text: []const u8) void {
     p.drawTextFit(row.x + 14, row.y + 16, row.w -| 28, text, p.palette.fg, 2);
 }
 
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
+
 fn truncateText(text: []const u8, max_chars: usize, buf: []u8) []const u8 {
-    if (text.len <= max_chars) return text;
-    if (max_chars <= 3) return text[0..max_chars];
-    const keep = max_chars - 3;
+    const cap = @min(max_chars, buf.len);
+    if (text.len <= cap) return text;
+    if (cap <= 3) return text[0..utf8SafeLen(text[0..cap])];
+    const keep = utf8SafeLen(text[0 .. cap - 3]);
     @memcpy(buf[0..keep], text[0..keep]);
     @memcpy(buf[keep .. keep + 3], "...");
-    return buf[0..max_chars];
+    return buf[0 .. keep + 3];
 }
 
 fn clampRectTo(r: os.Rect, max_w: u16, max_h: u16) os.Rect {

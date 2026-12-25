@@ -261,7 +261,10 @@ pub const LibraryShelf = struct {
         }
         self.book_count -= 1;
         self.books[self.book_count] = .{};
-        if (self.selected_index >= self.book_count and self.book_count > 0) {
+        if (self.book_count == 0) {
+            self.selected_index = 0;
+            self.page_index = 0;
+        } else if (self.selected_index >= self.book_count) {
             self.selected_index = self.book_count - 1;
         }
     }
@@ -292,7 +295,7 @@ pub const LibraryShelf = struct {
         const permille: u16 = if (denom <= 1)
             1000
         else
-            @intCast(@min((@as(u64, book.current_page + 1) * 1000) / @as(u64, denom), 1000));
+            @intCast(@min(((@as(u64, book.current_page) + 1) * 1000) / @as(u64, denom), 1000));
         book.progress_permille = permille;
         return permille;
     }
@@ -361,7 +364,7 @@ pub const LibraryShelf = struct {
     pub fn layoutMetrics(self: *const LibraryShelf, viewport_w: u16, viewport_h: u16) LayoutMetrics {
         if (self.view_mode == .list) {
             const row_h: u16 = 112;
-            const rows: u8 = @intCast(@max(viewport_h / row_h, 1));
+            const rows: u8 = @intCast(std.math.clamp(viewport_h / row_h, 1, 255));
             return .{
                 .columns = 1,
                 .rows_per_page = rows,
@@ -372,8 +375,9 @@ pub const LibraryShelf = struct {
         }
         const cols: u8 = std.math.clamp(self.grid_columns, 2, 4);
         const cell_w: u16 = @max(viewport_w / cols, 1);
-        const cell_h: u16 = @min(@as(u16, @intCast((@as(u32, cell_w) * 145) / 100)), viewport_h);
-        const rows: u8 = @intCast(@max(viewport_h / @max(cell_h, 1), 1));
+        const raw_h: u32 = (@as(u32, cell_w) * 145) / 100;
+        const cell_h: u16 = @intCast(@min(raw_h, @as(u32, viewport_h)));
+        const rows: u8 = @intCast(std.math.clamp(viewport_h / @max(cell_h, 1), 1, 255));
         return .{
             .columns = cols,
             .rows_per_page = rows,
@@ -501,8 +505,22 @@ fn comesBefore(shelf: *const LibraryShelf, a_idx: usize, b_idx: usize) bool {
     };
 }
 
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
+
 fn copyTrunc(dst: []u8, src: []const u8) u8 {
-    const n = @min(dst.len, src.len);
+    const n = utf8SafeLen(src[0..@min(dst.len, src.len)]);
     @memcpy(dst[0..n], src[0..n]);
     return @intCast(n);
 }
