@@ -15,33 +15,28 @@ for `bsikar/ra8-emulator` built against `ra8.board.CustomPart` and
 - `emu/epd_panel.zig`: Packed 4-bit grayscale `1072x1448` (`ED060KHE`) virtual
   EPD framebuffer, waveform refresh counters, dirty-rect tracking, HV readiness
   enforcement, and frontlight brightness/CCT state.
-- `emu/ics/`: Standalone virtual IC models:
-  - `tps651851.zig` (`0x68`): EPD HV PMIC rail sequencing, 9-bit VCOM DAC, temp.
-  - `tps61165.zig`: Dual cool/warm boost LED driver power cap & flicker guard.
-  - `pca9306.zig`: `U328` camera I2C isolator power-sequencing guard.
-  - `es9039q2m.zig` (`0x48`): Stereo DAC sample rate, filter, volume, mute.
-  - `tlv320adc5120.zig` (`0x4E`): 2-ch audio capture ADC + CTIA headset IRQ.
-  - `bq25798.zig` (`0x6B`): 2S buck-boost NVDC charger on private `I2C_PD_LOCAL`.
-  - `max17261.zig` (`0x36`): 2S ModelGauge m5 fuel gauge SoC/V/I + J201 3A cap.
-  - `tps25751s.zig` (`0x20`/`0x21`): Dual USB-C PD + wet-port controllers with
-    `I2Cr`/`I2Cw` 4CC proxy to `BQ25798`.
-  - `tmp1075.zig` (`0x49`): Audio hot-zone thermal knob + `AUDIO_THERM_ALERT_N`.
-  - `fsc_bt1058.zig` (`SCI5`): Bluetooth audio sink UART AT stub + 100 ms
-    `BT_SYS_CTRL` power sequencing check.
-  - `amp_relay.zig`: Omron `K404`/`K405` + Portable/Desktop amp safety monitor.
-  - `camera.zig`: `OV5640` (`0x3C`) + Rev 1.1 `IMX708` (`0x1A`) with
-    deterministic test-pattern synthesis and calibrated AF sharpness peak,
-    `DW9807` (`0x0C`) VCM AF, and `TPS61052` (`0x33`) flash/torch.
-  - `tt21100.zig` (`0x24`): 10-point capacitive multi-touch controller.
-  - `esp32_c6.zig`: Virtual `ESP32-C6` Wi-Fi bridge (scan/connect/TLS + fault knobs).
-  - `ltc2954.zig`: Virtual `LTC2954` pushbutton controller (`INT#` debounce,
-    `KILL#` hold timer, soft-shutdown, emergency `KILL#` latch).
-  - `sdcard.zig`: Bounded 64 KiB virtual microSD with CID/CSD, hot-eject monitor,
-    and preloaded EPUB/FLAC fixtures.
+- `emu/ics/`: Standalone virtual IC models (`tps651851`, `tps61165`, `pca9306`,
+  `es9039q2m`, `tlv320adc5120`, `bq25798`, `max17261`, `tps25751s`, `tmp1075`,
+  `fsc_bt1058`, `amp_relay`, `camera` [`OV5640` + Rev 1.1 `IMX708`/`DW9807`/
+  `TPS61052`], `tt21100`, `esp32_c6`, `ltc2954`, `sdcard`).
 - `emu/scenarios.zig`: End-to-end Rev 1.1 safety-invariant & recovery test
   suite running through `ra8.session.openWithRegistry`.
+- `emu/e2e_boot_test.zig`: Live dual-core boot test loading real compiled
+  `zig-out/bin/ra8_ereader_cpu0_m85.elf` (Cortex-M85) and
+  `zig-out/bin/ra8_ereader_cpu1_m33.elf` (Cortex-M33), executing real
+  instructions on both cores, verifying `1072x1448` EPD framebuffer, telemetry,
+  `faultReport`, and `mcp_main.zig` compatibility with `RA8EMU-1508`
+  (`runWithRegistry`) and `RA8EMU-1509` (`serveWithRegistry`).
 - `emu/mcp_main.zig`: Entrypoint (`zig build mcp` / `zig build mcp-http`)
   registering `ereader` in `ra8.board.BoardRegistry`.
+
+## Running Live Dual-Core Boot & Integration Tests
+
+```sh
+zig build freestanding -Dfw-root=/path/to/ra8-firmware
+zig build test-emu -Dwith-emu=true --fork ra8_emulator=/path/to/ra8-emulator
+zig build mcp -Dwith-emu=true --fork ra8_emulator=/path/to/ra8-emulator -- --probe
+```
 
 ## Live Control Knobs (`Mounted.control`)
 

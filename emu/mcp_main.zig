@@ -2,10 +2,11 @@
 //! for `bsikar/ra8-ereader`.
 //!
 //! Registers the custom `ereader` board part in `ra8.board.BoardRegistry` and
-//! forwards straight to `ra8.mcp.runWithRegistry` (stdio) or
-//! `ra8.serve.serveWithRegistry` (`--mcp-http`), with a built-in diagnostic
-//! probe/JSON serializer fallback when running against an `ra8-emulator` build
-//! prior to the MCP runner merge.
+//! forwards straight to `RA8EMU-1508` (`runWithRegistry`) for stdio or
+//! `RA8EMU-1509` (`serveWithRegistry`) for `--mcp-http` (supporting both the
+//! 4-arg `ra8.session.custom_part.RunnerFn` signature and the 5-arg
+//! `RA8EMU-1509` `(gpa, io, env, argv, registry) !u8` signature), with a
+//! built-in diagnostic `--probe` JSON fallback for pre-MCP emulator builds.
 const std = @import("std");
 const ra8 = @import("ra8");
 
@@ -13,6 +14,7 @@ pub const board = @import("board.zig");
 pub const epd_panel = board.epd_panel;
 pub const ics = board.ics;
 pub const scenarios = @import("scenarios.zig");
+pub const e2e_boot_test = @import("e2e_boot_test.zig");
 
 pub const board_part_name = board.part_name;
 
@@ -43,30 +45,69 @@ pub fn detectTransportMode(argv: []const []const u8) TransportMode {
     return .stdio;
 }
 
+/// Comptime-polymorphic bridge supporting both:
+/// - 4-arg `RunnerFn` / `RA8EMU-1508` `runWithRegistry(gpa, io, argv, registry) !void`
+/// - 5-arg `RA8EMU-1509` `serveWithRegistry(gpa, io, env, argv, registry) !u8`
+pub fn invokeRegistryRunner(
+    comptime runner_fn: anytype,
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
+    argv: []const []const u8,
+    registry: *const ra8.board.BoardRegistry,
+) !u8 {
+    const fn_info = @typeInfo(@TypeOf(runner_fn)).@"fn";
+    const result = switch (fn_info.param_types.len) {
+        4 => try runner_fn(allocator, io, argv, registry),
+        5 => try runner_fn(allocator, io, env, argv, registry),
+        else => @compileError("unsupported registry runner signature"),
+    };
+    return switch (@TypeOf(result)) {
+        void => 0,
+        u8 => result,
+        else => @compileError("unsupported registry runner return type"),
+    };
+}
+
 pub fn dispatchWithRegistry(
     allocator: std.mem.Allocator,
     io: std.Io,
+    env: *const std.process.Environ.Map,
     argv: []const []const u8,
     registry: *const ra8.board.BoardRegistry,
-) !void {
+) !u8 {
     const mode = detectTransportMode(argv);
     switch (mode) {
         .mcp_http => {
             if (@hasDecl(ra8, "serve") and @hasDecl(ra8.serve, "serveWithRegistry")) {
-                return ra8.serve.serveWithRegistry(allocator, io, argv, registry);
+                return invokeRegistryRunner(ra8.serve.serveWithRegistry, allocator, io, env, argv, registry);
+            }
+            if (@hasDecl(ra8, "mcp") and @hasDecl(ra8.mcp, "serveWithRegistry")) {
+                return invokeRegistryRunner(ra8.mcp.serveWithRegistry, allocator, io, env, argv, registry);
+            }
+            if (@hasDecl(ra8, "mcp") and @hasDecl(ra8.mcp, "http_cli") and @hasDecl(ra8.mcp.http_cli, "serveWithRegistry")) {
+                return invokeRegistryRunner(ra8.mcp.http_cli.serveWithRegistry, allocator, io, env, argv, registry);
             }
             if (@hasDecl(ra8, "mcp") and @hasDecl(ra8.mcp, "runWithRegistry")) {
-                return ra8.mcp.runWithRegistry(allocator, io, argv, registry);
+                return invokeRegistryRunner(ra8.mcp.runWithRegistry, allocator, io, env, argv, registry);
             }
-            return runRegistryProbe(allocator, io, registry, "mcp-http");
+            try runRegistryProbe(allocator, io, registry, "mcp-http");
+            return 0;
         },
         .stdio => {
             if (@hasDecl(ra8, "mcp") and @hasDecl(ra8.mcp, "runWithRegistry")) {
-                return ra8.mcp.runWithRegistry(allocator, io, argv, registry);
+                return invokeRegistryRunner(ra8.mcp.runWithRegistry, allocator, io, env, argv, registry);
             }
-            return runRegistryProbe(allocator, io, registry, "stdio");
+            if (@hasDecl(ra8, "mcp") and @hasDecl(ra8.mcp, "cli") and @hasDecl(ra8.mcp.cli, "runWithRegistry")) {
+                return invokeRegistryRunner(ra8.mcp.cli.runWithRegistry, allocator, io, env, argv, registry);
+            }
+            try runRegistryProbe(allocator, io, registry, "stdio");
+            return 0;
         },
-        .probe => return runRegistryProbe(allocator, io, registry, "probe"),
+        .probe => {
+            try runRegistryProbe(allocator, io, registry, "probe");
+            return 0;
+        },
     }
 }
 
@@ -97,12 +138,12 @@ fn runRegistryProbe(
     try stdout_writer.interface.flush();
 }
 
-pub fn main(init: std.process.Init) !void {
+pub fn main(init: std.process.Init) !u8 {
     const allocator = init.gpa;
     const io = init.io;
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
     const registry = try buildRegistry();
-    try dispatchWithRegistry(allocator, io, argv, &registry);
+    return dispatchWithRegistry(allocator, io, init.environ_map, argv, &registry);
 }
 
 test "mcp_main builds BoardRegistry with ereader and detects stdio vs mcp-http modes" {
@@ -113,6 +154,7 @@ test "mcp_main builds BoardRegistry with ereader and detects stdio vs mcp-http m
 
     try std.testing.expectEqual(TransportMode.stdio, detectTransportMode(&.{"ra8-ereader-mcp"}));
     try std.testing.expectEqual(TransportMode.mcp_http, detectTransportMode(&.{ "ra8-ereader-mcp", "--mcp-http" }));
+    try std.testing.expectEqual(TransportMode.mcp_http, detectTransportMode(&.{ "ra8-ereader-mcp", "serve" }));
     try std.testing.expectEqual(TransportMode.probe, detectTransportMode(&.{ "ra8-ereader-mcp", "--probe" }));
 }
 
