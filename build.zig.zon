@@ -7,13 +7,13 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .ra8_firmware = .{
-            .url = "https://github.com/bsikar/ra8-firmware/archive/6f7ac4bc17c77dd5d7b88a639e13bb8674204ba6.tar.gz",
-            .hash = "ra8_firmware-0.1.0-HagwjUchdwmrgGTxNtlFtLJyh7j7i2RBPY2eWAYZRgib",
+            .url = "https://github.com/bsikar/ra8-firmware/archive/c0804510581ec0dbabcb793b5ab9a5326f5edb72.tar.gz",
+            .hash = "ra8_firmware-0.1.0-Hagwjc3slQm_YfqNyXU265F8edIbZ19BLlkfF5jKz375",
             .lazy = true,
         },
         .ra8_emulator = .{
-            .url = "https://github.com/bsikar/ra8-emulator/archive/e0bebad02dea8efa38222b4794c2593fe00e72d8.tar.gz",
-            .hash = "ra8_emulator-0.0.0-6kUoU6KoZQFJhQNjXmtgLnb7HzFkXbHeQBdgrrzP4b9i",
+            .url = "https://github.com/bsikar/ra8-emulator/archive/refs/tags/v0.1.0.tar.gz",
+            .hash = "ra8_emulator-0.1.0-6kUoUxUPgQEOeSv4uIvbVhcBThg5mND2qS16Iz2oJU0G",
             .lazy = true,
         },
         .fw_rpc = .{
