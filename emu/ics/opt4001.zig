@@ -185,10 +185,13 @@ pub const Opt4001 = struct {
 
     pub fn i2cWrite(self: *Opt4001, data: []const u8) i2c.I2cError!void {
         if (data.len == 0) return error.InvalidLength;
+        if (data.len > 1 and (data.len - 1) % 2 != 0) return error.InvalidLength;
         self.reg_ptr = data[0];
-        if (data.len >= 3) {
-            const word: u16 = (@as(u16, data[1]) << 8) | @as(u16, data[2]);
-            switch (self.reg_ptr) {
+        var off: usize = 1;
+        var r = self.reg_ptr;
+        while (off + 1 < data.len) : (off += 2) {
+            const word: u16 = (@as(u16, data[off]) << 8) | @as(u16, data[off + 1]);
+            switch (r) {
                 reg.threshold_l => {
                     self.threshold_l = word;
                     self.updateFlags();
@@ -201,6 +204,7 @@ pub const Opt4001 = struct {
                 reg.status_cfg => self.status_cfg = word,
                 else => {},
             }
+            r +%= 1;
         }
     }
 
@@ -290,4 +294,43 @@ test "OPT4001 config write/readback and threshold interrupt polarity" {
     try std.testing.expectEqual(@as(usize, 2), try als.i2cRead(&buf));
     try std.testing.expect(((@as(u16, buf[0]) << 8) | buf[1]) & 0x0002 != 0);
     try std.testing.expect(als.intNPin());
+}
+
+test "OPT4001 multi-word burst write, odd-length guard, CRC fault toggle, and flags clear-on-read" {
+    var als = Opt4001{};
+
+    // Multi-word burst write across THRESHOLD_L (0x08), THRESHOLD_H (0x09), CONFIG (0x0A).
+    try als.i2cWrite(&.{ reg.threshold_l, 0x00, 0x05, 0x00, 0x10, 0x32, 0x38 });
+    try std.testing.expectEqual(@as(u16, 0x0005), als.threshold_l);
+    try std.testing.expectEqual(@as(u16, 0x0010), als.threshold_h);
+    try std.testing.expectEqual(@as(u16, 0x3238), als.config_word);
+
+    // Odd-length write and empty write rejected.
+    try std.testing.expectError(error.InvalidLength, als.i2cWrite(&.{}));
+    try std.testing.expectError(error.InvalidLength, als.i2cWrite(&.{ reg.config, 0x32 }));
+
+    // High-threshold breach sets flags bit 1 and asserts active-low ALS_INT_N; reading flags clears it.
+    als.setLux(500);
+    try std.testing.expect((als.flags & 0x0002) != 0);
+    try std.testing.expect(!als.intNPin());
+    try als.i2cWrite(&.{reg.flags});
+    var fbuf: [2]u8 = undefined;
+    _ = try als.i2cRead(&fbuf);
+    try std.testing.expect((std.mem.readInt(u16, &fbuf, .big) & 0x0002) != 0);
+    try std.testing.expectEqual(@as(u16, 0), als.flags & 0x0003);
+    try std.testing.expect(als.intNPin());
+
+    // CRC fault injection flips nibble; invalid register reads 0x0000.
+    als.injectCrcFault(true);
+    const bad = als.rawSample();
+    const exp: u4 = @truncate(bad.hi >> 12);
+    const mant: u20 = (@as(u20, bad.hi & 0x0FFF) << 8) | ((bad.lo >> 8) & 0xFF);
+    const cnt: u4 = @truncate((bad.lo >> 4) & 0x0F);
+    const crc: u4 = @truncate(bad.lo & 0x0F);
+    try std.testing.expect(computeSampleCrc(exp, mant, cnt) != crc);
+
+    try als.i2cWrite(&.{0x7F});
+    var inv: [2]u8 = undefined;
+    _ = try als.i2cRead(&inv);
+    try std.testing.expectEqual(@as(u16, 0x0000), std.mem.readInt(u16, &inv, .big));
 }

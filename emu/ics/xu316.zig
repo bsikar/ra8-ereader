@@ -251,10 +251,11 @@ pub const Xu316 = struct {
     pub fn i2cWrite(self: *Xu316, data: []const u8) i2c.I2cError!void {
         if (!self.i2cAck()) return error.Nack;
         if (data.len == 0) return error.InvalidLength;
-        self.reg_ptr = data[0];
-        if (data.len >= 2) {
-            const val = data[1];
-            switch (self.reg_ptr) {
+        const base_reg = data[0];
+        self.reg_ptr = base_reg;
+        for (data[1..], 0..) |val, idx| {
+            const target: u8 = base_reg +% @as(u8, @truncate(idx));
+            switch (target) {
                 reg.command => self.applyCommand(val),
                 reg.clock_cfg => self.clock_cfg = val,
                 reg.host_vol_atten => self.host_vol_atten = val,
@@ -336,4 +337,40 @@ test "XU316 NACKs while held in core power-off or reset and recovers cleanly" {
     try xu.i2cWrite(&.{reg.magic});
     try std.testing.expectEqual(@as(usize, 1), try xu.i2cRead(&b));
     try std.testing.expectEqual(expected_magic, b[0]);
+}
+
+test "XU316 multi-byte burst write, lock-timeout fault, soft-reset, and power-off NACK" {
+    var xu = Xu316{};
+
+    // Multi-byte burst write across CLOCK_CFG (0x06) and HOST_VOL_ATTEN (0x07).
+    try xu.i2cWrite(&.{ reg.clock_cfg, 0x03, 0x18 });
+    try std.testing.expectEqual(@as(u8, 0x03), xu.clock_cfg);
+    try std.testing.expectEqual(@as(u8, 0x18), xu.host_vol_atten);
+
+    // Lock-timeout fault injection blocks CMD_APPLY_CLOCK from asserting clock_locked.
+    xu.fault_lock_timeout = true;
+    try xu.i2cWrite(&.{ reg.command, reg.cmd_apply_clock });
+    try std.testing.expect((xu.status & reg.status_clock_locked_bit) == 0);
+    // Explicit setFault sets fault bit + error_code 0x03.
+    xu.setFault(0x03);
+    try std.testing.expect((xu.status & reg.status_fault_bit) != 0);
+    try std.testing.expectEqual(@as(u8, 0x03), xu.error_code);
+
+    // CMD_SOFT_RESET clears fault, stream_active, error_code, and deasserts XU_INT_N.
+    xu.fault_lock_timeout = false;
+    try xu.i2cWrite(&.{ reg.command, reg.cmd_soft_reset });
+    try std.testing.expectEqual(@as(u8, 0), xu.error_code);
+    try std.testing.expect(xu.intNPin());
+
+    // Invalid register reads 0x00; empty write returns InvalidLength; reset/power-off NACKs.
+    try xu.i2cWrite(&.{0x7F});
+    var inv: [1]u8 = undefined;
+    _ = try xu.i2cRead(&inv);
+    try std.testing.expectEqual(@as(u8, 0x00), inv[0]);
+    try std.testing.expectError(error.InvalidLength, xu.i2cWrite(&.{}));
+
+    xu.setPowerPins(true, false, true, true);
+    try std.testing.expect(!xu.i2cAck());
+    try std.testing.expectError(error.Nack, xu.i2cWrite(&.{reg.magic}));
+    try std.testing.expectError(error.Nack, xu.i2cRead(&inv));
 }

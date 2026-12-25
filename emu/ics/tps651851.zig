@@ -106,6 +106,7 @@ pub const Tps651851 = struct {
         if (periph_5v_en and pwrup and !wakeup) {
             self.seq_fault_count += 1;
         }
+        const prev_pwrup = self.pwrup_pin;
         self.periph_5v_en = periph_5v_en;
         self.wakeup_pin = wakeup and periph_5v_en;
         self.pwrup_pin = pwrup and self.wakeup_pin;
@@ -115,6 +116,11 @@ pub const Tps651851 = struct {
         } else if (self.pwrup_pin) {
             self.reg_enable |= enable_bits.active | enable_bits.v3p3_en |
                 enable_bits.vddh_en | enable_bits.vpos_en | enable_bits.vee_en | enable_bits.vneg_en;
+            self.reg_enable &= ~enable_bits.standby;
+        } else if (prev_pwrup and !self.pwrup_pin) {
+            // PWRUP falling edge while WAKEUP stays high returns PMIC to STANDBY.
+            self.reg_enable &= ~enable_bits.active;
+            self.reg_enable |= enable_bits.standby;
         }
     }
 
@@ -314,4 +320,55 @@ test "TPS651851 isolates I2C when PERIPH_5V_EN is low and sequences HV rails + V
     pmic.setNackFault(false);
     try std.testing.expect(pmic.i2cAck());
     try std.testing.expect(pmic.pwrgoodPin());
+}
+
+test "TPS651851 PWRUP falling edge powers down HV rails while keeping I2C awake and handles edge cases" {
+    var pmic = Tps651851{};
+
+    // Illegal sequence: WAKEUP without PERIPH_5V_EN, and PWRUP without WAKEUP.
+    pmic.setPins(false, true, false, false);
+    try std.testing.expectEqual(@as(u32, 1), pmic.seq_fault_count);
+    pmic.setPins(true, false, true, false);
+    try std.testing.expectEqual(@as(u32, 2), pmic.seq_fault_count);
+    try std.testing.expectError(error.Nack, pmic.i2cWrite(&.{reg.revid}));
+
+    // Power up HV via PWRUP=1, VCOM_CTRL=1 -> HV + PWRGOOD + VCOM active.
+    pmic.setPins(true, true, true, true);
+    try std.testing.expect(pmic.isHvActive());
+    try std.testing.expect(pmic.pwrgoodPin());
+    try std.testing.expect(pmic.isVcomActive());
+
+    // Dropping PWRUP=0 while keeping WAKEUP=1 must enter STANDBY (HV off, I2C awake).
+    pmic.setPins(true, true, false, false);
+    try std.testing.expect(pmic.i2cAck());
+    try std.testing.expect(!pmic.isHvActive());
+    try std.testing.expect(!pmic.pwrgoodPin());
+    try std.testing.expect(!pmic.isVcomActive());
+    try std.testing.expectEqual(@as(u8, 0x00), pmic.powerGoodByte());
+
+    // Multi-byte burst write to VCOM1+VCOM2 (9-bit VCOM = 0x114 = 276 -> -2760 mV) + invalid reg read.
+    try pmic.i2cWrite(&.{ reg.vcom1, 0x14, 0x01 });
+    try std.testing.expectEqual(@as(i32, -2760), pmic.vcomMilliVolts());
+    try pmic.i2cWrite(&.{0x7F});
+    var invalid_buf: [1]u8 = undefined;
+    _ = try pmic.i2cRead(&invalid_buf);
+    try std.testing.expectEqual(@as(u8, 0x00), invalid_buf[0]);
+
+    // Empty write rejected; NACK fault injection blocks I2C and PWRGOOD until cleared.
+    try std.testing.expectError(error.InvalidLength, pmic.i2cWrite(&.{}));
+    pmic.fault_nack = true;
+    try std.testing.expect(!pmic.i2cAck());
+    try std.testing.expectError(error.Nack, pmic.i2cRead(&invalid_buf));
+    pmic.fault_nack = false;
+
+    // Temperature conversion latches panel_temp_c and asserts/clears INT2 on read.
+    pmic.setPanelTempC(29);
+    try pmic.i2cWrite(&.{ reg.int_en2, 0x01 });
+    try pmic.i2cWrite(&.{ reg.tmst1, 0x80 });
+    try std.testing.expect(!pmic.intNPin());
+    var int2_val: [1]u8 = undefined;
+    try pmic.i2cWrite(&.{reg.int2});
+    _ = try pmic.i2cRead(&int2_val);
+    try std.testing.expectEqual(@as(u8, 0x01), int2_val[0]);
+    try std.testing.expect(pmic.intNPin());
 }

@@ -33,11 +33,13 @@ pub fn StreamBridge(comptime DeviceType: type) type {
         device: *DeviceType = undefined,
         tx_buf: [80]u8 = @splat(0),
         tx_len: usize = 0,
+        tx_overflow: bool = false,
         attached: bool = false,
 
         pub fn bind(self: *Self, dev: *DeviceType) void {
             self.device = dev;
             self.tx_len = 0;
+            self.tx_overflow = false;
             self.attached = true;
         }
 
@@ -47,12 +49,19 @@ pub fn StreamBridge(comptime DeviceType: type) type {
             if (self.tx_len < self.tx_buf.len) {
                 self.tx_buf[self.tx_len] = byte;
                 self.tx_len += 1;
+            } else {
+                self.tx_overflow = true;
             }
         }
 
         pub fn onRead(ctx: *anyopaque, dst: []u8) usize {
             const self: *Self = @ptrCast(@alignCast(ctx));
             if (!self.attached) return 0;
+            if (self.tx_overflow) {
+                self.tx_len = 0;
+                self.tx_overflow = false;
+                return 0;
+            }
             if (self.tx_len > 0) {
                 self.device.i2cWrite(self.tx_buf[0..self.tx_len]) catch {
                     self.tx_len = 0;
@@ -66,6 +75,11 @@ pub fn StreamBridge(comptime DeviceType: type) type {
         pub fn onStop(ctx: *anyopaque) void {
             const self: *Self = @ptrCast(@alignCast(ctx));
             if (!self.attached) return;
+            if (self.tx_overflow) {
+                self.tx_len = 0;
+                self.tx_overflow = false;
+                return;
+            }
             if (self.tx_len > 0) {
                 self.device.i2cWrite(self.tx_buf[0..self.tx_len]) catch {};
                 self.tx_len = 0;
@@ -86,4 +100,42 @@ test "BusId covers all five rev1 I2C domains" {
     try std.testing.expectEqual(@as(u8, 2), @backingInt(BusId.iic1_cam));
     try std.testing.expectEqual(@as(u8, 3), @backingInt(BusId.i2c_pd_local));
     try std.testing.expectEqual(@as(u8, 4), @backingInt(BusId.i2c_pdb_local));
+}
+
+test "StreamBridge drops oversized write payloads cleanly and recovers for subsequent transfers" {
+    const Dummy = struct {
+        writes: u32 = 0,
+        last_len: usize = 0,
+        pub fn i2cAck(_: *const @This()) bool {
+            return true;
+        }
+        pub fn i2cWrite(self: *@This(), data: []const u8) I2cError!void {
+            self.writes += 1;
+            self.last_len = data.len;
+        }
+        pub fn i2cRead(_: *@This(), dst: []u8) I2cError!usize {
+            @memset(dst, 0x5A);
+            return dst.len;
+        }
+    };
+
+    var dev = Dummy{};
+    var br = StreamBridge(Dummy){};
+    br.bind(&dev);
+
+    // Feed 85 bytes (> 80 byte buffer): onStop must drop truncated write.
+    for (0..85) |i| {
+        StreamBridge(Dummy).onWriteByte(@ptrCast(&br), @truncate(i));
+    }
+    StreamBridge(Dummy).onStop(@ptrCast(&br));
+    try std.testing.expectEqual(@as(u32, 0), dev.writes);
+
+    // Next normal repeated-start write+read succeeds.
+    StreamBridge(Dummy).onWriteByte(@ptrCast(&br), 0x10);
+    StreamBridge(Dummy).onWriteByte(@ptrCast(&br), 0x22);
+    var dst: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), StreamBridge(Dummy).onRead(@ptrCast(&br), &dst));
+    try std.testing.expectEqual(@as(u32, 1), dev.writes);
+    try std.testing.expectEqual(@as(usize, 2), dev.last_len);
+    try std.testing.expectEqualSlices(u8, &.{ 0x5A, 0x5A }, &dst);
 }

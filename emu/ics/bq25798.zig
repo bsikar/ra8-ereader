@@ -80,6 +80,9 @@ pub const Bq25798 = struct {
     ichg_limit_ma: u16 = 1500,
     vsysmin_mv: u16 = 6000,
     iindpm_ma: u16 = 3000,
+    raw_vreg_code: u16 = 820,
+    raw_ichg_code: u16 = 150,
+    raw_iindpm_code: u16 = 300,
     reg_ctrl0: u8 = 0xA2,
     reg_ctrl1: u8 = 0x85,
     reg_adc_ctrl: u8 = 0x80,
@@ -123,7 +126,7 @@ pub const Bq25798 = struct {
         if (self.vbat_mv >= self.vreg_mv) return .charge_done;
         if (self.vbat_mv < 5600) return .trickle;
         if (self.vbat_mv < 6200) return .precharge;
-        if (self.vbat_mv >= self.vreg_mv - 150) return .taper;
+        if (self.vbat_mv >= self.vreg_mv -| 150) return .taper;
         return .fast_charge;
     }
 
@@ -188,34 +191,28 @@ pub const Bq25798 = struct {
         switch (addr) {
             reg.vsysmin => self.vsysmin_mv = 2500 + @as(u16, val & 0x3F) * 250,
             reg.vreg_hi => {
-                const cur = self.vreg_mv / 10;
-                const next = (@as(u16, val & 0x07) << 8) | (cur & 0xFF);
-                self.vreg_mv = std.math.clamp(next * 10, 6000, 8400);
+                self.raw_vreg_code = (@as(u16, val & 0x07) << 8) | (self.raw_vreg_code & 0xFF);
+                self.vreg_mv = std.math.clamp(self.raw_vreg_code * 10, 6000, 8400);
             },
             reg.vreg_lo => {
-                const cur = self.vreg_mv / 10;
-                const next = (cur & 0x0700) | @as(u16, val);
-                self.vreg_mv = std.math.clamp(next * 10, 6000, 8400);
+                self.raw_vreg_code = (self.raw_vreg_code & 0x0700) | @as(u16, val);
+                self.vreg_mv = std.math.clamp(self.raw_vreg_code * 10, 6000, 8400);
             },
             reg.ichg_hi => {
-                const cur = self.ichg_limit_ma / 10;
-                const next = (@as(u16, val & 0x01) << 8) | (cur & 0xFF);
-                self.ichg_limit_ma = std.math.clamp(next * 10, 50, 2000);
+                self.raw_ichg_code = (@as(u16, val & 0x01) << 8) | (self.raw_ichg_code & 0xFF);
+                self.ichg_limit_ma = std.math.clamp(self.raw_ichg_code * 10, 50, 2000);
             },
             reg.ichg_lo => {
-                const cur = self.ichg_limit_ma / 10;
-                const next = (cur & 0x0100) | @as(u16, val);
-                self.ichg_limit_ma = std.math.clamp(next * 10, 50, 2000);
+                self.raw_ichg_code = (self.raw_ichg_code & 0x0100) | @as(u16, val);
+                self.ichg_limit_ma = std.math.clamp(self.raw_ichg_code * 10, 50, 2000);
             },
             reg.iindpm_hi => {
-                const cur = self.iindpm_ma / 10;
-                const next = (@as(u16, val & 0x01) << 8) | (cur & 0xFF);
-                self.iindpm_ma = std.math.clamp(next * 10, 100, 3300);
+                self.raw_iindpm_code = (@as(u16, val & 0x01) << 8) | (self.raw_iindpm_code & 0xFF);
+                self.iindpm_ma = std.math.clamp(self.raw_iindpm_code * 10, 100, 3300);
             },
             reg.iindpm_lo => {
-                const cur = self.iindpm_ma / 10;
-                const next = (cur & 0x0100) | @as(u16, val);
-                self.iindpm_ma = std.math.clamp(next * 10, 100, 3300);
+                self.raw_iindpm_code = (self.raw_iindpm_code & 0x0100) | @as(u16, val);
+                self.iindpm_ma = std.math.clamp(self.raw_iindpm_code * 10, 100, 3300);
             },
             reg.charger_ctrl0 => self.reg_ctrl0 = val,
             reg.charger_ctrl1 => self.reg_ctrl1 = val,
@@ -308,4 +305,47 @@ test "BQ25798 clamps 2S charge limits, enforces NTC window, and reports ADC tele
     try chg.i2cWrite(&.{reg.fault_status0});
     _ = try chg.i2cRead(&buf);
     try std.testing.expect((buf[0] & 0x08) != 0);
+}
+
+test "BQ25798 big-endian 16-bit VREG/ICHG/IINDPM clamping preserves high byte and handles edge cases" {
+    var chg = Bq25798{};
+
+    // Requesting 2560 mA (0x0100 = 256 * 10 mA) must clamp to 2000 mA, not 50 mA.
+    try chg.i2cWrite(&.{ reg.ichg_hi, 0x01, 0x00 });
+    try std.testing.expectEqual(@as(u16, 2000), chg.ichg_limit_ma);
+
+    // Subsequent valid write of 1000 mA (0x0064 = 100 * 10 mA) applies cleanly.
+    try chg.i2cWrite(&.{ reg.ichg_hi, 0x00, 0x64 });
+    try std.testing.expectEqual(@as(u16, 1000), chg.ichg_limit_ma);
+
+    // Requesting 10240 mV VREG (0x0400 = 1024 * 10 mV) clamps to 8400 mV.
+    try chg.i2cWrite(&.{ reg.vreg_hi, 0x04, 0x00 });
+    try std.testing.expectEqual(@as(u16, 8400), chg.vreg_mv);
+
+    // Requesting 5120 mA IINDPM (0x0200 masked to 0x0100 -> 2560 mA, 0x01FF -> 5110 -> 3300 mA).
+    try chg.i2cWrite(&.{ reg.iindpm_hi, 0x01, 0xFF });
+    try std.testing.expectEqual(@as(u16, 3300), chg.iindpm_ma);
+
+    // Empty write rejected; invalid register reads 0x00; brownout and INT status clear on read.
+    try std.testing.expectError(error.InvalidLength, chg.i2cWrite(&.{}));
+    try chg.i2cWrite(&.{0x7F});
+    var inv: [1]u8 = undefined;
+    _ = try chg.i2cRead(&inv);
+    try std.testing.expectEqual(@as(u8, 0x00), inv[0]);
+
+    chg.setInputSupply(0, 0);
+    chg.setBatteryState(6400, 25);
+    try std.testing.expect(chg.isBrownout());
+    try std.testing.expect(!chg.chgStatPin());
+
+    chg.setInputSupply(15000, 2000);
+    try std.testing.expect(!chg.intNPin());
+    var st: [2]u8 = undefined;
+    try chg.i2cWrite(&.{reg.charger_status0});
+    _ = try chg.i2cRead(&st);
+    try std.testing.expect((st[0] & 0x01) != 0);
+    var flt: [1]u8 = undefined;
+    try chg.i2cWrite(&.{reg.fault_status0});
+    _ = try chg.i2cRead(&flt);
+    try std.testing.expect(chg.intNPin());
 }
