@@ -13,6 +13,7 @@ pub const drivers = @import("drivers.zig");
 pub const media_wiring = @import("media_wiring.zig");
 pub const interaction = @import("interaction.zig");
 pub const workflow = @import("workflow.zig");
+pub const shell_integration = @import("shell_integration.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -29,6 +30,9 @@ pub const AudioPostSummary = workflow.AudioPostSummary;
 pub const CalibrationView = workflow.CalibrationView;
 pub const ProtectionStatusView = workflow.ProtectionStatusView;
 pub const Uac2SessionState = workflow.Uac2SessionState;
+pub const DapShellBridge = shell_integration.DapShellBridge;
+pub const MiniAudioBarSnapshot = shell_integration.MiniAudioBarSnapshot;
+pub const DapInputDispatch = shell_integration.DapInputDispatch;
 
 pub const DapApp = app.DapApp;
 pub const Screen = app.Screen;

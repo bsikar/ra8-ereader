@@ -13,6 +13,7 @@ pub const drivers = @import("drivers.zig");
 pub const ui_wiring = @import("ui_wiring.zig");
 pub const interaction = @import("interaction.zig");
 pub const workflow = @import("workflow.zig");
+pub const shell_integration = @import("shell_integration.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -27,6 +28,10 @@ pub const LauncherSystemWorkflow = workflow.LauncherSystemWorkflow;
 pub const SafeModeBanner = workflow.SafeModeBanner;
 pub const WakePlanView = workflow.WakePlanView;
 pub const SensorDispatchSummary = workflow.SensorDispatchSummary;
+pub const LauncherShellBridge = shell_integration.LauncherShellBridge;
+pub const ShellLayerId = shell_integration.ShellLayerId;
+pub const ShellChordDispatch = shell_integration.ShellChordDispatch;
+pub const ShellFrameSummary = shell_integration.ShellFrameSummary;
 
 pub const LauncherApp = app.LauncherApp;
 pub const Action = app.Action;

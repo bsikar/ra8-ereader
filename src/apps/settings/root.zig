@@ -13,6 +13,7 @@ pub const drivers = @import("drivers.zig");
 pub const ui_wiring = @import("ui_wiring.zig");
 pub const interaction = @import("interaction.zig");
 pub const workflow = @import("workflow.zig");
+pub const shell_integration = @import("shell_integration.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -29,6 +30,10 @@ pub const SettingsHardwareWorkflow = workflow.SettingsHardwareWorkflow;
 pub const OtaBootSummary = workflow.OtaBootSummary;
 pub const AudioDiagnosticsView = workflow.AudioDiagnosticsView;
 pub const SdCardHealthView = workflow.SdCardHealthView;
+pub const SettingsSecurityDiagnosticsBridge = shell_integration.SettingsSecurityDiagnosticsBridge;
+pub const IdentityStatusView = shell_integration.IdentityStatusView;
+pub const PinTableSummary = shell_integration.PinTableSummary;
+pub const SupportExportResult = shell_integration.SupportExportResult;
 
 pub const SettingsApp = app.SettingsApp;
 pub const Section = app.Section;

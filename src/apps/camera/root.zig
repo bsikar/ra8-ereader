@@ -13,6 +13,7 @@ pub const drivers = @import("drivers.zig");
 pub const pipeline_wiring = @import("pipeline_wiring.zig");
 pub const interaction = @import("interaction.zig");
 pub const workflow = @import("workflow.zig");
+pub const shell_integration = @import("shell_integration.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -26,6 +27,8 @@ pub const PreviewZoom = interaction.PreviewZoom;
 pub const IspAeAdapter = interaction.IspAeAdapter;
 pub const CameraExifWorkflow = workflow.CameraExifWorkflow;
 pub const ExifCaptureSummary = workflow.ExifCaptureSummary;
+pub const CameraShellBridge = shell_integration.CameraShellBridge;
+pub const ShutterChordOutcome = shell_integration.ShutterChordOutcome;
 
 pub const CameraApp = app.CameraApp;
 pub const Screen = app.Screen;
