@@ -14,11 +14,14 @@ Verify all EPUB archives in `content/library/` (Git LFS corpus):
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -61,6 +64,8 @@ def is_safe_zip_path(member_path: str) -> bool:
         if code < 0x20 or code == 0x7F:
             return False
     parts = member_path.split("/")
+    if ":" in parts[0]:
+        return False
     return ".." not in parts
 
 
@@ -105,6 +110,10 @@ def verify_epub(
     max_ratio: int = MAX_COMPRESSION_RATIO,
 ) -> BookReport:
     """Validate a single EPUB file against ZIP, EPUB, security, and size invariants."""
+    if not epub_path.is_file():
+        return BookReport(
+            filename=epub_path.name, size_bytes=0, errors=["archive not found"]
+        )
     size_bytes = epub_path.stat().st_size
     report = BookReport(filename=epub_path.name, size_bytes=size_bytes)
 
@@ -136,16 +145,21 @@ def verify_epub(
             report.entry_count = len(infos)
             names_set: set[str] = set()
 
+            unsafe_for_crc = False
             for info in infos:
+                if info.filename in names_set:
+                    report.errors.append(f"duplicate ZIP entry: {info.filename!r}")
                 if not is_safe_zip_path(info.filename):
                     report.errors.append(f"unsafe Zip-Slip path: {info.filename!r}")
                 if info.file_size > max_entry_bytes:
+                    unsafe_for_crc = True
                     report.errors.append(
                         f"entry {info.filename!r} exceeds uncompressed cap "
                         f"({info.file_size} > {max_entry_bytes})"
                     )
                 if info.compress_type != zipfile.ZIP_STORED and info.file_size > 0:
                     if info.compress_size == 0:
+                        unsafe_for_crc = True
                         report.errors.append(
                             f"entry {info.filename!r} has zero compressed size"
                         )
@@ -153,11 +167,17 @@ def verify_epub(
                         info.file_size > RATIO_THRESHOLD_BYTES
                         and info.file_size > info.compress_size * max_ratio
                     ):
+                        unsafe_for_crc = True
                         report.errors.append(
                             f"zip-bomb ratio detected on {info.filename!r} "
                             f"({info.file_size}/{info.compress_size} > {max_ratio}x)"
                         )
                 names_set.add(info.filename)
+
+            if not unsafe_for_crc:
+                bad_member = zf.testzip()
+                if bad_member is not None:
+                    report.errors.append(f"corrupt ZIP CRC on entry: {bad_member!r}")
 
             if "mimetype" not in names_set:
                 report.errors.append("missing mimetype entry")
@@ -208,7 +228,7 @@ def verify_epub(
                 report.errors.append("OPF missing non-empty dc:creator")
             if spine_count < 1:
                 report.errors.append("OPF spine has zero itemref entries")
-    except (zipfile.BadZipFile, OSError) as exc:
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, OSError) as exc:
         report.errors.append(f"corrupt ZIP archive: {exc}")
 
     return report
@@ -343,10 +363,72 @@ def run_selftest() -> int:
         rep_bomb = verify_epub(bomb)
         assert not rep_bomb.ok and any("zip-bomb" in e for e in rep_bomb.errors)
 
+        # Missing and empty archives fail cleanly.
+        assert not verify_epub(root / "does_not_exist.epub").ok
+        empty_epub = root / "empty.epub"
+        empty_epub.write_bytes(b"")
+        assert not verify_epub(empty_epub).ok
+
+        # Tampered CRC-32 inside an archive entry is caught by testzip().
+        tampered = root / "tampered.epub"
+        _make_test_epub(
+            tampered,
+            extra_entries=[
+                ("OEBPS/ch1.xhtml", b"<html>hello world</html>", zipfile.ZIP_STORED)
+            ],
+        )
+        raw = bytearray(tampered.read_bytes())
+        idx = raw.index(b"hello world")
+        raw[idx] ^= 0xFF
+        tampered.write_bytes(bytes(raw))
+        rep_tamp = verify_epub(tampered)
+        assert not rep_tamp.ok and any("CRC" in e for e in rep_tamp.errors)
+
+        # Missing mimetype, missing container, malformed container, unsafe OPF path,
+        # missing OPF, missing dc:title/dc:creator/spine, and size budgets.
+        no_mime = root / "no_mime.epub"
+        _make_test_epub(no_mime, mimetype=None)
+        assert not verify_epub(no_mime).ok
+
+        no_cont = root / "no_cont.epub"
+        _make_test_epub(no_cont, container_xml=False)
+        assert not verify_epub(no_cont).ok
+
+        bad_cont = root / "bad_cont.epub"
+        _make_test_epub(bad_cont, container_xml=b"<container><broken")
+        assert not verify_epub(bad_cont).ok
+
+        evil_opf_cont = (
+            b'<container version="1.0"><rootfiles>'
+            b'<rootfile full-path="../evil.opf"/>'
+            b"</rootfiles></container>"
+        )
+        unsafe_opf = root / "unsafe_opf.epub"
+        _make_test_epub(unsafe_opf, container_xml=evil_opf_cont)
+        assert not verify_epub(unsafe_opf).ok
+
+        missing_opf = root / "missing_opf.epub"
+        _make_test_epub(missing_opf, opf_xml=False)
+        assert not verify_epub(missing_opf).ok
+
+        empty_meta_opf = (
+            b'<package xmlns="http://www.idpf.org/2007/opf">'
+            b"<metadata/><manifest/><spine/></package>"
+        )
+        bad_meta = root / "bad_meta.epub"
+        _make_test_epub(bad_meta, opf_xml=empty_meta_opf)
+        rep_meta = verify_epub(bad_meta)
+        assert not rep_meta.ok and len(rep_meta.errors) >= 3
+
+        assert not verify_epub(good, max_archive_bytes=16).ok
+        assert not verify_epub(good, max_entry_bytes=8).ok
+
         assert is_safe_zip_path("OEBPS/ch1.xhtml")
         assert not is_safe_zip_path("../evil.xhtml")
         assert not is_safe_zip_path("/abs/evil.xhtml")
         assert not is_safe_zip_path("OEBPS\\win.xhtml")
+        assert not is_safe_zip_path("C:/evil.xhtml")
+        assert not is_safe_zip_path("OEBPS/bad\x01.xhtml")
 
         lib_dir = root / "lib"
         lib_dir.mkdir()
@@ -355,6 +437,30 @@ def run_selftest() -> int:
         assert len(reps) == 1 and reps[0].ok and not gerrs
         _, gerrs_bad = verify_library_dir(lib_dir, expected_count=2)
         assert gerrs_bad
+        _, gerrs_cap = verify_library_dir(lib_dir, expected_count=1, max_total_bytes=16)
+        assert gerrs_cap
+        _, gerrs_missing = verify_library_dir(root / "no_such_dir", expected_count=1)
+        assert gerrs_missing
+
+        # Deterministic --json CLI output and exit codes (0 pass, 1 count mismatch).
+        j1, j2 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(j1):
+            rc1 = main(
+                ["--library-dir", str(lib_dir), "--expected-count", "1", "--json"]
+            )
+        with contextlib.redirect_stdout(j2):
+            rc2 = main(
+                ["--library-dir", str(lib_dir), "--expected-count", "1", "--json"]
+            )
+        assert rc1 == 0 and rc2 == 0 and j1.getvalue() == j2.getvalue()
+        assert json.loads(j1.getvalue())["passed"] == 1
+
+        j_fail = io.StringIO()
+        with contextlib.redirect_stdout(j_fail):
+            rc_fail = main(
+                ["--library-dir", str(lib_dir), "--expected-count", "2", "--json"]
+            )
+        assert rc_fail == 1 and json.loads(j_fail.getvalue())["global_errors"]
 
     print("verify_library_manifest.py --selftest: ALL PASS")
     return 0
@@ -422,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
             "global_errors": global_errors,
             "books": [asdict(r) for r in reports],
         }
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True))
     else:
         print(
             f"verify_library_manifest: {passed}/{len(reports)} EPUBs valid "
