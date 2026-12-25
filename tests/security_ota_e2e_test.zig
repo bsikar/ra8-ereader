@@ -540,3 +540,84 @@ test "e2e ota truncated stream, excess-byte abort, revoked key veto, and corrupt
     var bad_wal: [32]u8 = @splat(0xFF);
     try std.testing.expectError(error.BadMagic, Journal.recover(&bad_wal));
 }
+
+test "E2E: multi-epoch monotonic OTA roll-forward, replay veto, and torn WAL power-loss recovery" {
+    var ring = sec.KeyRing.init();
+    var rev = sec.RevocationList.init();
+    var epochs: sec.EpochStore = .{};
+    try epochs.advance(sec.EpochSlot.ota_cpu0_floor, 10);
+
+    const ota_seed = makeSeed(0x6C);
+    const kp = try Ed25519.KeyPair.generateDeterministic(ota_seed);
+    try ring.addKey(709, kp.public_key.toBytes(), sec.DomainMask.all_ota, 1);
+
+    const policy: sec.OtaDevicePolicy = .{
+        .expected_board_id = 0x5241_3850,
+        .hardware_rev = 3,
+        .current_version = .{ .major = 2, .minor = 0, .patch = 0 },
+    };
+
+    var saved_manifests: [3]sec.OtaFirmwareManifest = undefined;
+    var step: u32 = 0;
+    while (step < 3) : (step += 1) {
+        var img: [192]u8 = undefined;
+        for (&img, 0..) |*b, i| b.* = @truncate((i * 29 + step * 7) ^ 0x3A);
+        var m: sec.OtaFirmwareManifest = .{
+            .target = .cpu0_m85,
+            .board_id = 0x5241_3850,
+            .min_hardware_rev = 1,
+            .max_hardware_rev = 5,
+            .version = .{ .major = 2, .minor = @intCast(step + 1), .patch = 0 },
+            .security_epoch = 11 + step,
+            .image_size = img.len,
+            .image_sha256 = sha256Of(&img),
+        };
+        try m.sign(ota_seed, 709);
+        saved_manifests[step] = m;
+
+        var verifier = try sec.OtaStreamVerifier.begin(m, policy, &ring, &rev, &epochs);
+        try verifier.update(img[0..64]);
+        try verifier.update(img[64..]);
+        _ = try verifier.finishAndAdvanceEpoch(&epochs);
+        try std.testing.expectEqual(@as(u32, 11 + step), try epochs.get(sec.EpochSlot.ota_cpu0_floor));
+    }
+
+    // Replaying earlier epochs 11 or 12 MUST fail with RollbackAttempt.
+    try std.testing.expectError(
+        error.EpochRollback,
+        sec.OtaStreamVerifier.begin(saved_manifests[0], policy, &ring, &rev, &epochs),
+    );
+    try std.testing.expectError(
+        error.EpochRollback,
+        sec.OtaStreamVerifier.begin(saved_manifests[1], policy, &ring, &rev, &epochs),
+    );
+
+    // Torn power-loss WAL tail truncation recovers every committed record and preserves Lamport monotonicity.
+    const Journal = sync.SyncJournal(2048, 16);
+    var wal = Journal.init(20);
+    for (0..4) |idx_rec| {
+        const doc = [_]u8{ 'd', 'o', 'c', '-', @as(u8, @intCast('0' + idx_rec)) };
+        try wal.appendPut(
+            .bookmark,
+            &doc,
+            @intCast(idx_rec + 1),
+            @intCast(21 + idx_rec),
+            1_700_000_000 + @as(u64, idx_rec * 60),
+            "p=42",
+        );
+    }
+    const good_slice = wal.bytes();
+    try std.testing.expect(good_slice.len > 40);
+
+    var torn_buf: [2048]u8 = @splat(0xEE);
+    @memcpy(torn_buf[0..good_slice.len], good_slice);
+    // Append 13 torn tail bytes simulating mid-record power cut.
+    var rec = try Journal.recover(torn_buf[0 .. good_slice.len + 13]);
+    try std.testing.expect(rec.stats.recovered_from_torn_write);
+    var live: [16]sync.LiveRecord = undefined;
+    const live_n = try rec.journal.materialize(&live);
+    try std.testing.expectEqual(@as(usize, 4), live_n);
+    try rec.journal.appendPut(.bookmark, "doc-4", 5, 25, 1_700_000_500, "p=99");
+    const live_after = try rec.journal.materialize(&live);
+    try std.testing.expectEqual(@as(usize, 5), live_after);
+}

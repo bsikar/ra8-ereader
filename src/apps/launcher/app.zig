@@ -180,12 +180,14 @@ pub const LauncherApp = struct {
     /// Maps a portrait 1072x1448 viewport tap to a grid tile index (3x3 layout).
     pub fn hitTestGridTile(self: *const LauncherApp, x: u16, y: u16, viewport_w: u16, viewport_h: u16) ?usize {
         if (self.shade.open or viewport_w == 0 or viewport_h == 0) return null;
+        if (x >= viewport_w or y >= viewport_h) return null;
         const grid_top: u16 = 48;
         const grid_bottom: u16 = @intCast((@as(u32, viewport_h) * 65) / 100);
-        if (y < grid_top or y >= grid_bottom) return null;
+        if (grid_bottom <= grid_top or y < grid_top or y >= grid_bottom) return null;
 
         const cols: u16 = self.reg.grid_cols;
         const rows: u16 = self.reg.grid_rows;
+        if (cols == 0 or rows == 0) return null;
         const cell_w = viewport_w / cols;
         const cell_h = (grid_bottom - grid_top) / rows;
         if (cell_w == 0 or cell_h == 0) return null;
@@ -217,7 +219,7 @@ pub const LauncherApp = struct {
         self.pending_launch.app_id_len = @intCast(n);
         self.pending_launch.pending = true;
         self.shade.setOpen(false);
-        self.last_timestamp_s += 1;
+        self.last_timestamp_s +|= 1;
         self.recent_feed.record(.app_launch, entry.id(), entry.title(), "Opened", self.last_timestamp_s);
         self.dirty_refresh = .quality_gc16;
     }
@@ -254,4 +256,27 @@ test "launcher grid hit-testing, fwapp launch, recent activity, and quick shade 
     try std.testing.expectEqual(@as(u8, 70), home.shade.frontlight_warm_pct);
     try std.testing.expect(home.shade.wifi_enabled);
     try std.testing.expectEqual(quick_shade.AudioRoute.bal_4_4mm, home.shade.audio_route);
+}
+
+test "launcher hitTestGridTile rejects OOB coords, tiny viewports, zero grid, and saturates timestamp" {
+    var home = LauncherApp.init();
+    // Out-of-bounds X/Y must never launch rightmost tile.
+    try std.testing.expect(home.hitTestGridTile(1072, 120, 1072, 1408) == null);
+    try std.testing.expect(home.hitTestGridTile(65_000, 120, 1072, 1408) == null);
+    try std.testing.expect(home.hitTestGridTile(100, 1408, 1072, 1408) == null);
+    // Tiny viewport where grid_bottom <= grid_top returns null cleanly.
+    try std.testing.expect(home.hitTestGridTile(10, 50, 100, 60) == null);
+    // Zero grid dimensions never divide by zero.
+    home.reg.grid_cols = 0;
+    try std.testing.expect(home.hitTestGridTile(100, 120, 1072, 1408) == null);
+    home.reg.grid_cols = 3;
+    home.reg.grid_rows = 0;
+    try std.testing.expect(home.hitTestGridTile(100, 120, 1072, 1408) == null);
+    home.reg.grid_rows = 3;
+
+    // Launch timestamp saturates at maxInt(u64) instead of wrapping/panicking.
+    home.last_timestamp_s = std.math.maxInt(u64);
+    home.handleAction(.{ .launch_app_id = "reader" });
+    try std.testing.expectEqual(std.math.maxInt(u64), home.last_timestamp_s);
+    try std.testing.expectEqualStrings("reader", home.consumeLaunchIntent().?);
 }

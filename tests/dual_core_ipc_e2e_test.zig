@@ -712,3 +712,84 @@ test "E2E 6: IPC ring full drop accounting, u32 head/tail wraparound, sequence g
     try testing.expectError(RingError.BadMagic, ring.popFrame());
     try testing.expectEqual(drops_before + 1, ring.ctrl.dropped_frames);
 }
+
+test "E2E dual-core IPC 256-frame wrap burst with interleaved CRC faults and thermal policy sweep" {
+    var ring = FramedSpscRing{};
+    var thermal_policy = try power.tmp1075.ThermalPolicy.init(.{});
+    const pd_contract = power.tps25751s.Contract{
+        .voltage_mv = 15_000,
+        .current_ma = 2_000,
+        .power_mw = 30_000,
+        .desktop_amp_capable = true,
+    };
+
+    var delivered: u32 = 0;
+    var crc_faults: u32 = 0;
+    var seq_resyncs: u32 = 0;
+    var expect_seq_gap = false;
+    var saw_desktop_lockout = false;
+    var i: u32 = 0;
+    while (i < 256) : (i += 1) {
+        // Sweep board temperature up into hot desktop-amp lockout (54 C) and back down across hysteresis.
+        const temp_mc: i32 = if (i < 128)
+            35_000 + @as(i32, @intCast(i * 150))
+        else
+            54_200 - @as(i32, @intCast((i - 128) * 150));
+        const tier = thermal_policy.evaluate(temp_mc);
+        const desktop_ok = power.desktopAmpAllowed(pd_contract, thermal_policy);
+        if (!desktop_ok) saw_desktop_lockout = true;
+
+        var payload: [10]u8 = undefined;
+        std.mem.writeInt(u32, payload[0..4], i, .little);
+        std.mem.writeInt(i32, payload[4..8], temp_mc, .little);
+        payload[8] = @backingInt(tier);
+        payload[9] = if (desktop_ok) 1 else 0;
+
+        const pos_before = ring.ctrl.head;
+        const tx_seq = try ring.pushFrame(.audio_thermal_foldback, payload[8], &payload);
+
+        // Inject deterministic 1-bit payload corruption every 17th frame.
+        if ((i % 17) == 5) {
+            const corrupt_idx: usize = @intCast((pos_before +% frame_header_len +% 2) & ring.mask());
+            ring.buf[corrupt_idx] ^= 0x04;
+            try testing.expectError(RingError.CrcMismatch, ring.popFrame());
+            crc_faults += 1;
+            expect_seq_gap = true;
+            continue;
+        }
+
+        if (expect_seq_gap) {
+            // Next valid frame after a dropped CRC frame triggers sequence resync.
+            try testing.expectError(RingError.SequenceError, ring.popFrame());
+            seq_resyncs += 1;
+            expect_seq_gap = false;
+            continue;
+        }
+
+        const rx = try ring.popFrame();
+        try testing.expectEqual(IpcOpcode.audio_thermal_foldback, rx.opcode);
+        try testing.expectEqual(tx_seq, rx.seq);
+        try testing.expectEqual(@as(usize, 10), rx.payload_len);
+        try testing.expectEqual(i, std.mem.readInt(u32, rx.payload[0..4], .little));
+        try testing.expectEqual(temp_mc, std.mem.readInt(i32, rx.payload[4..8], .little));
+        delivered += 1;
+    }
+
+    try testing.expect(saw_desktop_lockout);
+    try testing.expectEqual(@as(u32, 15), crc_faults);
+    try testing.expectEqual(@as(u32, 15), seq_resyncs);
+    try testing.expectEqual(@as(u32, 226), delivered);
+    try testing.expectEqual(crc_faults, ring.ctrl.dropped_frames);
+    try testing.expectEqual(seq_resyncs, ring.ctrl.seq_errors);
+    try testing.expectEqual(ring.ctrl.head, ring.ctrl.tail);
+
+    // Final cooled temperature recovers normal tier and restores desktop amp eligibility.
+    const cool_tier = thermal_policy.evaluate(32_000);
+    try testing.expectEqual(power.tmp1075.ThermalTier.normal, cool_tier);
+    try testing.expect(power.desktopAmpAllowed(pd_contract, thermal_policy));
+
+    // Critical over-temperature spike latches critical_shutdown even after cooling back down.
+    try testing.expectEqual(power.tmp1075.ThermalTier.critical_shutdown, thermal_policy.evaluate(80_000));
+    try testing.expectEqual(power.tmp1075.ThermalTier.critical_shutdown, thermal_policy.evaluate(30_000));
+    try testing.expect(!power.desktopAmpAllowed(pd_contract, thermal_policy));
+}

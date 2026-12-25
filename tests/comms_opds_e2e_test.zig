@@ -576,3 +576,147 @@ test "E2E corrupt/truncated HTTP responses and malformed OPDS XML feed recovery"
     try testing.expectEqual(@as(usize, 1), ok_page.entry_count);
     try testing.expectEqualStrings("Foundation", ok_page.entries[0].titleSlice());
 }
+
+test "E2E Wi-Fi disconnect storm backoff/captive gating and LanDrop PIN lockout/truncated upload abort" {
+    // 1. ReconnectBackoff exponential saturation + stable-link reset under 10-drop disconnect storm.
+    var backoff = comms.wifi_policy.ReconnectBackoff.init(.{
+        .base_ms = 500,
+        .max_ms = 8_000,
+        .max_attempts = 10,
+        .stable_reset_ms = 5_000,
+        .jitter_seed = 0x5EED,
+    });
+    var portal = comms.wifi_policy.CaptivePortalFsm.init(.{});
+
+    var now_ms: u64 = 1_000;
+    var i: usize = 0;
+    while (i < 10) : (i += 1) {
+        const wait = backoff.recordDisconnect(now_ms, .link_lost);
+        portal.resetOnLinkDown();
+        try testing.expect(!portal.isSyncAllowed());
+        try testing.expect(wait <= 8_000);
+        try testing.expect(!backoff.canAttempt(now_ms));
+        now_ms += wait + 1;
+        if (i + 1 < 10) {
+            try testing.expect(backoff.canAttempt(now_ms));
+        } else {
+            try testing.expect(!backoff.canAttempt(now_ms));
+        }
+    }
+    try testing.expect(backoff.isExhausted());
+
+    // Recover link -> captive redirect still blocks sync -> 204 online unlocks sync -> stable resets backoff.
+    backoff.reset();
+    _ = backoff.recordDisconnect(now_ms, .link_lost);
+    now_ms += 1_000;
+    backoff.recordConnected(now_ms);
+    var redirect_head = comms.http_client.ResponseHead{ .status_code = 302 };
+    const loc = "http://portal.example.invalid/login";
+    @memcpy(redirect_head.location_buf[0..loc.len], loc);
+    redirect_head.location_len = loc.len;
+    _ = portal.evaluateResponse(redirect_head, "", false);
+    try testing.expectEqual(comms.wifi_policy.PortalState.portal_detected, portal.state);
+    try testing.expect(!portal.isSyncAllowed());
+
+    _ = portal.evaluateResponse(.{ .status_code = 204 }, "", true);
+    try testing.expectEqual(comms.wifi_policy.PortalState.portal_authenticated, portal.state);
+    try testing.expect(portal.isSyncAllowed());
+    try testing.expect(backoff.tickStable(now_ms + 6_000));
+    try testing.expect(!backoff.isExhausted());
+
+    // 2. LanDropServer brute-force PIN lockout (429) -> rotatePin recovery + truncated upload sink.abort().
+    const TestSink = struct {
+        begins: u32 = 0,
+        bytes: u64 = 0,
+        finishes: u32 = 0,
+        aborts: u32 = 0,
+        fn beginFn(ptr: *anyopaque, _: []const u8, _: u64) comms.lan_server.LanServerError!void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            self.begins += 1;
+        }
+        fn writeFn(ptr: *anyopaque, chunk: []const u8) comms.lan_server.LanServerError!void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            self.bytes += chunk.len;
+        }
+        fn finishFn(ptr: *anyopaque, _: *const [32]u8, _: u64) comms.lan_server.LanServerError!void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            self.finishes += 1;
+        }
+        fn abortFn(ptr: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            self.aborts += 1;
+        }
+        fn iface(self: *@This()) comms.lan_server.UploadSink {
+            return .{
+                .ptr = @ptrCast(self),
+                .begin = beginFn,
+                .writeChunk = writeFn,
+                .finish = finishFn,
+                .abort = abortFn,
+            };
+        }
+    };
+
+    var srv = try comms.lan_server.LanDropServer.init(.{
+        .pin = "654321".*,
+        .max_upload_bytes = 4096,
+        .max_failed_attempts = 3,
+    });
+    var sink = TestSink{};
+    var wire = MockHttpTransport{};
+
+    const bad_pin_req =
+        "POST /upload HTTP/1.1\r\n" ++
+        "Host: 192.0.2.10\r\n" ++
+        "X-Pin: 000000\r\n" ++
+        "X-Filename: book.epub\r\n" ++
+        "Content-Length: 4\r\n" ++
+        "\r\nDATA";
+
+    for (0..3) |_| {
+        wire.tx_len = 0;
+        wire.setResponse(bad_pin_req);
+        try testing.expectError(
+            comms.lan_server.LanServerError.Unauthorized,
+            srv.handleConnection(wire.transport(), sink.iface()),
+        );
+        try testing.expect(std.mem.indexOf(u8, wire.tx_buf[0..wire.tx_len], "401") != null);
+    }
+    try testing.expect(srv.isLockedOut());
+
+    // Even the previously valid PIN is rejected with 429 while locked out.
+    const good_old_pin_req =
+        "POST /upload HTTP/1.1\r\n" ++
+        "Host: 192.0.2.10\r\n" ++
+        "X-Pin: 654321\r\n" ++
+        "X-Filename: book.epub\r\n" ++
+        "Content-Length: 4\r\n" ++
+        "\r\nDATA";
+    wire.tx_len = 0;
+    wire.setResponse(good_old_pin_req);
+    try testing.expectError(
+        comms.lan_server.LanServerError.PinLockedOut,
+        srv.handleConnection(wire.transport(), sink.iface()),
+    );
+    try testing.expect(std.mem.indexOf(u8, wire.tx_buf[0..wire.tx_len], "429") != null);
+
+    // Rotate PIN clears lockout; truncated upload body MUST trigger sink.abort() and never finish().
+    try srv.rotatePin("987654".*);
+    try testing.expect(!srv.isLockedOut());
+    const trunc_req =
+        "POST /upload HTTP/1.1\r\n" ++
+        "Host: 192.0.2.10\r\n" ++
+        "X-Pin: 987654\r\n" ++
+        "X-Filename: cut.epub\r\n" ++
+        "Content-Length: 32\r\n" ++
+        "\r\nPARTIAL";
+    wire.tx_len = 0;
+    wire.setResponse(trunc_req);
+    try testing.expectError(
+        comms.lan_server.LanServerError.TruncatedUpload,
+        srv.handleConnection(wire.transport(), sink.iface()),
+    );
+    try testing.expectEqual(@as(u32, 1), sink.begins);
+    try testing.expectEqual(@as(u32, 0), sink.finishes);
+    try testing.expectEqual(@as(u32, 1), sink.aborts);
+}

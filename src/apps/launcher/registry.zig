@@ -71,6 +71,7 @@ pub const FwappDescriptor = struct {
 pub const RegistryError = error{
     RegistryFull,
     DuplicateId,
+    InvalidId,
     UnsignedRejected,
     CoreAppProtected,
     NotFound,
@@ -105,6 +106,7 @@ pub const AppRegistry = struct {
     }
 
     pub fn registerFwapp(self: *AppRegistry, desc: FwappDescriptor) RegistryError!void {
+        if (desc.id.len == 0) return error.InvalidId;
         if (!desc.signature_verified and !self.allow_unsigned_dev_apps) {
             return error.UnsignedRejected;
         }
@@ -296,4 +298,14 @@ test "launcher registry fault injection: truncated ID dedup, full registry, laun
         try reg.registerFwapp(.{ .id = app_id, .title = app_id, .signature_verified = true });
     }
     try std.testing.expectError(error.RegistryFull, reg.registerFwapp(.{ .id = "overflow", .title = "Over", .signature_verified = true }));
+}
+
+test "app registry rejects empty fwapp id" {
+    var reg = AppRegistry.initWithFirstParty();
+    try std.testing.expectError(error.InvalidId, reg.registerFwapp(.{
+        .id = "",
+        .title = "Empty",
+        .signature_verified = true,
+    }));
+    try std.testing.expectEqual(@as(usize, 4), reg.count);
 }
