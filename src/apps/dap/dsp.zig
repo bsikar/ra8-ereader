@@ -59,6 +59,7 @@ pub const EqPreset = enum(u8) {
     }
 
     pub fn nextPreset(self: EqPreset) EqPreset {
+        if (self == .custom) return .flat;
         return @fromBackingInt(@intCast((@backingInt(self) + 1) % 9));
     }
 };
@@ -151,7 +152,7 @@ pub const VolumeControl = struct {
     /// Attenuation in 0.5 dB units (0 = 0.0 dB, 199 = -99.5 dB).
     pub fn attenuationHalfDb(self: *const VolumeControl) u8 {
         if (self.muted) return max_step;
-        return max_step - self.step;
+        return max_step -| self.step;
     }
 
     /// Signed deci-dB representation (e.g. -395 means -39.5 dB).
@@ -204,9 +205,11 @@ pub const DspState = struct {
     }
 
     pub fn adjustSelectedBand(self: *DspState, delta_half_db: i8) void {
-        const cur: i16 = self.bands_half_db[self.selected_band];
+        const idx: usize = @min(self.selected_band, eq_band_count - 1);
+        self.selected_band = @intCast(idx);
+        const cur: i16 = self.bands_half_db[idx];
         const next_val: i16 = cur + delta_half_db;
-        self.bands_half_db[self.selected_band] = @intCast(std.math.clamp(next_val, eq_min_half_db, eq_max_half_db));
+        self.bands_half_db[idx] = @intCast(std.math.clamp(next_val, eq_min_half_db, eq_max_half_db));
         self.preset = .custom;
         self.recomputePreamp();
     }
@@ -288,4 +291,35 @@ test "10-band eq presets, custom clamping, preamp headroom, crossfeed, and 0.5 d
     dsp.volume.stepUp(1);
     try std.testing.expect(!dsp.volume.muted);
     try std.testing.expectEqual(VolumeControl.se_route_cap_step, dsp.volume.step);
+}
+
+test "dap dsp fault injection: volume underflow/limit, invalid band, preset wrap, and tiny format buffer" {
+    // Corrupt out-of-range volume step must not underflow attenuationHalfDb.
+    var vol = VolumeControl{ .step = 250 };
+    try std.testing.expectEqual(@as(u8, 0), vol.attenuationHalfDb());
+    try std.testing.expectEqual(@as(i16, 0), vol.deciDb());
+    vol.setLimit(VolumeControl.se_route_cap_step);
+    try std.testing.expectEqual(VolumeControl.se_route_cap_step, vol.step);
+    vol.stepUp(255);
+    try std.testing.expectEqual(VolumeControl.se_route_cap_step, vol.step);
+    vol.stepDown(255);
+    try std.testing.expectEqual(VolumeControl.min_step, vol.step);
+    var tiny_buf: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), vol.formatDb(&tiny_buf).len);
+
+    // Out-of-range band index rejected on setBandHalfDb and clamped on adjustSelectedBand.
+    var dsp = DspState.init();
+    try std.testing.expectError(error.InvalidBand, dsp.setBandHalfDb(eq_band_count, 4));
+    dsp.selected_band = 255;
+    dsp.adjustSelectedBand(std.math.maxInt(i8));
+    try std.testing.expectEqual(@as(u8, eq_band_count - 1), dsp.selected_band);
+    try std.testing.expectEqual(eq_max_half_db, dsp.bands_half_db[eq_band_count - 1]);
+    try std.testing.expectEqual(@as(i8, -eq_max_half_db), dsp.preamp_half_db);
+    dsp.adjustSelectedBand(std.math.minInt(i8));
+    try std.testing.expectEqual(eq_min_half_db, dsp.bands_half_db[eq_band_count - 1]);
+
+    // Cycling from custom preset wraps cleanly to flat.
+    try std.testing.expectEqual(EqPreset.flat, EqPreset.custom.nextPreset());
+    dsp.toggleEq();
+    try std.testing.expectEqual(@as(i8, 0), dsp.preamp_half_db);
 }

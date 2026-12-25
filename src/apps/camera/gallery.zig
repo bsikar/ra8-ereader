@@ -65,7 +65,7 @@ pub const Gallery = struct {
         if (self.count >= max_photos) return error.GalleryFull;
 
         const id = self.next_photo_id;
-        self.next_photo_id += 1;
+        self.next_photo_id = if (id == std.math.maxInt(u32)) 1 else id + 1;
 
         var entry: PhotoEntry = .{
             .id = id,
@@ -124,7 +124,7 @@ pub const Gallery = struct {
             self.entries[i] = self.entries[i + 1];
         }
         self.count -= 1;
-        self.storage.free_kb += freed_kb;
+        self.storage.free_kb +|= freed_kb;
         self.delete_confirm_pending = false;
         if (self.count == 0) {
             self.selected_index = 0;
@@ -167,4 +167,43 @@ test "gallery capture save to SD, error guards, browse wrap, and two-step delete
     try std.testing.expectEqual(@as(usize, 1), gal.count);
     try std.testing.expectEqual(free_before + 220, gal.storage.free_kb);
     try std.testing.expectEqual(@as(u32, 2), gal.current().?.id);
+}
+
+test "camera gallery fault injection: unmounted SD, storage full, gallery full, delete guards, and u32 bounds" {
+    var gal = Gallery.init();
+    // Empty gallery operations stay safe.
+    try std.testing.expect(gal.current() == null);
+    gal.nextPhoto();
+    gal.prevPhoto();
+    try std.testing.expect(!gal.requestDeleteSelected());
+    try std.testing.expect(!gal.confirmDeleteSelected());
+
+    // Unmounted SD and StorageFull boundaries (including 2048 < 2200 full-res JPEG).
+    gal.storage.sd_mounted = false;
+    try std.testing.expectError(error.SdNotMounted, gal.saveCapture(.binned_1536x864, 0, false, 1));
+    gal.storage.sd_mounted = true;
+    gal.storage.free_kb = min_free_kb_for_capture - 1;
+    try std.testing.expectError(error.StorageFull, gal.saveCapture(.binned_1536x864, 0, false, 1));
+    gal.storage.free_kb = min_free_kb_for_capture;
+    try std.testing.expectError(error.StorageFull, gal.saveCapture(.full_4608x2592, 0, false, 1));
+
+    // Photo ID wrap at maxInt(u32) and free_kb saturation on delete.
+    gal.storage.free_kb = std.math.maxInt(u32);
+    gal.next_photo_id = std.math.maxInt(u32);
+    const saved = try gal.saveCapture(.binned_1536x864, 0, false, 10);
+    try std.testing.expectEqual(std.math.maxInt(u32), saved.id);
+    try std.testing.expectEqual(@as(u32, 1), gal.next_photo_id);
+    gal.storage.free_kb = std.math.maxInt(u32) - 10;
+    try std.testing.expect(!gal.confirmDeleteSelected());
+    try std.testing.expect(gal.requestDeleteSelected());
+    try std.testing.expect(gal.confirmDeleteSelected());
+    try std.testing.expectEqual(std.math.maxInt(u32), gal.storage.free_kb);
+    try std.testing.expectEqual(@as(usize, 0), gal.count);
+
+    // Fill gallery to max_photos and verify GalleryFull.
+    gal.storage.free_kb = 512_000;
+    for (0..max_photos) |i| {
+        _ = try gal.saveCapture(.binned_1536x864, 0, false, @intCast(i));
+    }
+    try std.testing.expectError(error.GalleryFull, gal.saveCapture(.binned_1536x864, 0, false, 999));
 }

@@ -144,8 +144,8 @@ pub const OutputController = struct {
         }
 
         self.route = next_route;
-        self.switch_count += 1;
-        self.mute_transitions += 1;
+        self.switch_count +|= 1;
+        self.mute_transitions +|= 1;
         self.active_lockout = lockout;
         return .{
             .accepted = true,
@@ -172,8 +172,8 @@ pub const OutputController = struct {
             self.amp_mode = .portable;
             self.active_lockout = .none;
             if (changed) {
-                self.switch_count += 1;
-                self.mute_transitions += 1;
+                self.switch_count +|= 1;
+                self.mute_transitions +|= 1;
             }
             return .{
                 .accepted = true,
@@ -196,8 +196,8 @@ pub const OutputController = struct {
         self.amp_mode = .desktop;
         self.active_lockout = .none;
         if (changed) {
-            self.switch_count += 1;
-            self.mute_transitions += 1;
+            self.switch_count +|= 1;
+            self.mute_transitions +|= 1;
         }
         return .{
             .accepted = true,
@@ -212,14 +212,15 @@ pub const OutputController = struct {
 
         if (env.thermal_tier == .critical_shutdown) {
             const was_desktop = self.amp_mode == .desktop;
+            const newly_muted = !self.emergency_muted;
             self.amp_mode = .portable;
             self.emergency_muted = true;
             self.active_lockout = .thermal_critical_mute;
-            if (was_desktop) self.mute_transitions += 1;
+            if (was_desktop or newly_muted) self.mute_transitions +|= 1;
             return .{
                 .accepted = true,
                 .lockout = .thermal_critical_mute,
-                .requires_mute_transition = was_desktop,
+                .requires_mute_transition = was_desktop or newly_muted,
                 .demoted_to_portable = was_desktop,
             };
         }
@@ -229,7 +230,7 @@ pub const OutputController = struct {
             const reason = self.canEnableDesktop();
             if (reason != .none) {
                 self.amp_mode = .portable;
-                self.mute_transitions += 1;
+                self.mute_transitions +|= 1;
                 self.active_lockout = reason;
                 return .{
                     .accepted = true,
@@ -341,7 +342,7 @@ pub const MicRecorderStub = struct {
         if (self.state != .recording and self.state != .paused) return false;
         self.state = .saved;
         if (self.elapsed_ms > 0) {
-            self.saved_clips += 1;
+            self.saved_clips +|= 1;
             return true;
         }
         return false;
@@ -405,4 +406,42 @@ test "inline and MEMS mic recorder stub flow" {
     try std.testing.expectEqual(@as(u32, 1), rec.saved_clips);
     rec.setInlineDetected(false);
     try std.testing.expectEqual(MicSource.mems_im73a135, rec.source);
+}
+
+test "dap output fault injection: critical thermal mute from portable, counter saturation, and recorder bounds" {
+    var out = OutputController.init();
+    // Critical thermal from portable mode must still trigger an emergency mute transition once.
+    const crit1 = out.updateEnvironment(.{ .thermal_tier = .critical_shutdown });
+    try std.testing.expect(out.emergency_muted);
+    try std.testing.expect(crit1.requires_mute_transition);
+    try std.testing.expect(!crit1.demoted_to_portable);
+    try std.testing.expectEqual(@as(u32, 1), out.mute_transitions);
+    const crit2 = out.updateEnvironment(.{ .thermal_tier = .critical_shutdown });
+    try std.testing.expect(!crit2.requires_mute_transition);
+
+    // Route & amp changes refused while critical thermal stands.
+    try std.testing.expect(!out.setRoute(.bal_4_4mm).accepted);
+    try std.testing.expect(!out.setAmpMode(.desktop).accepted);
+
+    // Recovery clears emergency mute and saturates counters without overflow.
+    _ = out.updateEnvironment(.{ .thermal_tier = .normal, .pd_desktop_capable = true });
+    try std.testing.expect(!out.emergency_muted);
+    out.switch_count = std.math.maxInt(u32);
+    out.mute_transitions = std.math.maxInt(u32);
+    try std.testing.expect(out.setRoute(.bal_4_4mm).accepted);
+    try std.testing.expectEqual(std.math.maxInt(u32), out.switch_count);
+    try std.testing.expectEqual(std.math.maxInt(u32), out.mute_transitions);
+
+    // Recorder bounds: zero-length save returns false, huge dt_ms clamps to max_clip_ms, saved_clips saturates.
+    var rec = MicRecorderStub.init();
+    try std.testing.expect(!rec.stopAndSave());
+    rec.start();
+    try std.testing.expect(!rec.stopAndSave());
+    rec.start();
+    rec.tick(std.math.maxInt(u32), 500);
+    try std.testing.expectEqual(MicRecorderStub.max_clip_ms, rec.elapsed_ms);
+    try std.testing.expectEqual(@as(i16, 0), rec.peak_dbfs_tenths);
+    rec.saved_clips = std.math.maxInt(u32);
+    try std.testing.expect(rec.stopAndSave());
+    try std.testing.expectEqual(std.math.maxInt(u32), rec.saved_clips);
 }

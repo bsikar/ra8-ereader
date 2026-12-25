@@ -56,6 +56,9 @@ pub const OtaController = struct {
     }
 
     pub fn checkForUpdate(self: *OtaController, wifi_connected: bool) bool {
+        if (self.state == .downloading or self.state == .verifying_signature or self.state == .rebooting) {
+            return false;
+        }
         if (!wifi_connected) {
             self.state = .failed;
             self.last_error = .no_network;
@@ -239,4 +242,50 @@ test "factory reset requires multi-step confirmation and allows cancel before er
     try std.testing.expect(reset.confirmErase());
     try std.testing.expect(reset.wipe_executed);
     try std.testing.expectEqual(FactoryResetStage.reboot_pending, reset.stage);
+}
+
+test "system ota and factory reset fault injection: out-of-order transitions and in-flight check guard" {
+    var ota = OtaController.init();
+    const ok_pwr = device.PowerStatus{ .soc_pct = 80, .charge_state = .discharging };
+    const low_pwr = device.PowerStatus{ .soc_pct = 5, .charge_state = .discharging };
+
+    // Out-of-order callbacks while idle do not corrupt state.
+    ota.onCheckComplete(true, "9.9.9", 100);
+    try std.testing.expectEqual(OtaState.idle, ota.state);
+    try std.testing.expect(!ota.startDownloadAndApply(&ok_pwr, true));
+    ota.onDownloadProgress(100);
+    ota.onSignatureVerified(true);
+    try std.testing.expect(!ota.commitAndReboot(&ok_pwr));
+
+    // Oversized version string truncates cleanly; checkForUpdate is blocked mid-download/verify/reboot.
+    try std.testing.expect(ota.checkForUpdate(true));
+    const long_ver = ("2.").* ++ @as([40]u8, @splat('0'));
+    ota.onCheckComplete(true, &long_ver, 4096);
+    try std.testing.expectEqual(@as(usize, max_ver_len), ota.availableVersion().len);
+    try std.testing.expect(ota.startDownloadAndApply(&ok_pwr, true));
+    try std.testing.expect(!ota.checkForUpdate(true));
+    ota.onDownloadProgress(250);
+    try std.testing.expectEqual(@as(u8, 100), ota.download_pct);
+    try std.testing.expectEqual(OtaState.verifying_signature, ota.state);
+    try std.testing.expect(!ota.checkForUpdate(true));
+    ota.onSignatureVerified(true);
+
+    // Low battery right before commit blocks reboot safely.
+    try std.testing.expect(!ota.commitAndReboot(&low_pwr));
+    try std.testing.expectEqual(OtaErrorReason.low_battery_guard, ota.last_error);
+    try std.testing.expect(!ota.reboot_requested);
+
+    // Factory reset rejects skipped stages and freezes keep_sd_media/cancel after erase.
+    var fr = FactoryResetController.init();
+    try std.testing.expect(!fr.advanceToFinalConfirm());
+    try std.testing.expect(!fr.confirmErase());
+    fr.begin();
+    try std.testing.expect(!fr.confirmErase());
+    try std.testing.expect(fr.advanceToFinalConfirm());
+    const keep_before = fr.keep_sd_media;
+    fr.toggleKeepSdMedia();
+    try std.testing.expectEqual(keep_before, fr.keep_sd_media);
+    try std.testing.expect(fr.confirmErase());
+    fr.cancel();
+    try std.testing.expectEqual(FactoryResetStage.reboot_pending, fr.stage);
 }

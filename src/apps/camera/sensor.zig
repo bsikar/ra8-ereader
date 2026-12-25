@@ -198,7 +198,7 @@ pub const FlashController = struct {
         if (!should_fire) return false;
         self.strobe_active = true;
         self.strobe_elapsed_ms = 0;
-        self.strobe_fire_count += 1;
+        self.strobe_fire_count +|= 1;
         return true;
     }
 
@@ -212,7 +212,7 @@ pub const FlashController = struct {
         }
         self.thermal_locked = false;
         if (self.strobe_active) {
-            const next_elapsed = @as(u32, self.strobe_elapsed_ms) + dt_ms;
+            const next_elapsed = @as(u64, self.strobe_elapsed_ms) + dt_ms;
             if (next_elapsed >= self.strobe_timeout_ms) {
                 self.strobe_active = false;
                 self.strobe_elapsed_ms = 0;
@@ -358,7 +358,7 @@ pub const SensorController = struct {
             return std.fmt.bufPrint(out, "0.0 EV", .{}) catch out[0..0];
         }
         const sign: u8 = if (self.ev_thirds > 0) '+' else '-';
-        const abs_thirds: u8 = @intCast(if (self.ev_thirds < 0) -self.ev_thirds else self.ev_thirds);
+        const abs_thirds: u8 = @abs(self.ev_thirds);
         const whole = abs_thirds / 3;
         const frac: u8 = switch (abs_thirds % 3) {
             0 => 0,
@@ -397,13 +397,14 @@ pub const SensorController = struct {
     pub fn tick(self: *SensorController, dt_ms: u32) bool {
         self.flash.tick(dt_ms, self.thermal);
         if (self.state != .previewing) return false;
-        self.preview_accum_ms += dt_ms;
-        const interval = self.preview_mode.frameIntervalMs();
-        if (self.preview_accum_ms >= interval) {
-            self.preview_accum_ms %= interval;
-            self.preview_frames_rendered += 1;
+        const accum: u64 = @as(u64, self.preview_accum_ms) + dt_ms;
+        const interval: u64 = self.preview_mode.frameIntervalMs();
+        if (accum >= interval) {
+            self.preview_accum_ms = @intCast(accum % interval);
+            self.preview_frames_rendered +|= 1;
             return true;
         }
+        self.preview_accum_ms = @intCast(accum);
         return false;
     }
 
@@ -485,4 +486,47 @@ test "imx708+dw9807 power sequencing, safe rail shutdown order, af, ev, and tps6
         .cam_3v3_off,
         .cam_pwr_en_low,
     }, sensor.sequenceLog());
+}
+
+test "camera sensor fault injection: thermal critical powerUp, huge dt_ms wrap, minInt EV, and invalid states" {
+    var cam = SensorController.init();
+    // Invalid state actions while powered off are rejected cleanly.
+    try std.testing.expect(!cam.triggerAutofocus(0, 255));
+    try std.testing.expect(!cam.beginCapture());
+    cam.completeAutofocus(true, 900, 700);
+    try std.testing.expectEqual(SensorState.off, cam.state);
+
+    // Thermal critical refuses powerUp and keeps rails unpowered.
+    cam.updateThermal(.critical);
+    try std.testing.expectError(error.ThermalCritical, cam.powerUp());
+    try std.testing.expect(!cam.rails.isPowered());
+
+    // Normal powerUp + extreme dt_ms must not overflow preview or strobe timers.
+    cam.updateThermal(.normal);
+    try cam.powerUp();
+    cam.preview_accum_ms = 100;
+    cam.preview_frames_rendered = std.math.maxInt(u32);
+    try std.testing.expect(cam.tick(std.math.maxInt(u32)));
+    try std.testing.expectEqual(std.math.maxInt(u32), cam.preview_frames_rendered);
+
+    try std.testing.expect(cam.flash.setMode(.on_strobe, .normal));
+    cam.flash.strobe_fire_count = std.math.maxInt(u32);
+    try std.testing.expect(cam.beginCapture());
+    try std.testing.expectEqual(std.math.maxInt(u32), cam.flash.strobe_fire_count);
+    cam.flash.strobe_elapsed_ms = 50;
+    _ = cam.tick(std.math.maxInt(u32));
+    try std.testing.expect(!cam.flash.strobe_active);
+
+    // Dropped rail before finishCaptureToPreview forces safeShutdown.
+    cam.rails.cam_3v3_ldo = false;
+    cam.finishCaptureToPreview();
+    try std.testing.expectEqual(SensorState.off, cam.state);
+    try std.testing.expect(!cam.rails.isPowered());
+
+    // Corrupt minInt(i8) ev_thirds formats safely without signed negation overflow.
+    cam.ev_thirds = std.math.minInt(i8);
+    var buf: [16]u8 = undefined;
+    try std.testing.expect(cam.formatEv(&buf).len > 0);
+    var tiny: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), cam.formatEv(&tiny).len);
 }

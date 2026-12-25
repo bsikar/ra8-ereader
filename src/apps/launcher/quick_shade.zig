@@ -179,3 +179,30 @@ test "quick toggles shade warm/cool sliders, presets, radios, audio route, and r
     try std.testing.expect(shade.consumeManualRefresh());
     try std.testing.expect(!shade.consumeManualRefresh());
 }
+
+test "quick_shade fault injection: frontlight slider clamping, desktop auto-clear, and one-shot refresh" {
+    var shade = QuickShade.init();
+    shade.setWarmPct(255);
+    shade.setCoolPct(255);
+    try std.testing.expectEqual(@as(u8, 100), shade.frontlight_warm_pct);
+    try std.testing.expectEqual(@as(u8, 100), shade.frontlight_cool_pct);
+    shade.stepWarm(std.math.minInt(i8));
+    shade.stepCool(std.math.minInt(i8));
+    try std.testing.expectEqual(@as(u8, 0), shade.frontlight_warm_pct);
+    try std.testing.expectEqual(@as(u8, 0), shade.frontlight_cool_pct);
+    shade.stepWarm(std.math.maxInt(i8));
+    try std.testing.expectEqual(@as(u8, 100), shade.frontlight_warm_pct);
+
+    // Leaving 4.4mm BAL clears desktop_amp_active cleanly.
+    shade.audio_route = .bal_4_4mm;
+    shade.desktop_amp_active = true;
+    shade.cycleAudioRoute();
+    try std.testing.expectEqual(AudioRoute.bluetooth, shade.audio_route);
+    try std.testing.expect(!shade.desktop_amp_active);
+
+    // Manual full refresh is strictly one-shot.
+    try std.testing.expect(!shade.consumeManualRefresh());
+    shade.requestFullRefresh();
+    try std.testing.expect(shade.consumeManualRefresh());
+    try std.testing.expect(!shade.consumeManualRefresh());
+}

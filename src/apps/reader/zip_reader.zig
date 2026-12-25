@@ -144,6 +144,9 @@ pub const ZipArchive = struct {
                 .uncompressed_size = uncomp_sz,
                 .local_header_offset = lfh_off,
             };
+            if (name_slice.len > MAX_ENTRY_NAME_LEN) {
+                archive.truncated_entries = true;
+            }
             const copy_n = @min(name_slice.len, MAX_ENTRY_NAME_LEN);
             @memcpy(entry.name_buf[0..copy_n], name_slice[0..copy_n]);
             entry.name_len = @intCast(copy_n);
@@ -373,7 +376,7 @@ pub fn resolveOpfHref(opf_path: []const u8, href: []const u8, out: []u8) ?[]cons
     if (!isSafeZipPath(href)) return null;
     const dir_end: usize = if (std.mem.lastIndexOfScalar(u8, opf_path, '/')) |slash| slash + 1 else 0;
     const prefix = opf_path[0..dir_end];
-    if (prefix.len + href.len > out.len) return null;
+    if (href.len > out.len or prefix.len > out.len - href.len) return null;
     @memcpy(out[0..prefix.len], prefix);
     @memcpy(out[prefix.len .. prefix.len + href.len], href);
     const joined = out[0 .. prefix.len + href.len];
@@ -398,8 +401,8 @@ pub fn inflateRaw(src: []const u8, out: []u8) ZipError!usize {
                 const len = try br.readU16Le();
                 const nlen = try br.readU16Le();
                 if (len != ~nlen) return error.InvalidDeflateStream;
-                if (br.byte_pos + len > src.len) return error.InvalidDeflateStream;
-                if (out_pos + len > out.len) return error.OutputBufferTooSmall;
+                if (len > src.len - br.byte_pos) return error.InvalidDeflateStream;
+                if (len > out.len - out_pos) return error.OutputBufferTooSmall;
                 @memcpy(out[out_pos .. out_pos + len], src[br.byte_pos .. br.byte_pos + len]);
                 br.byte_pos += len;
                 out_pos += len;
@@ -731,4 +734,104 @@ test "zip_reader stored/deflate edge cases and adversarial rejection" {
     try std.testing.expectError(error.TruncatedArchive, ZipArchive.parse("PK\x05\x06"));
     const junk: [64]u8 = @splat(0xAA);
     try std.testing.expectError(error.InvalidArchive, ZipArchive.parse(&junk));
+}
+
+test "zip_reader fault injection: corrupt archives, traversal paths, crc/size mismatch, and invalid deflate" {
+    // Truncated and signature-less archives.
+    try std.testing.expectError(error.TruncatedArchive, ZipArchive.parse("short"));
+    const zeros: [32]u8 = @splat(0);
+    try std.testing.expectError(error.InvalidArchive, ZipArchive.parse(&zeros));
+
+    // Unsafe path rejection matrix.
+    try std.testing.expect(!isSafeZipPath(""));
+    try std.testing.expect(!isSafeZipPath("/etc/passwd"));
+    try std.testing.expect(!isSafeZipPath("../escape.txt"));
+    try std.testing.expect(!isSafeZipPath("dir/../escape.txt"));
+    try std.testing.expect(!isSafeZipPath("dir\\win.txt"));
+    try std.testing.expect(!isSafeZipPath("bad\x00name.txt"));
+    try std.testing.expect(!isSafeZipPath("ctrl\x1fname.txt"));
+    try std.testing.expect(isSafeZipPath("OEBPS/ch01.xhtml"));
+
+    // OPF href resolution guards against traversal and undersized buffer.
+    var small_out: [8]u8 = undefined;
+    try std.testing.expect(resolveOpfHref("OEBPS/content.opf", "../evil.xhtml", &small_out) == null);
+    try std.testing.expect(resolveOpfHref("OEBPS/content.opf", "chapter01.xhtml", &small_out) == null);
+
+    // Build a valid stored single-entry ZIP and inject faults into it.
+    const long_name_arr = ("a/").* ++ @as([130]u8, @splat('x')) ++ (".txt").*;
+    const long_name: []const u8 = &long_name_arr;
+    const body = "hello";
+    const crc = ieeeCrc32(body);
+    var zip_buf: [512]u8 = @splat(0);
+    var pos: usize = 0;
+    // Local file header
+    std.mem.writeInt(u32, zip_buf[pos..][0..4], LFH_SIG, .little);
+    std.mem.writeInt(u16, zip_buf[pos + 8 ..][0..2], 0, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 14 ..][0..4], crc, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 18 ..][0..4], body.len, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 22 ..][0..4], body.len, .little);
+    std.mem.writeInt(u16, zip_buf[pos + 26 ..][0..2], long_name.len, .little);
+    @memcpy(zip_buf[pos + 30 .. pos + 30 + long_name.len], long_name);
+    @memcpy(zip_buf[pos + 30 + long_name.len .. pos + 30 + long_name.len + body.len], body);
+    const cd_off: u32 = @intCast(30 + long_name.len + body.len);
+    pos = cd_off;
+    // Central directory header
+    std.mem.writeInt(u32, zip_buf[pos..][0..4], CDH_SIG, .little);
+    std.mem.writeInt(u16, zip_buf[pos + 10 ..][0..2], 0, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 16 ..][0..4], crc, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 20 ..][0..4], body.len, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 24 ..][0..4], body.len, .little);
+    std.mem.writeInt(u16, zip_buf[pos + 28 ..][0..2], long_name.len, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 42 ..][0..4], 0, .little);
+    @memcpy(zip_buf[pos + 46 .. pos + 46 + long_name.len], long_name);
+    const cd_size: u32 = @intCast(46 + long_name.len);
+    pos += cd_size;
+    // EOCD
+    std.mem.writeInt(u32, zip_buf[pos..][0..4], EOCD_SIG, .little);
+    std.mem.writeInt(u16, zip_buf[pos + 8 ..][0..2], 1, .little);
+    std.mem.writeInt(u16, zip_buf[pos + 10 ..][0..2], 1, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 12 ..][0..4], cd_size, .little);
+    std.mem.writeInt(u32, zip_buf[pos + 16 ..][0..4], cd_off, .little);
+    const zip_len = pos + 22;
+
+    // Long filename (>128B) sets truncated_entries and resolves via streaming fallback.
+    const parsed = try ZipArchive.parse(zip_buf[0..zip_len]);
+    try std.testing.expect(parsed.truncated_entries);
+    var out_buf: [16]u8 = undefined;
+    const extracted = try parsed.readEntryByName(zip_buf[0..zip_len], long_name, &out_buf);
+    try std.testing.expectEqualStrings(body, extracted);
+
+    // Output buffer too small rejected cleanly.
+    var tiny_out: [2]u8 = undefined;
+    try std.testing.expectError(error.OutputBufferTooSmall, parsed.readEntryByName(zip_buf[0..zip_len], long_name, &tiny_out));
+
+    // Corrupt body byte -> CrcMismatch.
+    var corrupt = zip_buf;
+    corrupt[30 + long_name.len] ^= 0xFF;
+    try std.testing.expectError(error.CrcMismatch, parsed.readEntryByName(corrupt[0..zip_len], long_name, &out_buf));
+
+    // Corrupt LFH signature -> InvalidArchive.
+    var bad_lfh = zip_buf;
+    bad_lfh[0] = 0;
+    try std.testing.expectError(error.InvalidArchive, parsed.readEntryByName(bad_lfh[0..zip_len], long_name, &out_buf));
+
+    // Unsupported compression method (99) rejected cleanly.
+    var bad_method = parsed.entries[0];
+    bad_method.method = @fromBackingInt(99);
+    try std.testing.expectError(error.UnsupportedMethod, parsed.readEntry(zip_buf[0..zip_len], &bad_method, &out_buf));
+
+    // Zip bomb guards: uncompressed > MAX or zero compressed deflate size.
+    var bomb = parsed.entries[0];
+    bomb.uncompressed_size = MAX_UNCOMPRESSED_ENTRY_BYTES + 1;
+    try std.testing.expectError(error.ZipBombDetected, parsed.readEntry(zip_buf[0..zip_len], &bomb, &out_buf));
+    var zero_comp = parsed.entries[0];
+    zero_comp.method = .deflate;
+    zero_comp.compressed_size = 0;
+    zero_comp.uncompressed_size = 32;
+    try std.testing.expectError(error.ZipBombDetected, parsed.readEntry(zip_buf[0..zip_len], &zero_comp, &out_buf));
+
+    // Raw DEFLATE fault injection: invalid btype=3, bad stored LEN/~NLEN, truncated stream.
+    try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&.{0b0000_0111}, &out_buf));
+    try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&.{ 0x01, 0x04, 0x00, 0x00, 0x00 }, &out_buf));
+    try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&.{}, &out_buf));
 }

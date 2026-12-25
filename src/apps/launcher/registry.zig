@@ -108,7 +108,8 @@ pub const AppRegistry = struct {
         if (!desc.signature_verified and !self.allow_unsigned_dev_apps) {
             return error.UnsignedRejected;
         }
-        if (self.findIndex(desc.id) != null) return error.DuplicateId;
+        const id_key = desc.id[0..@min(desc.id.len, max_id_len)];
+        if (self.findIndex(id_key) != null) return error.DuplicateId;
         if (self.count >= max_apps) return error.RegistryFull;
 
         var entry: AppEntry = .{
@@ -158,13 +159,13 @@ pub const AppRegistry = struct {
 
     pub fn recordLaunch(self: *AppRegistry, app_id: []const u8) ?*const AppEntry {
         const idx = self.findIndex(app_id) orelse return null;
-        self.entries[idx].launch_count += 1;
+        self.entries[idx].launch_count +|= 1;
         return &self.entries[idx];
     }
 
     pub fn pageSlice(self: *const AppRegistry) []const AppEntry {
         const per_page = self.itemsPerPage();
-        const start = @min(self.page_index * per_page, self.count);
+        const start = @min(self.page_index *| per_page, self.count);
         const end = @min(start + per_page, self.count);
         return self.entries[start..end];
     }
@@ -264,4 +265,35 @@ test "launcher registry pagination across >9 apps and dev-mode unsigned fwapp po
     try std.testing.expectEqual(@as(usize, 2), reg.pageSlice().len);
     reg.prevPage();
     try std.testing.expectEqual(@as(usize, 0), reg.page_index);
+}
+
+test "launcher registry fault injection: truncated ID dedup, full registry, launch wrap, and zero grid" {
+    var reg = AppRegistry.initWithFirstParty();
+    const long_a = @as([max_id_len]u8, @splat('a')) ++ ("_one").*;
+    const long_b = @as([max_id_len]u8, @splat('a')) ++ ("_two").*;
+    try reg.registerFwapp(.{ .id = &long_a, .title = "Long A", .signature_verified = true });
+    try std.testing.expectError(error.DuplicateId, reg.registerFwapp(.{ .id = &long_b, .title = "Long B", .signature_verified = true }));
+    try std.testing.expectError(error.NotFound, reg.unregisterFwapp("missing.fwapp"));
+    try std.testing.expect(reg.recordLaunch("missing.fwapp") == null);
+
+    // Launch count saturates at maxInt(u32).
+    reg.entries[0].launch_count = std.math.maxInt(u32);
+    try std.testing.expectEqual(std.math.maxInt(u32), reg.recordLaunch("reader").?.launch_count);
+
+    // Zero grid dimensions and huge page_index remain safe.
+    reg.grid_cols = 0;
+    try std.testing.expectEqual(@as(usize, 1), reg.pageCount());
+    reg.page_index = std.math.maxInt(usize);
+    try std.testing.expectEqual(@as(usize, 0), reg.pageSlice().len);
+    reg.grid_cols = 3;
+    reg.page_index = 0;
+
+    // Fill to max_apps and assert RegistryFull.
+    var n: usize = 0;
+    while (reg.count < max_apps) : (n += 1) {
+        var id_buf: [16]u8 = undefined;
+        const app_id = std.fmt.bufPrint(&id_buf, "fill_{d}", .{n}) catch "";
+        try reg.registerFwapp(.{ .id = app_id, .title = app_id, .signature_verified = true });
+    }
+    try std.testing.expectError(error.RegistryFull, reg.registerFwapp(.{ .id = "overflow", .title = "Over", .signature_verified = true }));
 }

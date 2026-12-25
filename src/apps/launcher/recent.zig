@@ -58,9 +58,11 @@ pub const RecentActivity = struct {
         subtitle_str: []const u8,
         timestamp_s: u64,
     ) void {
+        const id_key = app_id[0..@min(app_id.len, max_app_id_len)];
+        const label_key = label_str[0..@min(label_str.len, max_label_len)];
         var existing_idx: ?usize = null;
         for (self.items[0..self.count], 0..) |*it, idx| {
-            if (std.mem.eql(u8, it.appId(), app_id) and std.mem.eql(u8, it.label(), label_str)) {
+            if (std.mem.eql(u8, it.appId(), id_key) and std.mem.eql(u8, it.label(), label_key)) {
                 existing_idx = idx;
                 break;
             }
@@ -125,4 +127,24 @@ test "recent activity promotes duplicates to head and bounds capacity" {
     }
     try std.testing.expectEqual(max_recent_items, rec.count);
     try std.testing.expectEqualStrings("Item 11", rec.items[0].label());
+}
+
+test "recent activity fault injection: oversized string dedup, LRU eviction, and clear" {
+    var recent = RecentActivity.init();
+    const long_id = ("app_").* ++ @as([40]u8, @splat('x'));
+    const long_label = ("lbl_").* ++ @as([60]u8, @splat('y'));
+    recent.record(.app_launch, &long_id, &long_label, "s1", 10);
+    recent.record(.app_launch, &long_id, &long_label, "s2", 20);
+    try std.testing.expectEqual(@as(usize, 1), recent.slice().len);
+    try std.testing.expectEqualStrings("s2", recent.slice()[0].subtitle());
+
+    for (0..max_recent_items + 4) |i| {
+        var b: [16]u8 = undefined;
+        const lbl = std.fmt.bufPrint(&b, "item_{d}", .{i}) catch "";
+        recent.record(.book_read, "reader", lbl, "", @intCast(100 + i));
+    }
+    try std.testing.expectEqual(@as(usize, max_recent_items), recent.slice().len);
+    try std.testing.expectEqualStrings("item_11", recent.slice()[0].label());
+    recent.clear();
+    try std.testing.expectEqual(@as(usize, 0), recent.slice().len);
 }
