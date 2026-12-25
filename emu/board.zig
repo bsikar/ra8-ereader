@@ -539,7 +539,34 @@ pub const EreaderState = struct {
                 .timestamp_ns = self.now_ns,
             });
         }
-        if (self.therm.alert_active) {
+        if (self.pmic.fault_nack) {
+            sink.report(.{
+                .code = "PMIC_I2C_NACK",
+                .subsystem = "epd",
+                .severity = .critical,
+                .message = "TPS651851 I2C NACK fault injected (HV rails locked out)",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.therm.fault_stuck_low) {
+            sink.report(.{
+                .code = "TMP1075_STUCK_LOW",
+                .subsystem = "thermal",
+                .severity = .critical,
+                .message = "TMP1075 audio thermal bus stuck low (AUDIO_THERM_ALERT_N asserted)",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.charger.isBrownout()) {
+            sink.report(.{
+                .code = "CHARGER_BROWNOUT_WARNING",
+                .subsystem = "charger",
+                .severity = .warning,
+                .message = "BQ25798 2S pack dropped below 6.5V brownout threshold without VBUS",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.therm.alert_active or self.therm.fault_stuck_low) {
             sink.report(.{
                 .code = "AUDIO_THERM_ALERT",
                 .subsystem = "thermal",
@@ -613,7 +640,27 @@ pub const EreaderState = struct {
             next_amp.audio_therm_alert_n = self.therm.alertNPin();
             self.amp.applyPins(next_amp, self.now_ns);
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
-            return std.fmt.bufPrint(out_buf, "{d}mC,alert={}", .{ self.therm.temp_mc, self.therm.alert_active });
+            return std.fmt.bufPrint(out_buf, "{d}mC,alert={}", .{ self.therm.temp_mc, self.therm.telemetry().alert_active });
+        }
+        if (std.mem.eql(u8, cmd, "thermal.stuck_low")) {
+            const stuck = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            self.therm.setStuckLowFault(stuck);
+            var next_amp = self.amp.pins;
+            next_amp.audio_therm_alert_n = self.therm.alertNPin();
+            self.amp.applyPins(next_amp, self.now_ns);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "stuck_low={},alert={}", .{ stuck, self.therm.telemetry().alert_active });
+        }
+        if (std.mem.eql(u8, cmd, "pmic.nack")) {
+            const nack = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            self.pmic.setNackFault(nack);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "nack={},pwrgood={}", .{ nack, self.pmic.pwrgoodPin() });
+        }
+        if (std.mem.eql(u8, cmd, "als.crc_fault")) {
+            const bad = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            self.als.injectCrcFault(bad);
+            return std.fmt.bufPrint(out_buf, "crc_fault={}", .{bad});
         }
         if (std.mem.eql(u8, cmd, "battery.set")) {
             var it = std.mem.splitScalar(u8, arg, ',');
@@ -754,6 +801,8 @@ pub const EreaderState = struct {
             self.amp.clearFaults();
             self.epd.hv_not_ready_faults = 0;
             self.pmic.seq_fault_count = 0;
+            self.pmic.setNackFault(false);
+            self.therm.setStuckLowFault(false);
             self.bt.seq_violation_count = 0;
             self.fl_drv.clearFaults();
             self.cam_iso.clearFaults();

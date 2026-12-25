@@ -93,6 +93,11 @@ pub const Tps651851 = struct {
     latched_temp_c: i8 = 25,
     reg_ptr: u8 = 0,
     seq_fault_count: u32 = 0,
+    fault_nack: bool = false,
+
+    pub fn setNackFault(self: *Tps651851, nack: bool) void {
+        self.fault_nack = nack;
+    }
 
     pub fn setPins(self: *Tps651851, periph_5v_en: bool, wakeup: bool, pwrup: bool, vcom_ctrl: bool) void {
         if (!periph_5v_en and (wakeup or pwrup)) {
@@ -148,6 +153,7 @@ pub const Tps651851 = struct {
     }
 
     pub fn pwrgoodPin(self: *const Tps651851) bool {
+        if (self.fault_nack) return false;
         return self.powerGoodByte() == pg_bits.all_hv_good;
     }
 
@@ -158,12 +164,12 @@ pub const Tps651851 = struct {
     }
 
     pub fn i2cAck(self: *const Tps651851) bool {
-        return self.periph_5v_en and self.wakeup_pin;
+        return !self.fault_nack and self.periph_5v_en and self.wakeup_pin;
     }
 
     pub fn i2cWrite(self: *Tps651851, data: []const u8) i2c.I2cError!void {
         if (!self.periph_5v_en) return error.BusIsolated;
-        if (!self.wakeup_pin) return error.Nack;
+        if (self.fault_nack or !self.wakeup_pin) return error.Nack;
         if (data.len == 0) return error.InvalidLength;
         self.reg_ptr = data[0];
         for (data[1..], 0..) |byte, idx| {
@@ -174,7 +180,7 @@ pub const Tps651851 = struct {
 
     pub fn i2cRead(self: *Tps651851, out: []u8) i2c.I2cError!usize {
         if (!self.periph_5v_en) return error.BusIsolated;
-        if (!self.wakeup_pin) return error.Nack;
+        if (self.fault_nack or !self.wakeup_pin) return error.Nack;
         for (out, 0..) |*slot, idx| {
             const target: u8 = self.reg_ptr +% @as(u8, @truncate(idx));
             slot.* = self.readReg(target);
@@ -300,4 +306,12 @@ test "TPS651851 isolates I2C when PERIPH_5V_EN is low and sequences HV rails + V
     try std.testing.expectEqual(@as(i32, 22000), t.vddh_mv);
     try std.testing.expectEqual(@as(i32, -20000), t.vee_mv);
     try std.testing.expectEqual(@as(i32, -2750), t.vcom_mv);
+
+    pmic.setNackFault(true);
+    try std.testing.expect(!pmic.i2cAck());
+    try std.testing.expect(!pmic.pwrgoodPin());
+    try std.testing.expectError(error.Nack, pmic.i2cWrite(&.{reg.revid}));
+    pmic.setNackFault(false);
+    try std.testing.expect(pmic.i2cAck());
+    try std.testing.expect(pmic.pwrgoodPin());
 }

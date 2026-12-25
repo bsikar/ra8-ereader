@@ -32,10 +32,16 @@ pub const Tmp1075 = struct {
     llim_mc: i32 = 75_000,
     reg_cfgr: u16 = 0x00FF,
     alert_active: bool = false,
+    fault_stuck_low: bool = false,
     reg_ptr: u8 = 0,
 
     pub fn i2cAck(_: *const Tmp1075) bool {
         return true;
+    }
+
+    /// Emulator fault knob: simulates stuck-low TMP1075 bus & active-low alarm.
+    pub fn setStuckLowFault(self: *Tmp1075, stuck: bool) void {
+        self.fault_stuck_low = stuck;
     }
 
     /// Emulator thermal knob: updates hot-zone temperature in milli-Celsius
@@ -46,6 +52,7 @@ pub const Tmp1075 = struct {
     }
 
     pub fn alertNPin(self: *const Tmp1075) bool {
+        if (self.fault_stuck_low) return false;
         const polarity_high = (self.reg_cfgr & 0x0400) != 0;
         return if (polarity_high) self.alert_active else !self.alert_active;
     }
@@ -93,6 +100,11 @@ pub const Tmp1075 = struct {
 
     pub fn i2cRead(self: *Tmp1075, out: []u8) i2c.I2cError!usize {
         if (out.len < 2) return error.InvalidLength;
+        if (self.fault_stuck_low) {
+            out[0] = 0x00;
+            out[1] = 0x00;
+            return 2;
+        }
         const word: u16 = switch (self.reg_ptr) {
             reg.temp => encodeTemp12(self.temp_mc),
             reg.cfgr => self.reg_cfgr,
@@ -111,7 +123,7 @@ pub const Tmp1075 = struct {
             .temp_mc = self.temp_mc,
             .hlim_mc = self.hlim_mc,
             .llim_mc = self.llim_mc,
-            .alert_active = self.alert_active,
+            .alert_active = self.alert_active or self.fault_stuck_low,
             .alert_n_pin = self.alertNPin(),
         };
     }
@@ -137,5 +149,14 @@ test "TMP1075 encodes 12-bit temperature and trips AUDIO_THERM_ALERT_N with hyst
     try std.testing.expect(therm.alert_active);
     therm.setTempMilliC(74_000);
     try std.testing.expect(!therm.alert_active);
+    try std.testing.expect(therm.alertNPin());
+
+    therm.setStuckLowFault(true);
+    try std.testing.expect(!therm.alertNPin());
+    try std.testing.expect(therm.telemetry().alert_active);
+    try therm.i2cWrite(&.{reg.die_id});
+    _ = try therm.i2cRead(&buf);
+    try std.testing.expectEqual(@as(u16, 0x0000), (@as(u16, buf[0]) << 8) | buf[1]);
+    therm.setStuckLowFault(false);
     try std.testing.expect(therm.alertNPin());
 }

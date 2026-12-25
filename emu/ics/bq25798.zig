@@ -131,6 +131,11 @@ pub const Bq25798 = struct {
         return @max(self.vsysmin_mv, self.vbat_mv);
     }
 
+    /// True when running on battery without VBUS and 2S pack falls below 6.5 V brownout warning.
+    pub fn isBrownout(self: *const Bq25798) bool {
+        return self.vbus_mv < 4500 and self.vbat_mv < 6500;
+    }
+
     pub fn ibatMilliAmps(self: *const Bq25798) i16 {
         return switch (self.phase()) {
             .not_charging, .charge_done => -@as(i16, @intCast(@min(self.load_ma, 32000))),
@@ -239,7 +244,10 @@ pub const Bq25798 = struct {
                 (if (self.vbus_mv >= 4500) @as(u8, 0x04) else 0x00),
             reg.fault_status0 => blk: {
                 self.int_pending = false;
-                break :blk if (!self.isNtcChargeAllowed()) 0x01 else 0x00;
+                var f: u8 = 0x00;
+                if (!self.isNtcChargeAllowed()) f |= 0x01;
+                if (self.isBrownout()) f |= 0x08;
+                break :blk f;
             },
             reg.adc_ctrl => self.reg_adc_ctrl,
             reg.ibus_adc_hi => @truncate(self.ibusMilliAmps() >> 8),
@@ -293,4 +301,11 @@ test "BQ25798 clamps 2S charge limits, enforces NTC window, and reports ADC tele
     var buf: [1]u8 = undefined;
     _ = try chg.i2cRead(&buf);
     try std.testing.expectEqual(default_part_info, buf[0]);
+
+    chg.setInputSupply(0, 0);
+    chg.setBatteryState(6300, 25);
+    try std.testing.expect(chg.isBrownout());
+    try chg.i2cWrite(&.{reg.fault_status0});
+    _ = try chg.i2cRead(&buf);
+    try std.testing.expect((buf[0] & 0x08) != 0);
 }

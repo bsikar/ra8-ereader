@@ -38,6 +38,12 @@ for `bsikar/ra8-emulator` built against `ra8.board.CustomPart` and
 - `emu/mcp_http_e2e_test.zig`: Live Mode-3 `--mcp-http` E2E test against
   `ra8-emulator` PR `#2358` verifying RFC 9728 well-known metadata, Bearer 401,
   `initialize`, `tools/list`, Cloudflare SSE `: keepalive`, and `DELETE /mcp`.
+- `emu/fault_soak_test.zig`: Automated dual-core virtual-twin fault-injection &
+  soak suite exercising `TPS651851` NACK recovery, `TMP1075` stuck-low thermal
+  foldback/recovery, `OPT4001` CRC fault + dark-pocket Hall wake veto,
+  `LIS2DTW12` freefall -> impact, `BQ25798` `I2C_PD_LOCAL` brownout warning,
+  `XU316` host-mute + live rate switch, and `history_frames = 240` rewind
+  determinism.
 - `emu/mcp_main.zig`: Entrypoint (`zig build mcp` / `zig build mcp-http`)
   registering `ereader` in `ra8.board.BoardRegistry`.
 
@@ -56,6 +62,9 @@ zig build mcp -Dwith-emu=true --fork /path/to/ra8-emulator -- --probe
 | `pd.contract` | `<mv>,<ma>` (`0,0` disconnects) | `15000,3000` |
 | `pd.wet` | `0` or `1` | `1` |
 | `thermal.temp_mc` | milli-Celsius (`i32`) | `82000` |
+| `thermal.stuck_low` | `0` or `1` | `1` |
+| `pmic.nack` | `0` or `1` | `1` |
+| `als.crc_fault` | `0` or `1` | `1` |
 | `battery.set` | `<soc_pct>,<pack_mv>,<current_ma>` | `80,7850,-400` |
 | `frontlight.set` | `<cool>,<warm>[,<freq_hz>]` | `600,400,25000` |
 | `epd.fill` | `<gray 0..15>` | `6` |
