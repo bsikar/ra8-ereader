@@ -251,7 +251,7 @@ test "launcher persistence saves and restores last app id, frontlight, route, an
     try PersistenceBridge(StubStore).save(&home1, &store, "dap");
 
     var home2 = launcher_app.LauncherApp.init();
-    const last_id = PersistenceBridge(StubStore).load(&home2, &store).?;
+    const last_id = PersistenceBridge(StubStore).load(&home2, &store) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("dap", last_id);
     try std.testing.expectEqual(@as(u8, 60), home2.shade.frontlight_warm_pct);
     try std.testing.expectEqual(@as(u8, 20), home2.shade.frontlight_cool_pct);

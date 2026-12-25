@@ -153,7 +153,8 @@ test "gallery capture save to SD, error guards, browse wrap, and two-step delete
     try std.testing.expectEqual(@as(usize, 1), gal.selected_index);
 
     gal.prevPhoto();
-    try std.testing.expectEqual(@as(u32, 1), gal.current().?.id);
+    const cur_first = gal.current() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), cur_first.id);
 
     // Two-step delete refuses unconfirmed delete and reclaims space on confirm.
     try std.testing.expect(!gal.confirmDeleteSelected());
@@ -166,7 +167,8 @@ test "gallery capture save to SD, error guards, browse wrap, and two-step delete
     try std.testing.expect(gal.confirmDeleteSelected());
     try std.testing.expectEqual(@as(usize, 1), gal.count);
     try std.testing.expectEqual(free_before + 220, gal.storage.free_kb);
-    try std.testing.expectEqual(@as(u32, 2), gal.current().?.id);
+    const cur_second = gal.current() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 2), cur_second.id);
 }
 
 test "camera gallery fault injection: unmounted SD, storage full, gallery full, delete guards, and u32 bounds" {

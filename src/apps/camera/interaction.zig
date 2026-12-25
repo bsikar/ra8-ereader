@@ -134,11 +134,11 @@ pub const TouchController = struct {
         const vf_w: u16 = vw -| 48;
         const vf_h: u16 = vh -| 244;
         if (vf_w > 0 and vf_h > 0 and
-            input.x >= vf_x and input.x < vf_x + vf_w and
-            input.y >= vf_y and input.y < vf_y + vf_h)
+            input.x >= vf_x and input.x < vf_x +| vf_w and
+            input.y >= vf_y and input.y < vf_y +| vf_h)
         {
-            const x_pct: u8 = @intCast((@as(u32, input.x - vf_x) * 100) / vf_w);
-            const y_pct: u8 = @intCast((@as(u32, input.y - vf_y) * 100) / vf_h);
+            const x_pct: u8 = @intCast(@min((@as(u32, input.x - vf_x) * 100) / vf_w, 100));
+            const y_pct: u8 = @intCast(@min((@as(u32, input.y - vf_y) * 100) / vf_h, 100));
             app.handleAction(.{ .tap_focus = .{ .x_pct = x_pct, .y_pct = y_pct } });
             return .viewfinder_af_roi;
         }
@@ -153,12 +153,12 @@ pub const TouchController = struct {
             const mh: u16 = 220;
             const mx: u16 = (vw -| mw) / 2;
             const my: u16 = (vh -| mh) / 2;
-            if (input.y >= my + 120 and input.y <= my + 184) {
-                if (input.x >= mx + 32 and input.x <= mx + 252) {
+            if (input.y >= my +| 120 and input.y <= my +| 184) {
+                if (input.x >= mx +| 32 and input.x <= mx +| 252) {
                     app.handleAction(.gallery_cancel_delete);
                     return .modal_cancel;
                 }
-                if (input.x >= mx + mw -| 252 and input.x <= mx + mw -| 32) {
+                if (input.x >= (mx +| mw) -| 252 and input.x <= (mx +| mw) -| 32) {
                     app.handleAction(.gallery_confirm_delete);
                     return .modal_confirm_delete;
                 }
@@ -176,8 +176,8 @@ pub const TouchController = struct {
         }
         if (input.kind == .tap) {
             const ph: u16 = vh -| 380;
-            const strip_y: u16 = 92 + ph + 68;
-            if (input.y >= strip_y and input.y < strip_y + 96 and input.x >= 32) {
+            const strip_y: u16 = 92 +| ph +| 68;
+            if (input.y >= strip_y and input.y < strip_y +| 96 and input.x >= 32) {
                 const idx = (input.x - 32) / 156;
                 if (idx < app.gal.count) {
                     app.gal.selected_index = idx;

@@ -602,7 +602,8 @@ test "dap end-to-end playback, gapless transition, eq, lockouts, and audiobook r
     dap.tick(6_000);
     try std.testing.expectEqual(GaplessStatus.armed, dap.gapless_status);
     dap.tick(4_500);
-    try std.testing.expectEqual(@as(u32, 11), dap.currentTrack().?.id);
+    const next_tr = dap.currentTrack() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 11), next_tr.id);
     try std.testing.expectEqual(GaplessStatus.transitioned, dap.gapless_status);
 
     dap.handleAction(.{ .seek_relative_ms = 5_000 });
@@ -626,7 +627,8 @@ test "dap end-to-end playback, gapless transition, eq, lockouts, and audiobook r
     try std.testing.expectEqual(@as(u32, 15_000), dap.position_ms);
     dap.tick(5_000);
     dap.onSuspend();
-    try std.testing.expectEqual(@as(u32, 20_000), dap.lib.findTrack(20).?.resume_position_ms);
+    const resumed_ab = dap.lib.findTrack(20) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 20_000), resumed_ab.resume_position_ms);
 }
 
 test "dap cue sheet, playlist playback, repeat modes, prev-track restart, eq and recorder screens" {
@@ -640,22 +642,26 @@ test "dap cue sheet, playlist playback, repeat modes, prev-track restart, eq and
 
     // Play CUE sheet and verify repeat .one loops track 1 at EOF.
     dap.handleAction(.{ .play_cue_sheet = 7 });
-    try std.testing.expectEqual(@as(u32, 1), dap.currentTrack().?.id);
+    const cue_tr1 = dap.currentTrack() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), cue_tr1.id);
     dap.handleAction(.cycle_repeat); // .all
     dap.handleAction(.cycle_repeat); // .one
     dap.tick(10_500);
-    try std.testing.expectEqual(@as(u32, 1), dap.currentTrack().?.id);
+    const cue_loop = dap.currentTrack() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), cue_loop.id);
 
     // Switch to playlist, advance >3s then prev_track restarts at 0; second prev_track wraps in .all.
     dap.handleAction(.cycle_repeat); // .off
     dap.handleAction(.cycle_repeat); // .all
     dap.handleAction(.{ .play_playlist = 3 });
-    try std.testing.expectEqual(@as(u32, 2), dap.currentTrack().?.id);
+    const pl_tr2 = dap.currentTrack() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 2), pl_tr2.id);
     dap.tick(4_000);
     dap.handleAction(.prev_track);
     try std.testing.expectEqual(@as(u32, 0), dap.position_ms);
     dap.handleAction(.prev_track);
-    try std.testing.expectEqual(@as(u32, 1), dap.currentTrack().?.id);
+    const pl_wrap = dap.currentTrack() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), pl_wrap.id);
 
     // EQ, crossfeed, loudness, mute, and recorder navigation flow.
     dap.handleAction(.{ .open_screen = .eq_editor });

@@ -175,7 +175,7 @@ pub fn SettingsHardwareWorkflow(
                 };
             }
 
-            const cap_mib: u32 = @intCast(sd.csd.capacity_bytes / (1024 * 1024));
+            const cap_mib: u32 = @intCast(@min(sd.csd.capacity_bytes / (1024 * 1024), std.math.maxInt(u32)));
             s.storage.sd_present = true;
             s.storage.sd_mounted = true;
             if (cap_mib > 0) {

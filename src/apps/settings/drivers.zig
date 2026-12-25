@@ -56,6 +56,14 @@ pub fn PowerDriverBridge(comptime PowerDrv: type) type {
             } });
         }
 
+        fn clampMcToDeciC(mc: i32) i16 {
+            return @intCast(std.math.clamp(
+                @divTrunc(mc, 100),
+                std.math.minInt(i16),
+                std.math.maxInt(i16),
+            ));
+        }
+
         pub fn applyThermalTelemetry(
             app: *settings_app.SettingsApp,
             board_mc: i32,
@@ -65,10 +73,10 @@ pub fn PowerDriverBridge(comptime PowerDrv: type) type {
             tier: PowerDrv.tmp1075.ThermalTier,
         ) void {
             app.handleAction(.{ .update_thermal = .{
-                .board_temp_dc = @intCast(@divTrunc(board_mc, 100)),
-                .amp_temp_dc = @intCast(@divTrunc(amp_mc, 100)),
-                .epd_pmic_temp_dc = @intCast(@divTrunc(pmic_mc, 100)),
-                .battery_temp_dc = @intCast(@divTrunc(batt_mc, 100)),
+                .board_temp_dc = clampMcToDeciC(board_mc),
+                .amp_temp_dc = clampMcToDeciC(amp_mc),
+                .epd_pmic_temp_dc = clampMcToDeciC(pmic_mc),
+                .battery_temp_dc = clampMcToDeciC(batt_mc),
                 .tier = mapThermalTier(tier),
             } });
         }
@@ -152,4 +160,16 @@ test "settings power driver bridge maps 2S fuel gauge, PD contract, and thermal 
     Bridge.applyThermalTelemetry(&s, 34_200, 51_500, 31_000, 33_100, .hot_disable_desktop_amp);
     try std.testing.expectEqual(@as(i16, 515), s.thermal.amp_temp_dc);
     try std.testing.expectEqual(device.ThermalTier.hot_disable_desktop_amp, s.thermal.tier);
+
+    // Extreme i32 millicelsius readings clamp safely to i16 bounds instead of @intCast panicking.
+    Bridge.applyThermalTelemetry(
+        &s,
+        std.math.maxInt(i32),
+        std.math.minInt(i32),
+        std.math.maxInt(i32),
+        std.math.minInt(i32),
+        .critical_shutdown,
+    );
+    try std.testing.expectEqual(std.math.maxInt(i16), s.thermal.board_temp_dc);
+    try std.testing.expectEqual(std.math.minInt(i16), s.thermal.amp_temp_dc);
 }

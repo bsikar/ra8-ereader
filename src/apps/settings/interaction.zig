@@ -62,13 +62,13 @@ pub const TouchController = struct {
 
     fn hitToggle(x: u16, y: u16, vw: u16, toggle_y: u16) bool {
         const tx: u16 = vw -| 136;
-        return x >= tx and x <= tx + 96 and y >= toggle_y and y <= toggle_y + 44;
+        return x >= tx and x <= tx +| 96 and y >= toggle_y and y <= toggle_y +| 44;
     }
 
     fn hitSliderPct(x: u16, y: u16, vw: u16, slider_y: u16) ?u8 {
         const sw: u16 = vw -| 64;
-        if (sw == 0 or y + 12 < slider_y or y > slider_y + 40 or x < 32 or x > 32 + sw) return null;
-        return @intCast((@as(u32, x - 32) * 100) / sw);
+        if (sw == 0 or y +| 12 < slider_y or y > slider_y +| 40 or x < 32 or x > 32 +| sw) return null;
+        return @intCast(@min((@as(u32, x - 32) * 100) / sw, 100));
     }
 
     fn handleRootMenu(app: *settings_app.SettingsApp, vw: u16, input: TouchInput) HitResult {

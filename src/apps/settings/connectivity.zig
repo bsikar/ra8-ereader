@@ -377,7 +377,8 @@ test "bluetooth fsc-bt1058 pairing, single active connection, codec tracking, an
     try std.testing.expect(bt.beginPairSelected());
     try std.testing.expectEqual(BtPairState.pairing, bt.devices[0].state);
     try std.testing.expect(bt.completePairAndConnect(1, .aptx_hd, 85));
-    try std.testing.expectEqualStrings("Focal Bathys", bt.connectedDevice().?.name());
+    const connected_focal = bt.connectedDevice() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Focal Bathys", connected_focal.name());
 
     // Connecting second device demotes first cleanly to .paired.
     try std.testing.expect(bt.completePairAndConnect(2, .ldac, 90));
@@ -477,13 +478,15 @@ test "connectivity disconnect storms preserve wifi ipv4/rssi and single-connecte
         if (d.state == .connected) connected_count += 1;
     }
     try std.testing.expectEqual(@as(usize, 1), connected_count);
-    try std.testing.expectEqual(@as(u32, 2), bt.connectedDevice().?.id);
+    const connected_iem = bt.connectedDevice() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 2), connected_iem.id);
     try std.testing.expectEqual(BtCodec.aptx_hd, bt.active_codec);
 
     for (0..25) |i| {
         const target: u32 = if ((i % 2) == 0) 1 else 2;
         try std.testing.expect(bt.completePairAndConnect(target, .ldac, 250));
-        try std.testing.expectEqual(@as(?u8, 100), bt.connectedDevice().?.battery_pct);
+        const connected_dev = bt.connectedDevice() orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(@as(?u8, 100), connected_dev.battery_pct);
         try std.testing.expect(bt.onDisconnected(target));
         try std.testing.expect(bt.connectedDevice() == null);
         try std.testing.expect(!bt.onDisconnected(target));

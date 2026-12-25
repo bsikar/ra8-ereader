@@ -542,16 +542,19 @@ test "music library browse tabs, deduplication, cue, playlist, and audiobook res
     try pl.appendTrack(1);
     try pl.appendTrack(2);
     try pl.removeAt(0);
-    try std.testing.expectEqualSlices(u32, &.{2}, lib.findPlaylist(1).?.tracks());
+    const found_pl = lib.findPlaylist(1) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualSlices(u32, &.{2}, found_pl.tracks());
 
     try lib.saveAudiobookBookmark(3, 1_800_000, 12);
-    const ab = lib.findTrack(3).?;
+    const ab = lib.findTrack(3) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u8, 50), ab.progressPercent());
     try std.testing.expectEqual(@as(u16, 12), ab.chapter_index);
 
     var badge_buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("FLAC 192kHz/24-bit", lib.findTrack(1).?.formatBadge(&badge_buf));
-    try std.testing.expectEqualStrings("DSD256 11.2MHz/1-bit", lib.findTrack(2).?.formatBadge(&badge_buf));
+    const flac_tr = lib.findTrack(1) orelse return error.TestUnexpectedResult;
+    const dsd_tr = lib.findTrack(2) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("FLAC 192kHz/24-bit", flac_tr.formatBadge(&badge_buf));
+    try std.testing.expectEqualStrings("DSD256 11.2MHz/1-bit", dsd_tr.formatBadge(&badge_buf));
 }
 
 test "music library covers all browse tabs, capacity limits, fractional kHz badges, and folder/audiobook queries" {
@@ -596,9 +599,12 @@ test "music library covers all browse tabs, capacity limits, fractional kHz badg
     });
 
     var badge: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("ALAC 44.1kHz/16-bit", lib.findTrack(100).?.formatBadge(&badge));
-    try std.testing.expect(lib.findTrack(101).?.codec.isLossless());
-    try std.testing.expect(!lib.findTrack(102).?.codec.isLossless());
+    const tr100 = lib.findTrack(100) orelse return error.TestUnexpectedResult;
+    const tr101 = lib.findTrack(101) orelse return error.TestUnexpectedResult;
+    const tr102 = lib.findTrack(102) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("ALAC 44.1kHz/16-bit", tr100.formatBadge(&badge));
+    try std.testing.expect(tr101.codec.isLossless());
+    try std.testing.expect(!tr102.codec.isLossless());
 
     var ids: [8]u32 = undefined;
     try std.testing.expectEqual(@as(usize, 2), lib.collectTracksByArtist("Bill Evans", &ids));
@@ -609,8 +615,9 @@ test "music library covers all browse tabs, capacity limits, fractional kHz badg
 
     // Bookmark clamps past duration and chapter_count - 1.
     try lib.saveAudiobookBookmark(102, 999_999, 50);
-    try std.testing.expectEqual(@as(u8, 100), lib.findTrack(102).?.progressPercent());
-    try std.testing.expectEqual(@as(u16, 9), lib.findTrack(102).?.chapter_index);
+    const tr102_after = lib.findTrack(102) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 100), tr102_after.progressPercent());
+    try std.testing.expectEqual(@as(u16, 9), tr102_after.chapter_index);
     try std.testing.expectError(error.NotFound, lib.saveAudiobookBookmark(999, 0, 0));
 
     const pl = try lib.createPlaylist(5, "Favorites");
@@ -637,7 +644,7 @@ test "dap library fault injection: full capacities, duplicate IDs, chapter clamp
         .chapter_index = 99,
         .chapter_count = 5,
     });
-    const t1 = lib.findTrack(1).?;
+    const t1 = lib.findTrack(1) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, max_title_len), t1.title().len);
     try std.testing.expectEqual(@as(u16, 4), t1.chapter_index);
     try std.testing.expectEqual(@as(u8, 0), t1.progressPercent());

@@ -240,7 +240,8 @@ test "launcher registry ships 4 core apps, enforces fwapp signature policy, and 
         .storage_kb = 180,
     });
     try std.testing.expectEqual(@as(usize, 1), reg.thirdPartyCount());
-    try std.testing.expect(reg.find("chess.fwapp").?.mpu_sandboxed);
+    const chess = reg.find("chess.fwapp") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(chess.mpu_sandboxed);
 
     try std.testing.expectError(error.CoreAppProtected, reg.unregisterFwapp("reader"));
     try reg.unregisterFwapp("chess.fwapp");
@@ -280,7 +281,8 @@ test "launcher registry fault injection: truncated ID dedup, full registry, laun
 
     // Launch count saturates at maxInt(u32).
     reg.entries[0].launch_count = std.math.maxInt(u32);
-    try std.testing.expectEqual(std.math.maxInt(u32), reg.recordLaunch("reader").?.launch_count);
+    const launched_reader = reg.recordLaunch("reader") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(std.math.maxInt(u32), launched_reader.launch_count);
 
     // Zero grid dimensions and huge page_index remain safe.
     reg.grid_cols = 0;
