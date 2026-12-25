@@ -11,7 +11,7 @@ const std = @import("std");
 const ra8 = @import("ra8");
 
 const board = @import("board.zig");
-const e2e = @import("e2e_boot_test.zig");
+const e2e = @import("e2e_boot.zig");
 const mcp_main = @import("mcp_main.zig");
 const ics = board.ics;
 const pins = board.pins;

@@ -21,24 +21,24 @@ for `bsikar/ra8-emulator` built against `ra8.board.CustomPart` and
   `fsc_bt1058`, `amp_relay`, `camera` [`OV5640` + Rev 1.1 `IMX708`/`DW9807`/
   `TPS61052`], `tt21100`, `opt4001`, `lis2dtw12`, `xu316`, `esp32_c6`,
   `ltc2954`, `sdcard`).
-- `emu/driver_parity_test.zig` & `emu/fw_cross_driver_test.zig`: Live `ra8p1`
+- `emu/driver_parity.zig` & `emu/fw_cross_driver.zig`: Live `ra8p1`
   RIIC/GPIO parity suites proving `OPT4001`, `LIS2DTW12`, `DRV5032` Hall cover,
   and `XU316` work byte-identically with `fw_drv_sensors` and `fw_drv_audio`.
 - `emu/scenarios.zig`: End-to-end Rev 1.1 safety-invariant & recovery test
   suite running through `ra8.session.openWithRegistry`.
-- `emu/e2e_boot_test.zig`: Live dual-core boot test loading real compiled
+- `emu/e2e_boot.zig`: Live dual-core boot test loading real compiled
   `zig-out/bin/ra8_ereader_cpu0_m85.elf` (Cortex-M85) and
   `zig-out/bin/ra8_ereader_cpu1_m33.elf` (Cortex-M33), executing real
   instructions on both cores, verifying `1072x1448` EPD framebuffer, telemetry,
   `faultReport`, and `mcp_main.zig` compatibility with `RA8EMU-1508`
   (`runWithRegistry`) and `RA8EMU-1509` (`serveWithRegistry`).
-- `emu/rewind_e2e_test.zig`: Live `history_frames = 240` capture, rewind, and
+- `emu/rewind_e2e.zig`: Live `history_frames = 240` capture, rewind, and
   restore E2E test against `ra8-emulator` PR `#2359` (`CustomPart` SDK v2),
   plus `verify.zon` contract alignment checks.
-- `emu/mcp_http_e2e_test.zig`: Live Mode-3 `--mcp-http` E2E test against
+- `emu/mcp_http_e2e.zig`: Live Mode-3 `--mcp-http` E2E test against
   `ra8-emulator` PR `#2358` verifying RFC 9728 well-known metadata, Bearer 401,
   `initialize`, `tools/list`, Cloudflare SSE `: keepalive`, and `DELETE /mcp`.
-- `emu/fault_soak_test.zig`: Automated dual-core virtual-twin fault-injection &
+- `emu/fault_soak.zig`: Automated dual-core virtual-twin fault-injection &
   soak suite exercising `TPS651851` NACK recovery, `TMP1075` stuck-low thermal
   foldback/recovery, `OPT4001` CRC fault + dark-pocket Hall wake veto,
   `LIS2DTW12` freefall -> impact, `BQ25798` `I2C_PD_LOCAL` brownout warning,

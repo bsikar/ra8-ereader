@@ -11,7 +11,7 @@
 const std = @import("std");
 const ra8 = @import("ra8");
 
-const e2e = @import("e2e_boot_test.zig");
+const e2e = @import("e2e_boot.zig");
 const mcp_main = @import("mcp_main.zig");
 
 const default_mcp_http_bin = "/tmp/agy-prod/ra8-mcp-http-bin/bin/ra8_emulator";
