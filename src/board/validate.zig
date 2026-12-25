@@ -191,6 +191,7 @@ fn verifyPin(signal: []const u8, port: mcu.PortId, ball: mcu.Ball) bool {
 pub fn validatePinSlice(entries: []const pinmux.PinMuxEntry) ValidationError!void {
     var balls_seen: [mcu.total_balls]bool = @splat(false);
     var ports_seen: [256]bool = @splat(false);
+    var irqs_seen: [64]bool = @splat(false);
     for (entries) |entry| {
         const bidx = entry.ball.denseIndex() orelse return error.InvalidBallCoordinate;
         if (balls_seen[bidx]) return error.DuplicatePortBall;
@@ -200,13 +201,29 @@ pub fn validatePinSlice(entries: []const pinmux.PinMuxEntry) ValidationError!voi
         const pidx = entry.port.denseIndex();
         if (ports_seen[pidx]) return error.DuplicatePortId;
         ports_seen[pidx] = true;
+        if (entry.irq) |irq| {
+            if (irq.channel >= irqs_seen.len) return error.DuplicateIrqChannel;
+            if (irqs_seen[irq.channel]) return error.DuplicateIrqChannel;
+            irqs_seen[irq.channel] = true;
+        }
         if (entry.io_domain != .v3v3_mcu) return error.InvalidVoltageDomainForSdram;
+        if (entry.direction == .nc_spare and entry.external_domain != .unused) {
+            return error.InvalidExternalDomainForSignal;
+        }
+    }
+    for (entries, 0..) |entry, i| {
+        for (entries[i + 1 ..]) |other| {
+            if (std.mem.eql(u8, entry.signal, other.signal)) return error.DuplicateSignalName;
+        }
     }
 }
 
 pub fn validateI2cDevices(devs: []const i2c.DeviceSpec) ValidationError!void {
     for (devs, 0..) |dev, i| {
         if (!i2c.isValid7BitAddress(dev.address_7bit)) return error.InvalidI2cAddress;
+        if (dev.alt_address_7bit) |alt| {
+            if (!i2c.isValid7BitAddress(alt)) return error.InvalidI2cAddress;
+        }
         for (devs[i + 1 ..]) |other| {
             if (dev.bus == other.bus and dev.address_7bit == other.address_7bit) {
                 return error.DuplicateI2cAddressOnBus;
@@ -216,6 +233,10 @@ pub fn validateI2cDevices(devs: []const i2c.DeviceSpec) ValidationError!void {
             const en = dev.enable_signal orelse return error.PowerGatedDeviceMissingEnable;
             if (pinmux.findBySignal(en) == null) return error.PowerGatedDeviceMissingEnable;
             if (dev.isolator == null) return error.PowerGatedDeviceMissingIsolator;
+        }
+        if (dev.proxy_via_bus) |pbus| {
+            const paddr = dev.proxy_via_addr orelse return error.InvalidI2cAddress;
+            if (i2c.findDevice(pbus, paddr) == null) return error.InvalidI2cAddress;
         }
     }
 }
@@ -302,4 +323,49 @@ test "critical board signals resolve cleanly across pinmux, gpio, and irq tables
             try std.testing.expectEqualStrings(name, pinmux.findByIrq(irq.channel).?.signal);
         }
     }
+}
+
+test "validate fault injection: pin-mux signal/IRQ/coordinate conflicts and I2C alt/proxy/enable guards" {
+    const base_a = pinmux.entries[0];
+    var base_b = pinmux.entries[1];
+
+    // Duplicate signal name across distinct balls/ports rejected.
+    base_b.signal = base_a.signal;
+    try std.testing.expectError(error.DuplicateSignalName, validatePinSlice(&.{ base_a, base_b }));
+
+    // Duplicate IRQ channel and OOB IRQ channel (>= 64) rejected.
+    var irq_a = pinmux.entries[0];
+    var irq_b = pinmux.entries[1];
+    irq_a.irq = .{ .channel = 12, .deep_standby_wake = false };
+    irq_b.irq = .{ .channel = 12, .deep_standby_wake = false };
+    try std.testing.expectError(error.DuplicateIrqChannel, validatePinSlice(&.{ irq_a, irq_b }));
+    irq_a.irq = .{ .channel = 64, .deep_standby_wake = false };
+    try std.testing.expectError(error.DuplicateIrqChannel, validatePinSlice(&.{irq_a}));
+
+    // Invalid BGA ball coordinate and nc_spare external domain mismatch rejected.
+    var bad_ball = base_a;
+    bad_ball.ball = mcu.Ball.init('Z', 99);
+    try std.testing.expectError(error.InvalidBallCoordinate, validatePinSlice(&.{bad_ball}));
+    var bad_spare = base_a;
+    bad_spare.direction = .nc_spare;
+    bad_spare.external_domain = .v3v3;
+    try std.testing.expectError(error.InvalidExternalDomainForSignal, validatePinSlice(&.{bad_spare}));
+
+    // I2C validator rejects reserved alt address, missing enable signal, unknown enable signal, and bad proxy target.
+    var bad_alt = i2c.devices[2];
+    bad_alt.alt_address_7bit = 0x79;
+    try std.testing.expectError(error.InvalidI2cAddress, validateI2cDevices(&.{bad_alt}));
+
+    var no_en = i2c.devices[7];
+    no_en.enable_signal = null;
+    try std.testing.expectError(error.PowerGatedDeviceMissingEnable, validateI2cDevices(&.{no_en}));
+    var fake_en = i2c.devices[7];
+    fake_en.enable_signal = "NONEXISTENT_RAIL_EN";
+    try std.testing.expectError(error.PowerGatedDeviceMissingEnable, validateI2cDevices(&.{fake_en}));
+
+    var bad_proxy = i2c.devices[1];
+    bad_proxy.proxy_via_addr = null;
+    try std.testing.expectError(error.InvalidI2cAddress, validateI2cDevices(&.{bad_proxy}));
+    bad_proxy.proxy_via_addr = 0x77; // valid 7-bit address but no device registered on I2C_PWR at 0x77
+    try std.testing.expectError(error.InvalidI2cAddress, validateI2cDevices(&.{bad_proxy}));
 }

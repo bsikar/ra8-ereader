@@ -249,3 +249,46 @@ test "CGC reports timeouts cleanly and enforces mute before XU_CLK_SEL audio MCL
     try selectAudioMclk(audio_fake.bus(), .family_44k1, true);
     try std.testing.expectEqual(@as(u32, 1 << (11 + 16)), audio_fake.last_port7_pcntr3);
 }
+
+test "clock_tree_hw fault injection: PLL1 stop timeout, zero poll limit, and re-init idempotency" {
+    // Stuck PLL1SF prevents stop -> Pll1StopTimeout with PRCR re-locked by defer.
+    const StuckPllStop = struct {
+        prcr: u16 = prcr_lock_all,
+        fn bus(self: *@This()) hal_mmio.MmioBus {
+            return .{ .ptr = self, .read8Fn = r8, .write8Fn = w8, .read16Fn = r16, .write16Fn = w16, .read32Fn = r32, .write32Fn = w32, .barrierFn = bar };
+        }
+        fn r8(_: *anyopaque, addr: usize) u8 {
+            return if (addr == system_base + off_oscsf) (oscsf_moscsf | oscsf_pll1sf) else 0;
+        }
+        fn w8(_: *anyopaque, _: usize, _: u8) void {}
+        fn r16(_: *anyopaque, _: usize) u16 {
+            return 0;
+        }
+        fn w16(ptr: *anyopaque, addr: usize, val: u16) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            if (addr == system_base + off_prcr) s.prcr = val;
+        }
+        fn r32(_: *anyopaque, _: usize) u32 {
+            return 0;
+        }
+        fn w32(_: *anyopaque, _: usize, _: u32) void {}
+        fn bar(_: *anyopaque) void {}
+    };
+    var stuck: StuckPllStop = .{};
+    try std.testing.expectError(error.Pll1StopTimeout, initMainOscAndPll1(stuck.bus(), .{ .poll_limit = 4 }));
+    try std.testing.expectEqual(prcr_lock_all, stuck.prcr);
+
+    // Zero poll_limit fails immediately with MainOscTimeout and PRCR locked.
+    var fake: FakeCgc = .{};
+    try std.testing.expectError(error.MainOscTimeout, initMainOscAndPll1(fake.bus(), .{ .poll_limit = 0 }));
+    try std.testing.expectEqual(prcr_lock_all, fake.prcr);
+
+    // Repeated initMainOscAndPll1 + initRtcSubOsc is cleanly idempotent.
+    try initMainOscAndPll1(fake.bus(), .{ .poll_limit = 8 });
+    try initMainOscAndPll1(fake.bus(), .{ .poll_limit = 8 });
+    initRtcSubOsc(fake.bus());
+    initRtcSubOsc(fake.bus());
+    try std.testing.expectEqual(cksel_pll1, fake.sckscr);
+    try std.testing.expectEqual(@as(u8, 0b10), fake.somcr);
+    try std.testing.expectEqual(prcr_lock_all, fake.prcr);
+}

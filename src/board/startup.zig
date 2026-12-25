@@ -383,3 +383,39 @@ test "fault handler populates CRC-32 NOINIT_CRASHLOG and rejects corrupt records
     );
     try std.testing.expectEqual(defaultCpu0Config().stack_top, vt.initial_sp);
 }
+
+test "startup fault injection: unaligned stack bounds, FPU disabled, empty sections, and bad magic/version crashlog" {
+    // Empty .data and .bss sections succeed cleanly.
+    var empty_d: [0]u8 = .{};
+    var empty_b: [0]u8 = .{};
+    try initDataAndBss(&empty_d, &empty_d, &empty_b);
+
+    // Unaligned stack_limit / stack_top and inverted bounds rejected cleanly.
+    var fake: FakeScbAndNoinit = .{};
+    var bad_lim = defaultCpu0Config();
+    bad_lim.stack_limit += 4;
+    try std.testing.expectError(error.InvalidStackBounds, initCoreRegisters(fake.bus(), bad_lim));
+    var bad_top = defaultCpu0Config();
+    bad_top.stack_top -= 4;
+    try std.testing.expectError(error.InvalidStackBounds, initCoreRegisters(fake.bus(), bad_top));
+    var inverted = defaultCpu0Config();
+    inverted.stack_limit = inverted.stack_top + 8;
+    try std.testing.expectError(error.InvalidStackBounds, initCoreRegisters(fake.bus(), inverted));
+
+    // enable_fpu=false configures VTOR without enabling CPACR.
+    var no_fpu = defaultCpu0Config();
+    no_fpu.enable_fpu = false;
+    try initCoreRegisters(fake.bus(), no_fpu);
+    try std.testing.expectEqual(@as(u32, 0), fake.cpacr);
+
+    // CrashRecord with valid CRC over wrong version or wrong magic is rejected.
+    var bad_ver: CrashRecord = .{ .version = crash_version + 1, .boot_count = 5 };
+    bad_ver.crc32 = bad_ver.computeCrc();
+    try std.testing.expect(!bad_ver.isValid());
+    writeCrashRecord(fake.bus(), &bad_ver);
+    try std.testing.expectEqual(@as(?CrashRecord, null), readCrashRecord(fake.bus()));
+
+    var bad_magic: CrashRecord = .{ .magic = 0x1234_5678, .boot_count = 5 };
+    bad_magic.crc32 = bad_magic.computeCrc();
+    try std.testing.expect(!bad_magic.isValid());
+}

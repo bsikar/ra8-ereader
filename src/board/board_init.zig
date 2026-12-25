@@ -317,7 +317,7 @@ fn clearLpmWakeState(mmio: hal_mmio.MmioBus, deep_wake: bool) void {
     mmio.write8(sysc_regs.base + power_modes.off_sbycr, 0x00);
     mmio.write8(sysc_regs.base + power_modes.off_dpsbycr, 0x00);
     if (deep_wake) {
-        for (sysc_regs.off_dpsifr) |off| {
+        for (power_modes.off_dpsifr) |off| {
             _ = mmio.read8(sysc_regs.base + off);
             mmio.write8(sysc_regs.base + off, 0x00);
         }
@@ -536,16 +536,17 @@ fn classifyBootAndUpdateControl(
     var ctrl = existing_ctrl orelse BootControlBlock{};
     const had_crash_or_fault = (prior_crash != null) or reset.hasFaultReset();
 
+    const crash_threshold: u16 = @max(cfg.crash_loop_threshold, 1);
     var mode: BootMode = .cold_boot;
     if (had_crash_or_fault) {
         ctrl.consecutive_crash_boots = ctrl.consecutive_crash_boots +| 1;
-        if (ctrl.consecutive_crash_boots >= cfg.crash_loop_threshold or ctrl.safe_mode_latched != 0) {
+        if (ctrl.consecutive_crash_boots >= crash_threshold or ctrl.safe_mode_latched != 0) {
             ctrl.safe_mode_latched = 1;
             mode = .crash_loop_safe_mode;
         } else {
             mode = .cold_boot;
         }
-    } else if (ctrl.safe_mode_latched != 0 or ctrl.consecutive_crash_boots >= cfg.crash_loop_threshold) {
+    } else if (ctrl.safe_mode_latched != 0 or ctrl.consecutive_crash_boots >= crash_threshold) {
         ctrl.safe_mode_latched = 1;
         mode = .crash_loop_safe_mode;
     } else if (reset.isDeepStandbyWake()) {
@@ -1076,3 +1077,74 @@ const FakeBoardHw = struct {
     }
     fn onBarrier(_: *anyopaque) void {}
 };
+
+test "VBTBKR words 0..5 stay strictly disjoint from RTC backup slots 8..23 and deep wake clears DPSIFR4..5" {
+    // Compile-time contract: BootControlBlock occupies words 0..5 (bytes 0..23), disjoint from words 8..23 (bytes 32..95).
+    comptime {
+        const bcb_words = @sizeOf(BootControlBlock) / 4;
+        if (bcb_words != 6) @compileError("BootControlBlock must occupy VBTBKR words 0..5");
+    }
+
+    var hw: FakeBoardHw = .{};
+    // Seed VBTBKR words 6..31 (including RTC A/B backup slots 8..23) with sentinel words.
+    for (6..hw.vbtbkr.len) |idx| {
+        hw.vbtbkr[idx] = 0xA500_0000 | @as(u32, @intCast(idx));
+    }
+
+    // Zero crash_loop_threshold must clamp to >= 1 so a healthy cold boot never enters safe mode.
+    var cpu0 = try initCpu0Board(hw.bus(), .{ .crash_loop_threshold = 0 });
+    try std.testing.expectEqual(BootMode.cold_boot, cpu0.boot_mode);
+    try std.testing.expect(!cpu0.isSafeMode());
+    cpu0.confirmHealthy();
+
+    // Corrupt VBTBKR[0..5] CRC must reset cleanly without touching VBTBKR[6..31].
+    hw.vbtbkr[2] ^= 0x00FF_0000;
+    try std.testing.expectEqual(@as(?BootControlBlock, null), readBootControl(hw.bus()));
+    const cpu0_reinit = try initCpu0Board(hw.bus(), .{});
+    try std.testing.expectEqual(@as(u32, 1), cpu0_reinit.boot_control.total_boots);
+
+    // Every word in VBTBKR[6..31] (especially RTC backup slots 8..23) must remain bit-exact.
+    for (6..hw.vbtbkr.len) |idx| {
+        try std.testing.expectEqual(@as(u32, 0xA500_0000 | @as(u32, @intCast(idx))), hw.vbtbkr[idx]);
+    }
+
+    // Startup validation failures abort early before mutating board handles.
+    var bad_cfg: Cpu0InitConfig = .{};
+    bad_cfg.core_config.vtor_addr += 4;
+    try std.testing.expectError(error.StartupFailed, initCpu0Board(hw.bus(), bad_cfg));
+
+    // Re-init idempotency on CPU1 with require_cpu0_magic=false and repeated init.
+    const c1_a = try initCpu1Board(hw.bus(), .{ .require_cpu0_magic = false });
+    const c1_b = try initCpu1Board(hw.bus(), .{ .require_cpu0_magic = true });
+    try std.testing.expectEqual(c1_a.dma_tx_channel, c1_b.dma_tx_channel);
+    try std.testing.expectEqual(c1_a.dma_rx_channel, c1_b.dma_rx_channel);
+
+    // Deep wake clears all 6 DPSIFR registers including DPSIFR4 (IRQ20 cover) and DPSIFR5 (IRQ29 power button).
+    const DpsifrSpy = struct {
+        cleared_mask: u8 = 0,
+        fn bus(self: *@This()) hal_mmio.MmioBus {
+            return .{ .ptr = self, .read8Fn = r8, .write8Fn = w8, .read16Fn = r16, .write16Fn = w16, .read32Fn = r32, .write32Fn = w32, .barrierFn = bar };
+        }
+        fn r8(_: *anyopaque, _: usize) u8 {
+            return 0xFF;
+        }
+        fn w8(ptr: *anyopaque, addr: usize, val: u8) void {
+            const self: *@This() = @ptrCast(@alignCast(ptr));
+            for (power_modes.off_dpsifr, 0..) |off, i| {
+                if (addr == sysc_regs.base + off and val == 0) self.cleared_mask |= (@as(u8, 1) << @intCast(i));
+            }
+        }
+        fn r16(_: *anyopaque, _: usize) u16 {
+            return 0;
+        }
+        fn w16(_: *anyopaque, _: usize, _: u16) void {}
+        fn r32(_: *anyopaque, _: usize) u32 {
+            return 0;
+        }
+        fn w32(_: *anyopaque, _: usize, _: u32) void {}
+        fn bar(_: *anyopaque) void {}
+    };
+    var spy: DpsifrSpy = .{};
+    clearLpmWakeState(spy.bus(), true);
+    try std.testing.expectEqual(@as(u8, 0b11_1111), spy.cleared_mask);
+}
