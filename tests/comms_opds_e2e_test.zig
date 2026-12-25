@@ -532,3 +532,47 @@ test "E2E secret-free FBK1 backup -> RA8B AEAD envelope -> atomic FAT32 commit a
     const free_after_rollback = try comms.fat32_atomic.countFreeClusters(&vol);
     try testing.expectEqual(free_before_fault, free_after_rollback);
 }
+
+test "E2E corrupt/truncated HTTP responses and malformed OPDS XML feed recovery" {
+    var wire = MockHttpTransport{};
+    var client = comms.HttpClient.init(wire.transport());
+
+    // 1. Malformed HTTP status line fails cleanly, marks connection non-reusable, and rejects reuse.
+    wire.setResponse("GARBAGE_NOT_HTTP\r\n\r\n");
+    try testing.expectError(
+        comms.HttpError.MalformedStatusLine,
+        client.send(.{ .method = .get, .host = "opds.library.example", .path = "/bad" }),
+    );
+    try testing.expect(!client.canReuseConnection());
+    try testing.expectError(
+        comms.HttpError.ConnectionClosed,
+        client.send(.{ .method = .get, .host = "opds.library.example", .path = "/after-fault" }),
+    );
+
+    // 2. Truncated chunked body on a fresh client fails readBody cleanly.
+    var client2 = comms.HttpClient.init(wire.transport());
+    wire.setResponse(
+        "HTTP/1.1 200 OK\r\n" ++
+            "Transfer-Encoding: chunked\r\n" ++
+            "\r\n" ++
+            "20\r\nshort",
+    );
+    _ = try client2.send(.{ .method = .get, .host = "opds.library.example", .path = "/trunc" });
+    var buf: [128]u8 = undefined;
+    const first_read = try client2.readBody(&buf);
+    try testing.expectEqualStrings("short", buf[0..first_read]);
+    try testing.expectError(comms.HttpError.UnexpectedEof, client2.readBody(&buf));
+
+    // 3. Empty/malformed OPDS XML returns zero entries without panicking, then valid feed recovers.
+    const corrupt_page = try sync.opds_catalog.parseOpdsFeed("<feed><entry><title>Broken", sync.FormatMask.all);
+    try testing.expectEqual(@as(usize, 0), corrupt_page.entry_count);
+
+    const good_xml =
+        "<feed><title>Recovered</title>" ++
+        "<entry><id>ok1</id><title>Foundation</title>" ++
+        "<link rel=\"http://opds-spec.org/acquisition\" type=\"application/epub+zip\" href=\"/dl/f.epub\" length=\"1024\"/></entry>" ++
+        "</feed>";
+    const ok_page = try sync.opds_catalog.parseOpdsFeed(good_xml, sync.FormatMask.all);
+    try testing.expectEqual(@as(usize, 1), ok_page.entry_count);
+    try testing.expectEqualStrings("Foundation", ok_page.entries[0].titleSlice());
+}

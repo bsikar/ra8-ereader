@@ -696,3 +696,76 @@ test "e2e 5: abnormal-reset crash loop triggers board_init Safe Mode + BootMetri
     defer parsed.deinit();
     try std.testing.expect(parsed.value == .object);
 }
+
+test "e2e 6: thermal throttle -> critical -> hysteresis recovery and degraded thermal boot fallback" {
+    var fsm = try pwr.BrownoutThermalFsm.init(.{
+        .base_charge_current_ma = 1000,
+        .base_input_current_ma = 3000,
+        .charge_step_ma = 500,
+        .input_step_ma = 500,
+        .pd_downgrade_after_steps = 3,
+        .step_interval_ms = 500,
+        .recovery_dwell_ms = 2000,
+    });
+
+    // 1. Nominal -> thermal foldback -> cool-down hysteresis recovery.
+    const d_norm = fsm.step(.{
+        .timestamp_ms = 1_000,
+        .charger_status = chargerStatus(false),
+        .charger_adc = .{ .ibus_ma = 1000, .ibat_ma = 1000, .vbus_mv = 20_000, .vbat_mv = 7700, .vsys_mv = 7750, .tdie_deci_c = 380 },
+        .pd_contract = pdContract20v3a(),
+        .enclosure_temp_milli_c = 32_000,
+    });
+    try std.testing.expectEqual(bt_fsm.FsmState.normal, d_norm.state);
+    try std.testing.expect(d_norm.desktop_amp_allowed);
+
+    // Hot enclosure (56C) trips thermal lockout and disables desktop amp.
+    const d_hot = fsm.step(.{
+        .timestamp_ms = 2_000,
+        .charger_status = chargerStatus(false),
+        .charger_adc = .{ .ibus_ma = 1000, .ibat_ma = 800, .vbus_mv = 20_000, .vbat_mv = 7700, .vsys_mv = 7750, .tdie_deci_c = 980 },
+        .pd_contract = pdContract20v3a(),
+        .enclosure_temp_milli_c = 56_000,
+    });
+    try std.testing.expect(!d_hot.desktop_amp_allowed);
+
+    // Cooling back down below hysteresis and dwelling past recovery_dwell_ms restores normal + desktop amp.
+    var d_rec = d_hot;
+    var ts: u64 = 3_000;
+    while (ts <= 15_000) : (ts += 1_000) {
+        d_rec = fsm.step(.{
+            .timestamp_ms = ts,
+            .charger_status = chargerStatus(false),
+            .charger_adc = .{ .ibus_ma = 800, .ibat_ma = 800, .vbus_mv = 20_000, .vbat_mv = 7700, .vsys_mv = 7750, .tdie_deci_c = 360 },
+            .pd_contract = pdContract20v3a(),
+            .enclosure_temp_milli_c = 30_000,
+        });
+    }
+    try std.testing.expectEqual(bt_fsm.FsmState.normal, d_rec.state);
+    try std.testing.expect(d_rec.desktop_amp_allowed);
+
+    // 2. Degraded thermal boot aborts into safe_halted, then subsequent cool boot recovers while preserving VBTBKR[8..23].
+    const ThermalFault = struct {
+        fn abortTemp(_: ?*anyopaque, _: hal_mmio.MmioBus, _: i16) board.bringup.StepOutcome {
+            return .{ .fault = .over_temperature_abort };
+        }
+    };
+    var hw: SharedBoardHw = .{};
+    for (8..24) |idx| {
+        hw.vbtbkr[idx] = 0x5A5A_0000 | @as(u32, @intCast(idx));
+    }
+    const aborted = try bi.initCpu0Board(hw.mmioBus(), .{
+        .probes = .{ .checkThermalGate = ThermalFault.abortTemp },
+    });
+    try std.testing.expect(!aborted.isReady());
+    try std.testing.expectEqual(board.bringup.Phase.safe_halted, aborted.bringup_phase);
+    try std.testing.expect(aborted.fault_report.?.power_kill_released);
+
+    // Cool boot recovers cleanly to .running with 7/7 selftest pass and intact VBTBKR[8..23].
+    const recovered = try bi.initCpu0Board(hw.mmioBus(), .{});
+    try std.testing.expect(recovered.isReady());
+    try std.testing.expect(recovered.selftest.?.allPassed());
+    for (8..24) |idx| {
+        try std.testing.expectEqual(@as(u32, 0x5A5A_0000 | @as(u32, @intCast(idx))), hw.vbtbkr[idx]);
+    }
+}

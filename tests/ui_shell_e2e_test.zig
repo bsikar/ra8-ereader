@@ -562,3 +562,36 @@ test "E2E: Sleep -> screensaver render -> GC16 commit -> HV-off transition with 
     try std.testing.expect(crit_finish.gc16_committed);
     try std.testing.expect(crit_finish.hv_powered_down);
 }
+
+test "E2E: out-of-bounds touch coordinates, modal overflow/cancel recovery, and huge button debounce dt_ms" {
+    const vp = os.Rect.init(0, 0, PANEL_W, PANEL_H);
+    var ov = os.OverlayController.init(.{ .shade_inactivity_timeout_ms = 5_000 });
+    const shade_snap = os.ui.ShadeSnapshot{};
+
+    // Out-of-bounds touch coordinates stay safe and pass cleanly when no overlay traps them.
+    const oob_res = ov.handleTouch(vp, .{ .action = .tap, .x = 65_000, .y = 65_000 }, shade_snap);
+    try std.testing.expect(oob_res == .pass_to_app);
+
+    // Quick Shade auto-closes after inactivity timeout even under huge tick delta without overflow.
+    try std.testing.expect(ov.openShade());
+    try std.testing.expect(ov.shade.isOpen());
+    _ = ov.tick(std.math.maxInt(u32));
+    try std.testing.expect(!ov.shade.isOpen());
+
+    // Dismissing nonexistent modal ID returns false cleanly without corrupting active state.
+    try std.testing.expect(!ov.dismissModal(9999));
+
+    // ButtonInputProcessor handles extreme dt_ms timestamps without overflow and releases cleanly.
+    const maskOf = os.input_buttons.maskOf;
+    var buttons = os.ButtonInputProcessor.init(.{
+        .debounce_ms = 20,
+        .chord_hold_ms = 250,
+        .af_lock_hold_ms = 40,
+        .long_power_ms = 3_000,
+        .force_reset_ms = 10_000,
+    });
+    _ = buttons.update(maskOf(&.{.page_bottom}), 0);
+    _ = buttons.update(maskOf(&.{.page_bottom}), 25);
+    _ = buttons.update(0, 1_000_000);
+    try std.testing.expect(buttons.pendingCount() >= 1);
+}

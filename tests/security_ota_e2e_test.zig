@@ -482,3 +482,61 @@ test "e2e support_bundle scrubs adversarial secrets from flight recorder, crash 
     try std.testing.expect(parsed.value == .object);
     try std.testing.expectEqualStrings("ra8-support-bundle-v1", parsed.value.object.get("schema").?.string);
 }
+
+test "e2e ota truncated stream, excess-byte abort, revoked key veto, and corrupt SyncJournal recovery" {
+    var epochs: sec.EpochStore = .{};
+    try epochs.advance(sec.EpochSlot.ota_cpu0_floor, 10);
+
+    const ota_seed = makeSeed(0x72);
+    const ota_pub = (try Ed25519.KeyPair.generateDeterministic(ota_seed)).public_key.toBytes();
+    var ring = sec.KeyRing.init();
+    try ring.addKey(702, ota_pub, sec.DomainMask.all_ota, 1);
+    var rev = sec.RevocationList.init();
+
+    var fw: [256]u8 = undefined;
+    for (&fw, 0..) |*b, i| b.* = @truncate((i * 17) ^ 0x5C);
+    const policy: sec.OtaDevicePolicy = .{
+        .expected_board_id = 0x5241_3850,
+        .hardware_rev = 3,
+        .current_version = .{ .major = 2, .minor = 0, .patch = 0 },
+    };
+    var manifest: sec.OtaFirmwareManifest = .{
+        .target = .cpu0_m85,
+        .board_id = 0x5241_3850,
+        .min_hardware_rev = 1,
+        .max_hardware_rev = 5,
+        .version = .{ .major = 2, .minor = 1, .patch = 0 },
+        .security_epoch = 11,
+        .image_size = fw.len,
+        .image_sha256 = sha256Of(&fw),
+    };
+    try manifest.sign(ota_seed, 702);
+
+    // 1. Truncated stream MUST fail finishAndAdvanceEpoch without advancing epoch.
+    {
+        var trunc = try sec.OtaStreamVerifier.begin(manifest, policy, &ring, &rev, &epochs);
+        try trunc.update(fw[0..128]);
+        try std.testing.expectError(error.SizeMismatch, trunc.finishAndAdvanceEpoch(&epochs));
+        try std.testing.expectEqual(@as(u32, 10), try epochs.get(sec.EpochSlot.ota_cpu0_floor));
+    }
+
+    // 2. Excess bytes past manifest.image_size MUST fail update immediately without advancing epoch.
+    {
+        var over = try sec.OtaStreamVerifier.begin(manifest, policy, &ring, &rev, &epochs);
+        try over.update(&fw);
+        try std.testing.expectError(error.ImageOverflow, over.update(&.{0xFF}));
+        try std.testing.expectEqual(@as(u32, 10), try epochs.get(sec.EpochSlot.ota_cpu0_floor));
+    }
+
+    // 3. Revoking signing key 702 immediately blocks begin() even for a previously valid signature.
+    try rev.revokeKey(702);
+    try std.testing.expectError(
+        error.KeyRevoked,
+        sec.OtaStreamVerifier.begin(manifest, policy, &ring, &rev, &epochs),
+    );
+
+    // 4. Corrupt SyncJournal header bytes fail closed with BadMagic.
+    const Journal = sync.SyncJournal(1024, 8);
+    var bad_wal: [32]u8 = @splat(0xFF);
+    try std.testing.expectError(error.BadMagic, Journal.recover(&bad_wal));
+}

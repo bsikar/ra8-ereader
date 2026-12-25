@@ -67,7 +67,7 @@ const FramedSpscRing = struct {
     }
 
     fn freeBytes(self: *const FramedSpscRing) u32 {
-        return self.ctrl.capacity - self.usedBytes();
+        return self.ctrl.capacity -| self.usedBytes();
     }
 
     fn writeWrapped(self: *FramedSpscRing, start_pos: u32, data: []const u8) void {
@@ -653,4 +653,62 @@ test "E2E 5: atomic FAT32 temp-file rollback and orphan cleanup on brownout powe
 
     try testing.expectEqual(v1_crc, try comms.fat32_atomic.verifyFileCrc32(&vol_reboot, "/STREAK.BIN"));
     try testing.expectEqual(free_after_v1, try comms.fat32_atomic.countFreeClusters(&vol_reboot));
+}
+
+test "E2E 6: IPC ring full drop accounting, u32 head/tail wraparound, sequence gap recovery, and unknown opcode" {
+    var ring = FramedSpscRing{};
+
+    // 1. Oversized payload rejected before touching ring state.
+    var huge: [max_frame_payload + 1]u8 = @splat(0xEE);
+    try testing.expectError(RingError.PayloadTooLarge, ring.pushFrame(.ping, 0, &huge));
+    try testing.expectEqual(@as(u32, 0), ring.usedBytes());
+
+    // 2. Fill 8 KiB ring until RingFull, verify dropped_frames increments, then drain and recover.
+    const chunk: [64]u8 = @splat(0x42);
+    var pushed: usize = 0;
+    while (true) {
+        _ = ring.pushFrame(.ping, 0, &chunk) catch |err| {
+            try testing.expectEqual(RingError.RingFull, err);
+            break;
+        };
+        pushed += 1;
+    }
+    try testing.expect(pushed > 0);
+    try testing.expectEqual(@as(u32, 1), ring.ctrl.dropped_frames);
+    for (0..pushed) |_| {
+        const fr = try ring.popFrame();
+        try testing.expectEqual(IpcOpcode.ping, fr.opcode);
+    }
+    try testing.expectError(RingError.Empty, ring.popFrame());
+
+    // 3. u32 head/tail counter wraparound across 0xFFFF_FFFF -> 0x0000_0000.
+    ring.ctrl.head = std.math.maxInt(u32) - 15;
+    ring.ctrl.tail = ring.ctrl.head;
+    const seq_wrap = try ring.pushFrame(.audio_rate_switch, 1, "wrap-across-u32-boundary");
+    try testing.expect(ring.ctrl.head < 64);
+    const popped_wrap = try ring.popFrame();
+    try testing.expectEqual(seq_wrap, popped_wrap.seq);
+    try testing.expectEqualStrings("wrap-across-u32-boundary", popped_wrap.payload[0..popped_wrap.payload_len]);
+
+    // 4. Sequence gap records seq_errors and resyncs expected_rx_seq for subsequent clean frames.
+    ring.next_tx_seq +%= 3;
+    _ = try ring.pushFrame(.audio_thermal_foldback, 0, "gap");
+    try testing.expectError(RingError.SequenceError, ring.popFrame());
+    try testing.expectEqual(@as(u32, 1), ring.ctrl.seq_errors);
+    _ = try ring.pushFrame(.audio_thermal_foldback, 0, "resynced");
+    const resynced = try ring.popFrame();
+    try testing.expectEqualStrings("resynced", resynced.payload[0..resynced.payload_len]);
+
+    // 5. Unknown opcode in framed header rejected cleanly with dropped_frames accounting.
+    const pos = ring.ctrl.head;
+    var bad_hdr: [frame_header_len]u8 = @splat(0);
+    std.mem.writeInt(u16, bad_hdr[0..2], frame_magic, .little);
+    bad_hdr[2] = 0xFE; // invalid opcode
+    std.mem.writeInt(u16, bad_hdr[4..6], ring.next_tx_seq, .little);
+    std.mem.writeInt(u16, bad_hdr[6..8], 0, .little);
+    ring.writeWrapped(pos, &bad_hdr);
+    ring.ctrl.head = pos +% frame_header_len;
+    const drops_before = ring.ctrl.dropped_frames;
+    try testing.expectError(RingError.BadMagic, ring.popFrame());
+    try testing.expectEqual(drops_before + 1, ring.ctrl.dropped_frames);
 }

@@ -45,7 +45,7 @@ fn synthesizeBayerFrame(buf: []u8, width: u16, height: u16, ev_q4_offset: i8, r_
     const ev_gain_pct: i32 = std.math.clamp(@as(i32, 100) + @as(i32, ev_q4_offset) * 12, 40, 180);
     for (0..height) |y| {
         for (0..width) |x| {
-            const base: i32 = 40 + @as(i32, @intCast(((x * 3 + y * 5) * 90) / @max(@as(usize, 1), (width - 1) * 3 + (height - 1) * 5)));
+            const base: i32 = 40 + @as(i32, @intCast(((x * 3 + y * 5) * 90) / @max(@as(usize, 1), (width -| 1) * 3 + (height -| 1) * 5)));
             const scaled: i32 = @divTrunc(base * ev_gain_pct, 100);
             const is_r = ((y & 1) == 0) and ((x & 1) == 0);
             const is_b = ((y & 1) == 1) and ((x & 1) == 1);
@@ -492,4 +492,59 @@ test "camera burst thumbnails -> E-Ink thumb_grid + Compositor Light/Dark golden
     // Pinned Light & Dark golden CRC-32 anchors for the 4-layer camera burst gallery screen.
     try std.testing.expectEqual(@as(u32, 0x9A6135E8), light_res.surface_crc32);
     try std.testing.expectEqual(@as(u32, 0x5ABA00BB), dark_res.surface_crc32);
+}
+
+test "media DSP fault injection: invalid EQ rate/band, full-scale saturation limiter ceiling, and abort ramp" {
+    // 1. Invalid sample rate and out-of-range band index fail closed cleanly.
+    try std.testing.expectError(error.InvalidSampleRate, biquad_eq.ParametricEq.init(0, true));
+    var eq = try biquad_eq.ParametricEq.init(48_000, true);
+    try std.testing.expectError(
+        error.InvalidBandIndex,
+        eq.setBand(99, .{ .kind = .peaking, .freq_hz = 1_000, .q_milli = 1_000, .gain_tenth_db = 30, .enabled = true }),
+    );
+
+    // 2. Heavy multi-band boost + full-scale input stays strictly within ReplayGainLimiter ceiling_q31.
+    try eq.setBand(0, .{ .kind = .low_shelf, .freq_hz = 80, .q_milli = 707, .gain_tenth_db = 120, .enabled = true });
+    try eq.setBand(1, .{ .kind = .peaking, .freq_hz = 1_000, .q_milli = 1_000, .gain_tenth_db = 120, .enabled = true });
+    try eq.setBand(2, .{ .kind = .high_shelf, .freq_hz = 8_000, .q_milli = 707, .gain_tenth_db = 120, .enabled = true });
+    var limiter = biquad_eq.ReplayGainLimiter.init(.{
+        .gain_tenth_db = 60,
+        .preamp_tenth_db = 60,
+        .track_peak_q15 = 32_767,
+        .prevent_clipping = true,
+        .ceiling_q31 = biquad_eq.default_ceiling_q31,
+    });
+    var frames: [64]biquad_eq.StereoFrame = undefined;
+    for (&frames, 0..) |*f, i| {
+        const even = (i & 1) == 0;
+        f.* = .{
+            .left = if (even) biquad_eq.q31_max else biquad_eq.q31_min,
+            .right = if (even) biquad_eq.q31_min else biquad_eq.q31_max,
+        };
+    }
+    eq.processBlock(&frames);
+    limiter.processBlock(&frames);
+    for (frames) |f| {
+        try std.testing.expect(@abs(f.left) <= biquad_eq.default_ceiling_q31);
+        try std.testing.expect(@abs(f.right) <= biquad_eq.default_ceiling_q31);
+    }
+
+    // 3. RateTransitionFsm gracefully completes a rate switch strictly at zero gain.
+    var fsm = transition_ramp.RateTransitionFsm.init(.{
+        .fade_out_samples = 8,
+        .post_switch_dwell_samples = 4,
+        .fade_in_samples = 8,
+        .curve = .linear,
+    }, 0);
+    fsm.requestSwitch(.{
+        .mode = .i2s_pcm,
+        .rate = .pcm_192k,
+        .depth = .bits_24,
+        .filter = .linear_phase_fast,
+        .target_atten_half_db = 0,
+    });
+    try fsm.processBlock(&frames, null);
+    try std.testing.expectEqual(@as(u32, 1), fsm.switches_completed);
+    try std.testing.expectEqual(@as(u32, 0), fsm.reconfig_while_nonzero_violations);
+    try std.testing.expectEqual(transition_ramp.TransitionPhase.idle, fsm.phase);
 }
