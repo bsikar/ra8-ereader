@@ -11,6 +11,9 @@ pub const translate_overlay = @import("translate_overlay.zig");
 pub const sync = @import("sync.zig");
 pub const controller = @import("controller.zig");
 pub const render = @import("render.zig");
+pub const epub_adapter = @import("epub_adapter.zig");
+pub const cbz_adapter = @import("cbz_adapter.zig");
+pub const sync_protocol = @import("sync_protocol.zig");
 pub const app = @import("app.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
@@ -31,6 +34,14 @@ pub const ReaderController = controller.ReaderController;
 pub const ThemeMode = render.ThemeMode;
 pub const Palette = render.Palette;
 pub const RenderStats = render.RenderStats;
+pub const OpfPackage = epub_adapter.OpfPackage;
+pub const ReflowConfig = epub_adapter.ReflowConfig;
+pub const ChapterPageIndex = epub_adapter.ChapterPageIndex;
+pub const CbzAdapter = cbz_adapter.CbzAdapter;
+pub const SpreadMode = cbz_adapter.SpreadMode;
+pub const OpdsFeed = sync_protocol.OpdsFeed;
+pub const KosyncPayload = sync_protocol.KosyncPayload;
+pub const LanDropReceiver = sync_protocol.LanDropReceiver;
 pub const ReaderApp = app.ReaderApp;
 pub const APP_DESCRIPTOR = app.APP_DESCRIPTOR;
 
@@ -43,5 +54,8 @@ test {
     _ = sync;
     _ = controller;
     _ = render;
+    _ = epub_adapter;
+    _ = cbz_adapter;
+    _ = sync_protocol;
     _ = app;
 }

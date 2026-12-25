@@ -12,12 +12,19 @@ const controller_mod = @import("controller.zig");
 const reader_mod = @import("reader.zig");
 const render_mod = @import("render.zig");
 const translate_mod = @import("translate_overlay.zig");
+const epub_mod = @import("epub_adapter.zig");
+const cbz_mod = @import("cbz_adapter.zig");
+const sync_proto_mod = @import("sync_protocol.zig");
 
 pub const ReaderController = controller_mod.ReaderController;
 pub const Screen = controller_mod.Screen;
 pub const RefreshHint = reader_mod.RefreshHint;
 pub const ThemeMode = render_mod.ThemeMode;
 pub const RenderStats = render_mod.RenderStats;
+pub const OpfPackage = epub_mod.OpfPackage;
+pub const ChapterPageIndex = epub_mod.ChapterPageIndex;
+pub const CbzAdapter = cbz_mod.CbzAdapter;
+pub const LanDropReceiver = sync_proto_mod.LanDropReceiver;
 
 pub const APP_DESCRIPTOR = os.AppDescriptor{
     .id = "reader",
@@ -30,6 +37,10 @@ pub const APP_DESCRIPTOR = os.AppDescriptor{
 
 pub const ReaderApp = struct {
     ctrl: ReaderController = ReaderController.init(),
+    epub_pkg: ?OpfPackage = null,
+    epub_pages: ChapterPageIndex = .{},
+    cbz: CbzAdapter = CbzAdapter.init(true),
+    lan_rx: LanDropReceiver = LanDropReceiver.init(0, null),
     theme: ThemeMode = .light,
     initialized: bool = false,
     frame_count: u32 = 0,
@@ -44,6 +55,71 @@ pub const ReaderApp = struct {
 
     pub fn asApp(self: *ReaderApp) os.App {
         return os.App.from(ReaderApp, self, APP_DESCRIPTOR);
+    }
+
+    /// Parses OPF + optional NCX and streams the initial XHTML chapter into the reader engine.
+    pub fn loadEpubChapter(
+        self: *ReaderApp,
+        book_id: u32,
+        opf_xml: []const u8,
+        ncx_xml: ?[]const u8,
+        chapter_xhtml: []const u8,
+        spine_index: u16,
+    ) epub_mod.EpubError!usize {
+        const pkg = try epub_mod.parseOpf(opf_xml);
+        self.epub_pkg = pkg;
+        const cfg = epub_mod.ReflowConfig.fromSettings(
+            self.ctrl.settings,
+            self.ctrl.engine.viewport_w,
+            self.ctrl.engine.viewport_h,
+        );
+        self.epub_pages = epub_mod.indexChapterPages(chapter_xhtml, spine_index, cfg);
+        const pages_u32: u32 = @max(@as(u32, @intCast(self.epub_pages.page_count)), 1);
+
+        self.ctrl.engine.openBook(.{
+            .book_id = book_id,
+            .format = .epub,
+            .total_pages = pages_u32,
+            .rtl_override = if (pkg.rtl_progression) true else null,
+        }, self.ctrl.settings);
+
+        if (ncx_xml) |ncx| {
+            var nav_pts: [epub_mod.MAX_TOC_POINTS]epub_mod.TocNavPoint = undefined;
+            const n = epub_mod.parseNcx(ncx, &nav_pts) catch 0;
+            for (0..n) |i| {
+                const pt = nav_pts[i];
+                const ch_idx: u16 = if (pkg.findSpineByHref(pt.src())) |si| @intCast(si) else @intCast(i);
+                self.ctrl.engine.addTocEntry(pt.label(), ch_idx, 0, pt.depth) catch break;
+            }
+        }
+
+        self.ctrl.screen = .reading;
+        self.ctrl.needs_redraw = true;
+        self.ctrl.pending_refresh = .gc16_full;
+        return self.epub_pages.page_count;
+    }
+
+    /// Natural-sorts loaded CBZ pages and opens the reader engine aligned to spread count.
+    pub fn openLoadedCbz(self: *ReaderApp, book_id: u32) cbz_mod.CbzError!usize {
+        if (self.cbz.page_count == 0) return error.EmptyArchive;
+        self.cbz.sortNatural();
+        const spreads = @max(self.cbz.spreadCount(), 1);
+        self.ctrl.engine.openBook(.{
+            .book_id = book_id,
+            .format = if (self.cbz.rtl) .manga else .cbz,
+            .total_pages = @intCast(spreads),
+            .rtl_override = self.cbz.rtl,
+        }, self.ctrl.settings);
+        self.ctrl.screen = .reading;
+        self.ctrl.needs_redraw = true;
+        self.ctrl.pending_refresh = .gc16_full;
+        return spreads;
+    }
+
+    /// Decodes a remote KOSync JSON payload and reconciles it through `ReaderController`.
+    pub fn ingestKosyncJson(self: *ReaderApp, book_id: u32, remote_json: []const u8) sync_proto_mod.ProtocolError!@import("sync.zig").SyncAction {
+        const decoded = try sync_proto_mod.decodeKosyncJson(remote_json);
+        return self.ctrl.applyRemoteKosync(decoded.toSnapshot(book_id));
     }
 
     pub fn setThemeMode(self: *ReaderApp, mode: ThemeMode) void {
@@ -304,4 +380,43 @@ test "ReaderApp renders all screens in Light and Dark themes with zero OOB draws
     reader_app.ctrl.onSuspend();
     reader_app.ctrl.onResume();
     _ = runtime.runTick(16);
+}
+
+test "ReaderApp Phase 3 EPUB reflow, CBZ spread, and KOSync JSON integration" {
+    var runtime = os.Os.init(.{});
+    defer runtime.deinit();
+
+    var reader_app = ReaderApp.create();
+    _ = try runtime.registerApp(reader_app.asApp());
+    try runtime.launchApp("reader");
+    _ = runtime.runTick(16);
+
+    const opf =
+        \\<package><metadata><dc:title>Phase 3 Book</dc:title><dc:creator>Author</dc:creator></metadata>
+        \\<manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+        \\<spine><itemref idref="c1"/></spine></package>
+    ;
+    const ncx = "<ncx><navMap><navPoint id=\"n1\"><navLabel><text>Intro</text></navLabel><content src=\"ch1.xhtml\"/></navPoint></navMap></ncx>";
+    const xhtml = "<html><body><h1>Intro</h1><p>Streaming EPUB reflow without full-book buffering &amp; entity decoding.</p></body></html>";
+
+    const pages = try reader_app.loadEpubChapter(10, opf, ncx, xhtml, 0);
+    try std.testing.expect(pages >= 1);
+    try std.testing.expectEqual(@as(usize, 1), reader_app.ctrl.engine.toc_count);
+    _ = runtime.runTick(16);
+    try std.testing.expectEqual(@as(u32, 0), reader_app.last_render_stats.oob_draws);
+
+    // CBZ spread integration.
+    reader_app.cbz.reset();
+    try reader_app.cbz.addPage("p2.jpg", 200, 50, 1000, 1400);
+    try reader_app.cbz.addPage("p1.jpg", 100, 50, 1000, 1400);
+    try reader_app.cbz.addPage("p0.jpg", 0, 50, 1000, 1400);
+    const spreads = try reader_app.openLoadedCbz(11);
+    try std.testing.expectEqual(@as(usize, 2), spreads);
+    try std.testing.expect(reader_app.ctrl.engine.rtl_active);
+
+    // KOSync JSON reconciliation through ReaderApp.
+    reader_app.ctrl.sync.kosync.policy = .furthest_progress;
+    const action = try reader_app.ingestKosyncJson(11, "{\"document\":\"h11\",\"progress\":\"p.1\",\"percentage\":0.800,\"device\":\"tablet\",\"timestamp\":2000}");
+    try std.testing.expectEqual(@import("sync.zig").SyncAction.pull_remote, action);
+    try std.testing.expectEqual(@as(u32, 1), reader_app.ctrl.engine.current_page);
 }
