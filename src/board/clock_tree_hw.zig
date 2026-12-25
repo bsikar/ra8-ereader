@@ -42,6 +42,55 @@ pub const ClockError = error{
     Pll1StopTimeout,
     Pll1LockTimeout,
     AudioMustBeMutedBeforeClockSwitch,
+    InvalidPllDividers,
+    PllVcoOutOfRange,
+    BusClockExceedsLimit,
+};
+
+/// RA8P1 PLL1 divider bounds validator (24 MHz XTAL -> VCO 160..2000 MHz -> CPU0/CPU1/SDCLK/OSPI).
+pub const Pll1Dividers = struct {
+    p_div: u8 = 1,
+    m_mul: u16 = 40,
+    q_div: u8 = 2,
+    r_div: u8 = 4,
+    s_div: u8 = 8,
+
+    pub const min_pfd_hz: u32 = 8_000_000;
+    pub const max_pfd_hz: u32 = 24_000_000;
+    pub const min_vco_hz: u64 = 160_000_000;
+    pub const max_vco_hz: u64 = 2_000_000_000;
+    pub const max_cpu0_hz: u32 = 1_000_000_000;
+    pub const max_cpu1_hz: u32 = 250_000_000;
+    pub const max_sdclk_hz: u32 = 120_000_000;
+
+    pub const ClocksHz = struct {
+        pfd_hz: u32,
+        vco_hz: u64,
+        cpu0_hz: u32,
+        cpu1_hz: u32,
+        sdclk_hz: u32,
+    };
+
+    pub fn validate(self: Pll1Dividers) ClockError!ClocksHz {
+        if (self.p_div < 1 or self.p_div > 4) return error.InvalidPllDividers;
+        if (self.m_mul < 20 or self.m_mul > 532) return error.InvalidPllDividers;
+        if (self.q_div < 2 or self.q_div > 16) return error.InvalidPllDividers;
+        if (self.r_div < 2 or self.r_div > 16) return error.InvalidPllDividers;
+        if (self.s_div < 2 or self.s_div > 16) return error.InvalidPllDividers;
+        const xtal: u32 = clocks.main_osc.frequency_hz;
+        if ((xtal % self.p_div) != 0) return error.InvalidPllDividers;
+        const pfd_hz: u32 = xtal / self.p_div;
+        if (pfd_hz < min_pfd_hz or pfd_hz > max_pfd_hz) return error.InvalidPllDividers;
+        const vco_hz: u64 = @as(u64, pfd_hz) * @as(u64, self.m_mul);
+        if (vco_hz < min_vco_hz or vco_hz > max_vco_hz) return error.PllVcoOutOfRange;
+        const cpu0_hz: u32 = @intCast(vco_hz / self.q_div);
+        const cpu1_hz: u32 = @intCast(vco_hz / self.r_div);
+        const sdclk_hz: u32 = @intCast(vco_hz / self.s_div);
+        if (cpu0_hz > max_cpu0_hz or cpu1_hz > max_cpu1_hz or sdclk_hz > max_sdclk_hz) {
+            return error.BusClockExceedsLimit;
+        }
+        return .{ .pfd_hz = pfd_hz, .vco_hz = vco_hz, .cpu0_hz = cpu0_hz, .cpu1_hz = cpu1_hz, .sdclk_hz = sdclk_hz };
+    }
 };
 
 pub const Pll1Config = struct {

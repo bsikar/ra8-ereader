@@ -42,9 +42,9 @@ pub const dpswcr_default_wait: u8 = 0x1E;
 /// `WUPEN1` wake bits for non-IRQ system wake sources (RTC alarm & USBHS VBUS).
 pub const wupen1_rtc_alarm: u32 = 1 << 0;
 pub const wupen1_usbhs_vbus: u32 = 1 << 11;
-/// `DPSIER2` RTC alarm & USBHS deep-standby wake bits.
-pub const dpsier2_rtc_alarm: u8 = 1 << 2;
-pub const dpsier2_usbhs_vbus: u8 = 1 << 6;
+/// `DPSIER2` RTC alarm (`DRTCAIE` bit 3, HUM Ch 11.2.24) & `DPSIER3` USBHS (`DUSBHSIE` bit 1, HUM Ch 11.2.25).
+pub const dpsier2_rtc_alarm: u8 = 1 << 3;
+pub const dpsier3_usbhs_vbus: u8 = 1 << 1;
 
 /// `MSTPCRA` bits 0..3 correspond to ECC SRAM0..3 and MUST ALWAYS remain 0 (running).
 pub const mstpcra_sram_running_mask: u32 = 0x0000_000F;
@@ -112,7 +112,7 @@ pub const WakeRouting = struct {
             r.enableIrqDs(gpio.power.pd_int_n.irq_channel.?);
             r.enableIrqDs(gpio.power.pd_b_int_n.irq_channel.?);
             r.wupen1 |= wupen1_usbhs_vbus;
-            r.dpsier[2] |= dpsier2_usbhs_vbus;
+            r.dpsier[3] |= dpsier3_usbhs_vbus;
         }
         if (mask.rtc_alarm) {
             r.wupen1 |= wupen1_rtc_alarm;

@@ -230,6 +230,9 @@ pub const HardwareRiicBus = struct {
         errdefer self.mmio.write8(base + hal_mmio.riic.off_iccr2, hal_mmio.riic.iccr2_sp);
         try self.waitIcsr2(base, hal_mmio.riic.icsr2_tdre);
         self.mmio.write8(base + hal_mmio.riic.off_icdrt, (@as(u8, addr) << 1) | 1);
+        const sr = self.mmio.read8(base + hal_mmio.riic.off_icsr2);
+        if ((sr & hal_mmio.riic.icsr2_nackf) != 0) return error.Nack;
+        if ((sr & hal_mmio.riic.icsr2_al) != 0) return error.ArbitrationLost;
         for (out) |*slot| {
             slot.* = self.mmio.read8(base + hal_mmio.riic.off_icdrr);
         }
@@ -367,29 +370,32 @@ pub const HardwareRegBus = struct {
         const R8Ret = @typeInfo(@typeInfo(@FieldType(VTable, "read8")).pointer.child).@"fn".return_type.?;
         const ErrSet = @typeInfo(R8Ret).error_union.error_set;
         const Glue = struct {
+            fn checkedAddr(base_addr: usize, off: usize) ErrSet!usize {
+                return std.math.add(usize, base_addr, off) catch errOrFallback(ErrSet, "IoError", "BusError");
+            }
             fn r8(raw: *anyopaque, off: usize) ErrSet!u8 {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                return p.mmio.read8(p.base_addr + off);
+                return p.mmio.read8(try checkedAddr(p.base_addr, off));
             }
             fn w8(raw: *anyopaque, off: usize, v: u8) ErrSet!void {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                p.mmio.write8(p.base_addr + off, v);
+                p.mmio.write8(try checkedAddr(p.base_addr, off), v);
             }
             fn r16(raw: *anyopaque, off: usize) ErrSet!u16 {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                return p.mmio.read16(p.base_addr + off);
+                return p.mmio.read16(try checkedAddr(p.base_addr, off));
             }
             fn w16(raw: *anyopaque, off: usize, v: u16) ErrSet!void {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                p.mmio.write16(p.base_addr + off, v);
+                p.mmio.write16(try checkedAddr(p.base_addr, off), v);
             }
             fn r32(raw: *anyopaque, off: usize) ErrSet!u32 {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                return p.mmio.read32(p.base_addr + off);
+                return p.mmio.read32(try checkedAddr(p.base_addr, off));
             }
             fn w32(raw: *anyopaque, off: usize, v: u32) ErrSet!void {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                p.mmio.write32(p.base_addr + off, v);
+                p.mmio.write32(try checkedAddr(p.base_addr, off), v);
             }
             const vt: VTable = .{
                 .read8 = r8,
@@ -408,11 +414,15 @@ pub const HardwareRegBus = struct {
 pub const HardwareFrontlightPwm = struct {
     pub const Channel = enum(u1) { cool = 0, warm = 1 };
 
+    pub const gpt_clock_hz: u32 = 125_000_000;
+    pub const min_period_counts: u32 = 100;
+    pub const max_freq_hz: u32 = gpt_clock_hz / min_period_counts;
+
     mmio: hal_mmio.MmioBus,
     channel: Channel,
     period_counts: u32 = 10_000,
-    cool_duty: u32 = 0,
-    warm_duty: u32 = 0,
+    duty_counts: u32 = 0,
+    last_duty_bps: u16 = 0,
 
     pub fn init(mmio: hal_mmio.MmioBus, channel: Channel) HardwareFrontlightPwm {
         return .{ .mmio = mmio, .channel = channel };
@@ -420,12 +430,14 @@ pub const HardwareFrontlightPwm = struct {
 
     pub fn setDutyBps(self: *HardwareFrontlightPwm, duty_bps: u16) bool {
         if (duty_bps > 10_000) return false;
-        const counts: u32 = @intCast((@as(u64, self.period_counts) * duty_bps) / 10_000);
-        switch (self.channel) {
-            .cool => self.cool_duty = counts,
-            .warm => self.warm_duty = counts,
-        }
-        return hal_mmio.timers.setFrontlightPwm(self.mmio, self.period_counts, self.cool_duty, self.warm_duty);
+        self.last_duty_bps = duty_bps;
+        self.duty_counts = @intCast((@as(u64, self.period_counts) * duty_bps) / 10_000);
+        return hal_mmio.timers.setFrontlightChannelPwm(
+            self.mmio,
+            self.channel == .warm,
+            self.period_counts,
+            self.duty_counts,
+        );
     }
 
     pub fn bind(self: *HardwareFrontlightPwm, comptime TargetPwm: type) TargetPwm {
@@ -434,9 +446,10 @@ pub const HardwareFrontlightPwm = struct {
         const ErrSet = @typeInfo(DutyRet).error_union.error_set;
         const Glue = struct {
             fn setFreq(raw: *anyopaque, freq_hz: u32) ErrSet!void {
-                if (freq_hz == 0) return error.InvalidFrequency;
+                if (freq_hz == 0 or freq_hz > max_freq_hz) return error.InvalidFrequency;
                 const p: *HardwareFrontlightPwm = @ptrCast(@alignCast(raw));
-                p.period_counts = @max(@as(u32, 100), 125_000_000 / freq_hz);
+                p.period_counts = gpt_clock_hz / freq_hz;
+                _ = p.setDutyBps(p.last_duty_bps);
             }
             fn setDuty(raw: *anyopaque, duty_bps: u16) ErrSet!void {
                 const p: *HardwareFrontlightPwm = @ptrCast(@alignCast(raw));
