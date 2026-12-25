@@ -18,7 +18,7 @@ permissions:
 
 env:
   ZIG_VERSION: "0.17.0"
-  ZIG_LINUX_X86_64_SHA256: "1cbe9df94a990f459160a8a3d521164a3b55f4a531a5d58c5d999850c3f6f466"
+  ZIG_LINUX_X86_64_SHA256: "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
 
 jobs:
   build-and-test:
