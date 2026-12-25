@@ -26,6 +26,7 @@ First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs
 | `app.zig` | `fw_os.App` vtable adapter (`ReaderApp`) mapping `fw_os.Event` inputs, syncing frontlight & GC16 cadence to `fw_os.AppContext`, and rendering 16-gray E-Ink screens onto `fw_os.Canvas`. |
 | `os_wiring.zig` | Comptime `fw_os.ui.*` (`ListView`/`GridView`/`ModalDialog`/`ToastQueue`/`VirtualKeyboard` search + 6-digit PIN) shell and `fw_os.StateStore` persistence (namespace `0x50`) for theme, typography, margins, RTL default, position, and `ReadingStats`. |
 | `comms_sensors_bridge.zig` | Comptime bridges for `fw_drv_comms` (`HttpClient` OPDS/KOSync + `SdhiBlockDevice` hot-eject) and `fw_drv_sensors` (`TT21100` gestures + `LIS2DTW12` 0/90/180/270 deg orientation). |
+| `storage_sync_bridge.zig` | Comptime bridges for `fw_drv_comms.fat32` (`/books/` directory walk -> `catalog_scanner` -> `LibraryShelf`), `fw_drv_display.{bitmap_font,transitions}` (4-bpp AA typography, icons, `DU` strip page turns, `GC16` anti-ghost clear), and `fw_drv_rtc.calendar` (UTC/local DST timestamps for bookmarks & reading stats). |
 | `root.zig` | Package facade re-exporting all sub-modules and `ReaderApp`. |
 
 ## Testing
