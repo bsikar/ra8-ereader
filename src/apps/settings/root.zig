@@ -10,11 +10,14 @@ pub const app = @import("app.zig");
 pub const os_adapter = @import("os_adapter.zig");
 pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
+pub const ui_wiring = @import("ui_wiring.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
 pub const PowerDriverBridge = drivers.PowerDriverBridge;
 pub const OsServicesBridge = drivers.OsServicesBridge;
+pub const PersistenceBridge = ui_wiring.PersistenceBridge;
+pub const UiShell = ui_wiring.UiShell;
 
 pub const SettingsApp = app.SettingsApp;
 pub const Section = app.Section;

@@ -10,11 +10,15 @@ pub const app = @import("app.zig");
 pub const os_adapter = @import("os_adapter.zig");
 pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
+pub const media_wiring = @import("media_wiring.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
 pub const AudioBridge = drivers.AudioBridge;
 pub const PowerThermalBridge = drivers.PowerThermalBridge;
+pub const MediaBridge = media_wiring.MediaBridge;
+pub const PersistenceBridge = media_wiring.PersistenceBridge;
+pub const UiShell = media_wiring.UiShell;
 
 pub const DapApp = app.DapApp;
 pub const Screen = app.Screen;
