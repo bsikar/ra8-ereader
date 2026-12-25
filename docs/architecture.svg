@@ -186,7 +186,7 @@
     <text x="1011" y="163" text-anchor="middle" fill="#c9d1d9" font-size="9">emu/mcp_main.zig</text>
     <text x="1011" y="179" text-anchor="middle" fill="#8b949e" font-size="8">CustomPart "ereader" (Rev 1.1)</text>
     <text x="1011" y="194" text-anchor="middle" fill="#8b949e" font-size="8">stdio + Mode-3 --mcp-http</text>
-    <text x="1011" y="209" text-anchor="middle" fill="#8b949e" font-size="8">20 live Mounted.control knobs</text>
+    <text x="1011" y="209" text-anchor="middle" fill="#8b949e" font-size="8">23 live Mounted.control knobs</text>
 
     <line x1="1011" y1="218" x2="1011" y2="238" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
 

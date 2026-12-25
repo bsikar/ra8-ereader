@@ -98,7 +98,7 @@
     <text x="44" y="524" fill="#e6edf3" font-size="10" font-weight="bold">Gated Load Switches (3.3 V)</text>
     <text x="44" y="540" fill="#c9d1d9" font-size="9">- +3V3_SD (TPS22950 / SD_PWR)</text>
     <text x="44" y="555" fill="#c9d1d9" font-size="9">- +3V3_RADIO (TPS22964 / WIFI)</text>
-    <text x="44" y="570" fill="#c9d1d9" font-size="9">- +3V3_TP (TPS22950 / TP_PWR_EN)</text>
+    <text x="44" y="570" fill="#c9d1d9" font-size="9">- +3V3_TP (TP_PWR_EN / U304)</text>
     <text x="44" y="585" fill="#c9d1d9" font-size="9">- +3V3_AUDIO_DIG (AUDIO_DIG_EN)</text>
     <text x="44" y="600" fill="#8b949e" font-size="8">Audited off in Deep Standby</text>
 
