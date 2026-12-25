@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Brighton Sikarskie
+//
+// RFC 0002 unified verification contract for bsikar/ra8-ereader (RA8P1 dual-core
+// Cortex-M85 cpu0 OS/UI + Cortex-M33 cpu1 audiophile audio daemon).
+.{
+    .schema_version = 1,
+    .shared = .{
+        .lanes = .{"ra8p1"},
+        .mode = .alive,
+        .expect_negative = .{
+            "HardFault",
+            "MemManage",
+            "BusFault",
+            "RELAY_HOT_SWITCH",
+            "HV_ON_SE_VIOLATION",
+        },
+        .hil_timeout_s = 30,
+        .elf_rel = "zig-out/bin/ra8_ereader_cpu0_m85.elf",
+        .cpu1_elf_rel = "zig-out/bin/ra8_ereader_cpu1_m33.elf",
+        .fixtures = .{
+            .sd_card = .{ .blank = .{ .size_mib = 64, .fs = .fat32 } },
+        },
+    },
+    .eil = .{
+        .device_override = .ra8p1,
+        .bus_errors = true,
+        .idle_skip = true,
+        .budgets = .{
+            .max_virtual_ms = 3000,
+            .max_instructions = 2_000_000,
+        },
+        .hardware_truth = .{
+            .mpu_violations = .{ .exact = 0 },
+            .sau_secure_faults = .{ .exact = 0 },
+            .bus_faults = .{ .exact = 0 },
+            .ecc_single_bit = .{ .exact = 0 },
+            .ecc_double_bit = .{ .exact = 0 },
+            .poeg_trips = .{ .exact = 0 },
+            .wdt_underflows = .{ .exact = 0 },
+            .iwdt_underflows = .{ .exact = 0 },
+            .mipi_phy_errors = .{ .exact = 0 },
+            .allow_bkpt = false,
+            .allow_unmapped_access = false,
+        },
+        .fault_scenarios = .{
+            .{
+                .name = "sd_unplug_mid_read",
+                .checkpoint = .{ .at_virtual_ms = 50 },
+                .actions = .{
+                    .{ .at_offset_ms = 10, .kind = .{ .unplug = "sd@spi:0" } },
+                },
+                .expect = .{
+                    .no_crash = true,
+                    .max_virtual_ms = 500,
+                },
+            },
+            .{
+                .name = "i2c_pmic_tps651851_nack",
+                .checkpoint = .{ .at_virtual_ms = 50 },
+                .actions = .{
+                    .{ .at_offset_ms = 5, .kind = .{ .i2c_nack_every = .{ .bus = 2, .addr = 0x68, .n = 1 } } },
+                },
+                .expect = .{
+                    .no_crash = true,
+                    .max_virtual_ms = 500,
+                },
+            },
+            .{
+                .name = "i2c_thermal_tmp1075_bus_low",
+                .checkpoint = .{ .at_virtual_ms = 50 },
+                .actions = .{
+                    .{ .at_offset_ms = 5, .kind = .{ .i2c_bus_low = .{ .bus = 0, .duration_ms = 20 } } },
+                },
+                .expect = .{
+                    .no_crash = true,
+                    .max_virtual_ms = 500,
+                },
+            },
+        },
+    },
+}
