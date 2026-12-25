@@ -901,7 +901,8 @@ test "ereader part spec registers cleanly under canonical name and aliases" {
     try std.testing.expect(reg.contains("ereader"));
     try std.testing.expect(reg.contains("ereader-rev1"));
     try std.testing.expect(reg.contains("ra8-ereader"));
-    try std.testing.expectEqualStrings("ra8p1", reg.find("ereader").?.base_mcu);
+    const spec = reg.find("ereader") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("ra8p1", spec.base_mcu);
 }
 
 test "EreaderState.parseBoolArg strictly accepts 0/1/true/false and rejects garbage" {

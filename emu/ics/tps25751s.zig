@@ -149,7 +149,7 @@ pub const Tps25751s = struct {
         if (target_addr != bq25798.address) return error.Nack;
         const chg = self.local_charger orelse return error.Nack;
         var buf: [32]u8 = undefined;
-        if (payload.len + 1 > buf.len) return error.InvalidLength;
+        if (payload.len > buf.len - 1) return error.InvalidLength;
         buf[0] = reg_addr;
         @memcpy(buf[1 .. 1 + payload.len], payload);
         try chg.i2cWrite(buf[0 .. 1 + payload.len]);
@@ -443,4 +443,13 @@ test "TPS25751S fails closed on truncated I2Cw, enforces IRQ mask/clear latching
     pd.proxy_ops = std.math.maxInt(u32);
     _ = try pd.proxyReadReg(bq25798.address, bq25798.reg.part_info, &rx);
     try std.testing.expectEqual(std.math.maxInt(u32), pd.proxy_ops);
+}
+
+test "TPS25751S proxyWriteReg rejects payloads exceeding 31-byte local buffer" {
+    var chg = bq25798.Bq25798{};
+    var pd = Tps25751s{};
+    pd.attachLocalCharger(&chg);
+    const oversized: [32]u8 = @splat(0x55);
+    try std.testing.expectError(error.InvalidLength, pd.proxyWriteReg(bq25798.address, 0x00, &oversized));
+    try std.testing.expectEqual(@as(u64, 0), pd.proxy_ops);
 }

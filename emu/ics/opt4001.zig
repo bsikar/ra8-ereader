@@ -189,7 +189,7 @@ pub const Opt4001 = struct {
         self.reg_ptr = data[0];
         var off: usize = 1;
         var r = self.reg_ptr;
-        while (off + 1 < data.len) : (off += 2) {
+        while (data.len - off >= 2) : (off += 2) {
             const word: u16 = (@as(u16, data[off]) << 8) | @as(u16, data[off + 1]);
             switch (r) {
                 reg.threshold_l => {
@@ -333,4 +333,13 @@ test "OPT4001 multi-word burst write, odd-length guard, CRC fault toggle, and fl
     var inv: [2]u8 = undefined;
     _ = try als.i2cRead(&inv);
     try std.testing.expectEqual(@as(u16, 0x0000), std.mem.readInt(u16, &inv, .big));
+}
+
+test "OPT4001 rejects empty/odd writes and updates multi-register pairs cleanly" {
+    var als = Opt4001{};
+    try std.testing.expectError(error.InvalidLength, als.i2cWrite(&.{}));
+    try std.testing.expectError(error.InvalidLength, als.i2cWrite(&.{ reg.threshold_l, 0x12 }));
+    try als.i2cWrite(&.{ reg.threshold_l, 0x01, 0x02, 0x03, 0x04 });
+    try std.testing.expectEqual(@as(u16, 0x0102), als.threshold_l);
+    try std.testing.expectEqual(@as(u16, 0x0304), als.threshold_h);
 }

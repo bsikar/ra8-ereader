@@ -176,8 +176,8 @@ test "VirtualSdCard serves preloaded EPUB/FLAC fixtures, sector R/W, and detects
     sd.setControlPins(true, true);
     try std.testing.expect(sd.readyPin());
 
-    const epub = sd.findFixture("/books/alice.epub").?;
-    const flac = sd.findFixture("/music/test_96k.flac").?;
+    const epub = sd.findFixture("/books/alice.epub") orelse return error.TestUnexpectedResult;
+    const flac = sd.findFixture("/music/test_96k.flac") orelse return error.TestUnexpectedResult;
     try std.testing.expect(std.mem.startsWith(u8, epub.data, "PK"));
     try std.testing.expect(std.mem.startsWith(u8, flac.data, "fLaC"));
 

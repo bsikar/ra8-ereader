@@ -229,7 +229,8 @@ test "E2E HTTP/1.1 keep-alive chunked OPDS feed, 304 ETag reuse, and TE smugglin
     try testing.expectEqual(@as(usize, 1), page.entry_count);
     try testing.expectEqual(@as(usize, 1), page.filtered_out_count);
     try testing.expectEqualStrings("Dune", page.entries[0].titleSlice());
-    try testing.expectEqualStrings("/opds/books?p=2", page.nextHref().?);
+    const next_href = page.nextHref() orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("/opds/books?p=2", next_href);
 
     // 2. Reuse the same keep-alive socket for conditional GET -> 304 Not Modified.
     wire.resetTx();
@@ -496,7 +497,7 @@ test "E2E secret-free FBK1 backup -> RA8B AEAD envelope -> atomic FAT32 commit a
     );
     var br = try sync.BundleReader.open(unsealed.plaintext);
     try testing.expectEqual(@as(u16, 2), br.header.section_count);
-    const s1 = (try br.nextSection()).?;
+    const s1 = (try br.nextSection()) orelse return error.TestUnexpectedResult;
     try testing.expectEqualStrings("dune.epub", s1.key);
 
     // Tampering with ciphertext fails AEAD authentication and scrubs output buffer.

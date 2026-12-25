@@ -384,8 +384,8 @@ test "E2E 1: dual-core IPC mailbox/ring wrap framing and CRC-32 torn-frame rejec
 
 test "E2E 2: BQ25798 TPS25751S 4CC proxy routing and PCA9306 isolator veto" {
     var mmio = BoardMockMmio{};
-    var pwr_bus = bsp.HardwareRiicBus.init(mmio.bus(), .i2c_pwr).?;
-    var sens_bus = bsp.HardwareRiicBus.init(mmio.bus(), .i2c_sens).?;
+    var pwr_bus = bsp.HardwareRiicBus.init(mmio.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
+    var sens_bus = bsp.HardwareRiicBus.init(mmio.bus(), .i2c_sens) orelse return error.TestUnexpectedResult;
 
     // Safety invariant: direct MCU I2C access to private BQ25798 (0x6B) is strictly forbidden.
     try testing.expectError(error.ProxyRequired, pwr_bus.checkAccessPolicy(board_i2c.addr.bq25798));
@@ -396,8 +396,8 @@ test "E2E 2: BQ25798 TPS25751S 4CC proxy routing and PCA9306 isolator veto" {
     try testing.expectError(error.IsolatorDisabled, pwr_bus.checkAccessPolicy(board_i2c.addr.tps651851));
 
     // Enabling AUDIO_DIG_EN opens U404/U424 PCA9306 for ES9039Q2M while PERIPH_5V_EN remains vetoed.
-    const audio_en_pin = pinmux.findBySignal("AUDIO_DIG_EN").?.port;
-    const periph_5v_pin = pinmux.findBySignal("PERIPH_5V_EN").?.port;
+    const audio_en_pin = (pinmux.findBySignal("AUDIO_DIG_EN") orelse return error.TestUnexpectedResult).port;
+    const periph_5v_pin = (pinmux.findBySignal("PERIPH_5V_EN") orelse return error.TestUnexpectedResult).port;
     mmio.setPinHigh(audio_en_pin, true);
     try sens_bus.checkAccessPolicy(board_i2c.addr.es9039q2m);
     try testing.expectError(error.IsolatorDisabled, pwr_bus.checkAccessPolicy(board_i2c.addr.tps651851));
@@ -498,7 +498,7 @@ test "E2E 3: thermal/brownout audio foldback over IPC and mute-to-silence before
     // CPU1 RateTransitionFsm strictly ramps output to exact digital silence before ES9039Q2M swap.
     var aclk = audio.mock.MockClock{};
     var ai2c = audio.mock.MockI2cBus{};
-    const dac_dev = ai2c.addDevice(audio.es9039q2m.default_i2c_addr).?;
+    const dac_dev = ai2c.addDevice(audio.es9039q2m.default_i2c_addr) orelse return error.TestUnexpectedResult;
     dac_dev.regs[audio.es9039q2m.reg.chip_id_read] = audio.es9039q2m.expected_chip_id;
     dac_dev.on_write = struct {
         fn cb(d: *audio.mock.MockI2cBus.Device, r: u8, val: u8) void {

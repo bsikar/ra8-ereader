@@ -84,7 +84,7 @@ pub const Tmp1075 = struct {
         self.reg_ptr = data[0];
         var off: usize = 1;
         var r = self.reg_ptr;
-        while (off + 1 < data.len) : (off += 2) {
+        while (data.len - off >= 2) : (off += 2) {
             const word: u16 = (@as(u16, data[off]) << 8) | @as(u16, data[off + 1]);
             switch (r) {
                 reg.cfgr => self.reg_cfgr = word,
@@ -198,4 +198,14 @@ test "TMP1075 extreme i32 temp clamping, hysteresis polarity, stuck-low fault, a
     try std.testing.expectError(error.InvalidLength, t.i2cWrite(&.{ reg.cfgr, 0x04 }));
     var one: [1]u8 = undefined;
     try std.testing.expectError(error.InvalidLength, t.i2cRead(&one));
+}
+
+test "TMP1075 rejects empty/odd writes and short reads cleanly" {
+    var sensor = Tmp1075{};
+    try std.testing.expectError(error.InvalidLength, sensor.i2cWrite(&.{}));
+    try std.testing.expectError(error.InvalidLength, sensor.i2cWrite(&.{ reg.cfgr, 0x00 }));
+    var short_buf: [1]u8 = undefined;
+    try std.testing.expectError(error.InvalidLength, sensor.i2cRead(&short_buf));
+    try sensor.i2cWrite(&.{ reg.cfgr, 0x01, 0x23 });
+    try std.testing.expectEqual(@as(u16, 0x0123), sensor.reg_cfgr);
 }

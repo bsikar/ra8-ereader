@@ -49,7 +49,7 @@ test "fault soak 1: TPS651851 NACK locks out HV refresh and recovers cleanly" {
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out: [128]u8 = undefined;
 
     board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
@@ -92,7 +92,7 @@ test "fault soak 2: TMP1075 stuck-low thermal alarm forces desktop amp foldback 
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out: [128]u8 = undefined;
 
     board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
@@ -105,7 +105,7 @@ test "fault soak 2: TMP1075 stuck-low thermal alarm forces desktop amp foldback 
     board.driveGpioOutput(&brd.pins, pins.audio_mute_relay_n, true);
 
     var sinfo = ra8.session.custom_part.sessionInfo(brd);
-    try std.testing.expectEqualStrings("desktop_12v", sinfo.telemetry.find("amp", "mode").?.value.text);
+    try std.testing.expectEqualStrings("desktop_12v", (sinfo.telemetry.find("amp", "mode") orelse return error.TestUnexpectedResult).value.text);
 
     // Inject TMP1075 stuck-low -> AUDIO_THERM_ALERT_N drops LOW, I2C reads 0x0000, desktop HV locks out.
     _ = try mounted.control("thermal.stuck_low", "1", &out);
@@ -114,7 +114,7 @@ test "fault soak 2: TMP1075 stuck-low thermal alarm forces desktop amp foldback 
     try riicWriteRead(brd, ics.tmp1075.address, &.{ics.tmp1075.reg.die_id}, &die_id);
     try std.testing.expectEqual(@as(u16, 0x0000), std.mem.readInt(u16, &die_id, .big));
     sinfo = ra8.session.custom_part.sessionInfo(brd);
-    try std.testing.expectEqualStrings("portable_5v", sinfo.telemetry.find("amp", "mode").?.value.text);
+    try std.testing.expectEqualStrings("portable_5v", (sinfo.telemetry.find("amp", "mode") orelse return error.TestUnexpectedResult).value.text);
     try std.testing.expect(hasFault(brd, "TMP1075_STUCK_LOW"));
     try std.testing.expect(hasFault(brd, "AUDIO_THERM_ALERT"));
 
@@ -125,7 +125,7 @@ test "fault soak 2: TMP1075 stuck-low thermal alarm forces desktop amp foldback 
     try riicWriteRead(brd, ics.tmp1075.address, &.{ics.tmp1075.reg.die_id}, &die_id);
     try std.testing.expectEqual(ics.tmp1075.default_die_id, std.mem.readInt(u16, &die_id, .big));
     sinfo = ra8.session.custom_part.sessionInfo(brd);
-    try std.testing.expectEqualStrings("desktop_12v", sinfo.telemetry.find("amp", "mode").?.value.text);
+    try std.testing.expectEqualStrings("desktop_12v", (sinfo.telemetry.find("amp", "mode") orelse return error.TestUnexpectedResult).value.text);
     try std.testing.expect(!hasFault(brd, "TMP1075_STUCK_LOW"));
 }
 
@@ -138,7 +138,7 @@ test "fault soak 3: OPT4001 CRC fault + dark-pocket Hall wake veto and LIS2DTW12
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out: [128]u8 = undefined;
 
     // Dark pocket (0 lux) + closed cover + CRC fault injected.
@@ -161,7 +161,7 @@ test "fault soak 3: OPT4001 CRC fault + dark-pocket Hall wake veto and LIS2DTW12
     // Cover opens inside dark pocket -> COVER_INT_N HIGH while ALS == 0 lux (pocket wake veto).
     _ = try mounted.control("cover.set", "open", &out);
     try std.testing.expect(brd.pins.pinLevel(pins.cover_int_n.port, pins.cover_int_n.pin));
-    const dark_lux = ra8.session.custom_part.sessionInfo(brd).telemetry.find("als", "lux").?.value.uint;
+    const dark_lux = (ra8.session.custom_part.sessionInfo(brd).telemetry.find("als", "lux") orelse return error.TestUnexpectedResult).value.uint;
     try std.testing.expect(dark_lux < 2);
 
     // Clear CRC fault + pull device into 250 lux light -> valid CRC & clean wake.
@@ -207,8 +207,8 @@ test "fault soak 4: BQ25798 I2C_PD_LOCAL brownout warning and XU316 live host-mu
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
-    const st = board.EreaderState.fromBoard(brd).?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
+    const st = board.EreaderState.fromBoard(brd) orelse return error.TestUnexpectedResult;
     var out: [128]u8 = undefined;
 
     // BQ25798 (0x6B) must NOT be directly mounted on host RIIC; reachable only via TPS25751S 0x20 proxy.
@@ -274,7 +274,7 @@ test "fault soak 5: dual-core soak cycles + history_frames=240 rewind determinis
         defer cpu1.close(std.testing.allocator);
 
         const brd = opened.board();
-        const mounted = &brd.custom_part.?;
+        const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
         const sess = opened.session();
         var out: [128]u8 = undefined;
         board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);

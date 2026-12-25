@@ -81,7 +81,7 @@ test "e2e rewind: history_frames=240 captures, rewinds, and preserves all custom
     try std.testing.expect(pc_resumed != 0);
 
     // Verify all custom ereader RIIC ICs + SCI5 UART survived snapshot restore intact!
-    const pmic_dev = brd.wire.controller.devices.find(ics.tps651851.address).?;
+    const pmic_dev = brd.wire.controller.devices.find(ics.tps651851.address) orelse return error.TestUnexpectedResult;
     try std.testing.expect(pmic_dev.acks());
     pmic_dev.write(ics.tps651851.reg.revid);
     var rx: [2]u8 = undefined;
@@ -89,14 +89,14 @@ test "e2e rewind: history_frames=240 captures, rewinds, and preserves all custom
     try std.testing.expectEqual(ics.tps651851.default_rev_id, rx[0]);
     pmic_dev.stop();
 
-    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address).?;
+    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address) orelse return error.TestUnexpectedResult;
     try std.testing.expect(dac_dev.acks());
     dac_dev.write(ics.es9039q2m.reg.chip_id);
     try std.testing.expectEqual(@as(usize, 1), dac_dev.read(rx[0..1]));
     try std.testing.expectEqual(ics.es9039q2m.default_chip_id, rx[0]);
     dac_dev.stop();
 
-    const bt_uart = brd.serial.channels[ics.fsc_bt1058.sci_channel].device.?;
+    const bt_uart = brd.serial.channels[ics.fsc_bt1058.sci_channel].device orelse return error.TestUnexpectedResult;
     _ = bt_uart.feed('A');
     _ = bt_uart.feed('T');
     try std.testing.expect(std.mem.indexOf(u8, bt_uart.feed('\r'), "OK") != null);
@@ -177,7 +177,7 @@ test "e2e rewind ring wrap: small history_frames wraps cleanly, rejects OOB back
 
     // Stepping forward after wrapped restore keeps custom RIIC devices and telemetry intact.
     _ = try sess.step(.cpu0);
-    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address).?;
+    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address) orelse return error.TestUnexpectedResult;
     try std.testing.expect(dac_dev.acks());
     dac_dev.write(ics.es9039q2m.reg.chip_id);
     var rx: [1]u8 = undefined;
