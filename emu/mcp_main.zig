@@ -206,7 +206,8 @@ test "mcp_main builds BoardRegistry with ereader and detects stdio vs mcp-http m
     const reg = try buildRegistry();
     try std.testing.expectEqual(@as(usize, 1), reg.count());
     try std.testing.expect(reg.contains("ereader"));
-    try std.testing.expectEqualStrings("ra8p1", reg.find("ereader").?.base_mcu);
+    const part = reg.find("ereader") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("ra8p1", part.base_mcu);
 
     try std.testing.expectEqual(TransportMode.stdio, detectTransportMode(&.{"ra8-ereader-mcp"}));
     try std.testing.expectEqual(TransportMode.mcp_http, detectTransportMode(&.{ "ra8-ereader-mcp", "--mcp-http" }));
@@ -261,25 +262,25 @@ test "formatProbeJson emits valid escaped RFC 8259 JSON and handles empty regist
     var parsed = try std.json.parseFromSlice(std.json.Value, gpa, json_line, .{});
     defer parsed.deinit();
     const root = parsed.value.object;
-    try std.testing.expectEqualStrings("probe\"quoted\\", root.get("mode").?.string);
-    try std.testing.expectEqual(@as(i64, 1), root.get("registered").?.integer);
-    try std.testing.expectEqualStrings("ereader", root.get("part").?.string);
-    try std.testing.expectEqualStrings("ra8p1", root.get("base_mcu").?.string);
-    const panel = root.get("panel").?.object;
-    try std.testing.expectEqual(@as(i64, 1072), panel.get("width").?.integer);
-    try std.testing.expectEqual(@as(i64, 1448), panel.get("height").?.integer);
-    try std.testing.expectEqual(@as(i64, 16), panel.get("gray_levels").?.integer);
+    try std.testing.expectEqualStrings("probe\"quoted\\", (root.get("mode") orelse return error.TestUnexpectedResult).string);
+    try std.testing.expectEqual(@as(i64, 1), (root.get("registered") orelse return error.TestUnexpectedResult).integer);
+    try std.testing.expectEqualStrings("ereader", (root.get("part") orelse return error.TestUnexpectedResult).string);
+    try std.testing.expectEqualStrings("ra8p1", (root.get("base_mcu") orelse return error.TestUnexpectedResult).string);
+    const panel = (root.get("panel") orelse return error.TestUnexpectedResult).object;
+    try std.testing.expectEqual(@as(i64, 1072), (panel.get("width") orelse return error.TestUnexpectedResult).integer);
+    try std.testing.expectEqual(@as(i64, 1448), (panel.get("height") orelse return error.TestUnexpectedResult).integer);
+    try std.testing.expectEqual(@as(i64, 16), (panel.get("gray_levels") orelse return error.TestUnexpectedResult).integer);
 
     // Null panel_dims emits `"panel":null` cleanly without panicking.
     var headless_reg = ra8.board.BoardRegistry.init();
-    var headless_part = reg.find(board_part_name).?.*;
+    var headless_part = (reg.find(board_part_name) orelse return error.TestUnexpectedResult).*;
     headless_part.panel_dims = null;
     try headless_reg.register(&headless_part);
     const headless_json = try formatProbeJson(gpa, &headless_reg, "probe");
     defer gpa.free(headless_json);
     var parsed_headless = try std.json.parseFromSlice(std.json.Value, gpa, headless_json, .{});
     defer parsed_headless.deinit();
-    try std.testing.expect(parsed_headless.value.object.get("panel").? == .null);
+    try std.testing.expect((parsed_headless.value.object.get("panel") orelse return error.TestUnexpectedResult) == .null);
 }
 
 test "invokeRegistryRunner bridges both 4-arg void and 5-arg u8 runners and propagates errors" {

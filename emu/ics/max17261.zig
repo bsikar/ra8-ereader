@@ -95,7 +95,7 @@ pub const Max17261 = struct {
         self.reg_ptr = data[0];
         var off: usize = 1;
         var r = self.reg_ptr;
-        while (off + 1 < data.len) : (off += 2) {
+        while (data.len - off >= 2) : (off += 2) {
             const word: u16 = @as(u16, data[off]) | (@as(u16, data[off + 1]) << 8);
             self.writeWord(r, word);
             r +%= 1;
@@ -106,7 +106,7 @@ pub const Max17261 = struct {
         if (out.len < 2) return error.InvalidLength;
         var offset: usize = 0;
         var r = self.reg_ptr;
-        while (offset + 1 < out.len) : (offset += 2) {
+        while (out.len - offset >= 2) : (offset += 2) {
             const w = self.readWord(r);
             out[offset] = @truncate(w & 0xFF);
             out[offset + 1] = @truncate(w >> 8);
@@ -136,14 +136,15 @@ pub const Max17261 = struct {
         const curr_raw: u16 = @bitCast(@as(i16, @intCast(std.math.clamp(curr_raw_i32, -32768, 32767))));
         const temp_raw_i64: i64 = @divTrunc(@as(i64, self.temp_mc) * 256, 1000);
         const temp_raw: u16 = @bitCast(@as(i16, @intCast(std.math.clamp(temp_raw_i64, -32768, 32767))));
-        const rem_mah: u16 = @intCast((@as(u32, self.design_cap_mah) * self.soc_pct) / 100);
+        const soc: u32 = @min(self.soc_pct, 100);
+        const rem_mah: u16 = @intCast((@as(u32, self.design_cap_mah) * soc) / 100);
 
         return switch (addr) {
             reg.status => self.reg_status,
             reg.valrt_th => self.reg_valrt_th,
             reg.talrt_th => self.reg_talrt_th,
             reg.salrt_th => self.reg_salrt_th,
-            reg.rep_cap => rem_mah * 2,
+            reg.rep_cap => rem_mah *| 2,
             reg.rep_soc => @as(u16, self.soc_pct) << 8,
             reg.temp => temp_raw,
             reg.vcell, reg.avg_vcell => vcell_raw,
@@ -169,7 +170,7 @@ pub const Max17261 = struct {
             .cell_mv = self.pack_mv / 2,
             .current_ma = self.current_ma,
             .temp_mc = self.temp_mc,
-            .remaining_mah = @intCast((@as(u32, self.design_cap_mah) * self.soc_pct) / 100),
+            .remaining_mah = @intCast((@as(u32, self.design_cap_mah) * @min(self.soc_pct, 100)) / 100),
             .design_cap_mah = self.design_cap_mah,
             .alert_active = self.alertActive(),
             .j201_overcurrent = self.exceedsJ201DischargeLimit(),
@@ -233,4 +234,20 @@ test "MAX17261 handles minInt(i16) discharge TTE, multi-word writes, odd-length 
     var inv: [2]u8 = undefined;
     _ = try fg.i2cRead(&inv);
     try std.testing.expectEqual(@as(u16, 0x0000), std.mem.readInt(u16, &inv, .little));
+}
+
+test "MAX17261 rejects short/odd I2C payloads and clamps out-of-range SoC and capacity" {
+    var fg = Max17261{};
+    try std.testing.expectError(error.InvalidLength, fg.i2cWrite(&.{}));
+    try std.testing.expectError(error.InvalidLength, fg.i2cWrite(&.{ reg.salrt_th, 0x10 }));
+    var short_buf: [1]u8 = undefined;
+    try std.testing.expectError(error.InvalidLength, fg.i2cRead(&short_buf));
+
+    fg.design_cap_mah = 40_000;
+    fg.soc_pct = 255;
+    try fg.i2cWrite(&.{reg.rep_cap});
+    var buf: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try fg.i2cRead(&buf));
+    try std.testing.expectEqual(@as(u16, 0xFFFF), std.mem.readInt(u16, &buf, .little));
+    try std.testing.expectEqual(@as(u16, 40_000), fg.telemetry().remaining_mah);
 }

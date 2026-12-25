@@ -69,7 +69,7 @@ fn autoClearResetOnWrite(dev: *audio_mock.MockI2cBus.Device, r: u8, val: u8) voi
 test "audio DSP chain: Q2.30 10-band EQ -> ReplayGain limiter -> silence-verified DSD256 ramp" {
     var i2c = audio_mock.MockI2cBus{};
     var clk = audio_mock.MockClock{};
-    const dev = i2c.addDevice(es9039q2m.default_i2c_addr).?;
+    const dev = i2c.addDevice(es9039q2m.default_i2c_addr) orelse return error.TestUnexpectedResult;
     dev.regs[es9039q2m.reg.chip_id_read] = es9039q2m.expected_chip_id;
     dev.regs[es9039q2m.reg.status_read] = es9039q2m.reg.status_locked_bit | es9039q2m.reg.status_dsd_bit;
     dev.on_write = autoClearResetOnWrite;
@@ -364,7 +364,8 @@ const GalleryCtx = struct {
 };
 
 fn drawGalleryLayer(ctx: ?*anyopaque, surf: *blit.Surface, clip: blit.Rect) void {
-    const g: *const GalleryCtx = @ptrCast(@alignCast(ctx.?));
+    const ptr = ctx orelse return;
+    const g: *const GalleryCtx = @ptrCast(@alignCast(ptr));
     surf.fillRect(clip, 15);
     _ = thumb_grid.drawCardGrid(surf, g.grid_cfg, g.cards, .area_box);
 }
@@ -374,14 +375,16 @@ const LabelCtx = struct {
 };
 
 fn drawBarLayer(ctx: ?*anyopaque, surf: *blit.Surface, clip: blit.Rect) void {
-    const label: *const LabelCtx = @ptrCast(@alignCast(ctx.?));
+    const ptr = ctx orelse return;
+    const label: *const LabelCtx = @ptrCast(@alignCast(ptr));
     surf.fillRect(clip, 13);
     surf.drawHLine(clip.x, @intCast(clip.bottom() - 1), clip.w, 6);
     _ = bitmap_font.drawText(surf, clip.x + 4, clip.y + 4, label.text, .{ .fg_gray = 0, .scale = 1 });
 }
 
 fn drawToastLayer(ctx: ?*anyopaque, surf: *blit.Surface, clip: blit.Rect) void {
-    const label: *const LabelCtx = @ptrCast(@alignCast(ctx.?));
+    const ptr = ctx orelse return;
+    const label: *const LabelCtx = @ptrCast(@alignCast(ptr));
     surf.fillRoundedRect(clip, 3, 1);
     _ = bitmap_font.drawTextEllipsis(surf, clip.x + 4, clip.y + 3, clip.w -| 8, label.text, .{
         .fg_gray = 15,
@@ -481,14 +484,15 @@ test "camera burst thumbnails -> E-Ink thumb_grid + Compositor Light/Dark golden
     try std.testing.expect(light_res.scheduled_refresh != null);
 
     // Hit-test gallery thumbnail card 0 cleanly.
-    const c0 = thumb_grid.cardLayout(grid_cfg, 0).?;
+    const c0 = thumb_grid.cardLayout(grid_cfg, 0) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(?u16, 0), thumb_grid.hitTestCard(grid_cfg, c0.card_rect.x + 10, c0.card_rect.y + 10));
 
     // Toggle Dark mode: single-pass in-place inversion + GC16 clear.
     comp.setTheme(.dark);
     const dark_res = try comp.composeAndSchedule(&front, &prev, &sched, 25, 200);
     try std.testing.expect(dark_res.dark_inverted);
-    try std.testing.expectEqual(ed060khe.RefreshMode.gc16, dark_res.scheduled_refresh.?.mode);
+    const dark_ref = dark_res.scheduled_refresh orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(ed060khe.RefreshMode.gc16, dark_ref.mode);
     // Pinned Light & Dark golden CRC-32 anchors for the 4-layer camera burst gallery screen.
     try std.testing.expectEqual(@as(u32, 0x9A6135E8), light_res.surface_crc32);
     try std.testing.expectEqual(@as(u32, 0x5ABA00BB), dark_res.surface_crc32);

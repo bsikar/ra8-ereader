@@ -78,7 +78,8 @@ fn drawStatusBarLayer(_: ?*anyopaque, surface: *blit.Surface, clip: blit.Rect) v
 }
 
 fn drawShelfViewportLayer(ctx_ptr: ?*anyopaque, surface: *blit.Surface, clip: blit.Rect) void {
-    const ctx: *ShelfDrawCtx = @ptrCast(@alignCast(ctx_ptr.?));
+    const ptr = ctx_ptr orelse return;
+    const ctx: *ShelfDrawCtx = @ptrCast(@alignCast(ptr));
     surface.fillRect(clip, 15);
     ctx.drawn_cards = thumb_grid.drawCardGrid(surface, ctx.grid_cfg, ctx.cards, .area_box);
 }
@@ -133,19 +134,19 @@ test "64-EPUB library E2E sweep across reader, display compositor/thumb_grid, sy
         catalog_entries[book_count] = info;
 
         var path_buf: [128]u8 = undefined;
-        const vpath = std.fmt.bufPrint(&path_buf, "/books/b{d:0>3}.epub", .{book_count}) catch unreachable;
+        const vpath = try std.fmt.bufPrint(&path_buf, "/books/b{d:0>3}.epub", .{book_count});
         const added = try shelf.addBook(info.toLibraryBookInput(vpath, 1_766_600_000 + book_count));
         try std.testing.expectEqual(info.bookId32(), added.id);
 
         // Enqueue offline KOSync progress + coalesced page turn + protected bookmark.
         var doc_key_buf: [24]u8 = undefined;
-        const doc_key = std.fmt.bufPrint(&doc_key_buf, "epub-{x:0>16}", .{info.book_id_64}) catch unreachable;
+        const doc_key = try std.fmt.bufPrint(&doc_key_buf, "epub-{x:0>16}", .{info.book_id_64});
         var prog_buf: [48]u8 = undefined;
-        const prog_1 = std.fmt.bufPrint(&prog_buf, "ch=1;pg=1/{d}", .{info.spine_count}) catch unreachable;
+        const prog_1 = try std.fmt.bufPrint(&prog_buf, "ch=1;pg=1/{d}", .{info.spine_count});
         const m1 = try sync_queue.Mutation.init(.kosync_progress, doc_key, 0, book_count * 2 + 1, 1_000 + book_count, prog_1);
         _ = try queue.enqueue(m1);
 
-        const prog_2 = std.fmt.bufPrint(&prog_buf, "ch=1;pg=2/{d}", .{info.spine_count}) catch unreachable;
+        const prog_2 = try std.fmt.bufPrint(&prog_buf, "ch=1;pg=2/{d}", .{info.spine_count});
         const m2 = try sync_queue.Mutation.init(.kosync_progress, doc_key, 0, book_count * 2 + 2, 2_000 + book_count, prog_2);
         const out_coal = try queue.enqueue(m2);
         try std.testing.expect(out_coal.coalesced);
@@ -157,13 +158,13 @@ test "64-EPUB library E2E sweep across reader, display compositor/thumb_grid, sy
 
         // Pack non-secret bookmark/stats metadata for all 64 books into 'FBK1' backup (64 sections max).
         var sec_key_buf: [32]u8 = undefined;
-        const sec_key = std.fmt.bufPrint(&sec_key_buf, "book_{d:0>2}_{x:0>8}", .{ book_count, info.bookId32() }) catch unreachable;
+        const sec_key = try std.fmt.bufPrint(&sec_key_buf, "book_{d:0>2}_{x:0>8}", .{ book_count, info.bookId32() });
         var sec_val_buf: [64]u8 = undefined;
-        const sec_val = std.fmt.bufPrint(
+        const sec_val = try std.fmt.bufPrint(
             &sec_val_buf,
             "spine={d};files={d};rtl={d}",
             .{ info.spine_count, info.zip_file_count, @as(u8, if (info.rtl_progression) 1 else 0) },
-        ) catch unreachable;
+        );
         try bundle_writer.addSection(.bookmarks, sec_key, sec_val);
 
         book_count += 1;
@@ -269,7 +270,7 @@ test "64-EPUB library E2E sweep across reader, display compositor/thumb_grid, sy
     const dark_res = comp.compose(&front);
     try std.testing.expect(dark_res.dark_inverted);
     try std.testing.expect(dark_res.surface_crc32 != page_crcs[page_idx - 1]);
-    const lay0 = thumb_grid.cardLayout(grid_cfg, 0).?;
+    const lay0 = thumb_grid.cardLayout(grid_cfg, 0) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(
         @as(?u16, 0),
         thumb_grid.hitTestCard(grid_cfg, lay0.card_rect.x + 4, lay0.card_rect.y + 4),
@@ -419,7 +420,7 @@ test "Bounded-memory SyncQueue preserves all protected annotations under 64-book
     // Enqueue 16 protected user highlights/bookmarks first.
     for (0..16) |i| {
         var key_buf: [24]u8 = undefined;
-        const k = std.fmt.bufPrint(&key_buf, "prot-book-{d:0>2}", .{i}) catch unreachable;
+        const k = try std.fmt.bufPrint(&key_buf, "prot-book-{d:0>2}", .{i});
         const kind: sync_queue.MutationKind = if (i % 2 == 0) .highlight else .user_note;
         const m = try sync_queue.Mutation.init(kind, k, @intCast(i), i + 1, 1_000 + i, "keep-me");
         const res = try q.enqueue(m);
@@ -429,7 +430,7 @@ test "Bounded-memory SyncQueue preserves all protected annotations under 64-book
     // Flood 64 distinct non-protected progress updates through a 32-slot queue.
     for (0..64) |i| {
         var key_buf: [24]u8 = undefined;
-        const k = std.fmt.bufPrint(&key_buf, "prog-book-{d:0>2}", .{i}) catch unreachable;
+        const k = try std.fmt.bufPrint(&key_buf, "prog-book-{d:0>2}", .{i});
         const m = try sync_queue.Mutation.init(.kosync_progress, k, 0, 100 + i, 2_000 + i, "pg=5");
         _ = try q.enqueue(m);
     }

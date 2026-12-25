@@ -48,7 +48,7 @@ test "Phase 4 virtual ICs (OPT4001, LIS2DTW12, XU316, Hall cover) mount on ra8p1
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out_buf: [128]u8 = undefined;
 
     // 1. OPT4001 (0x44): device ID + als.lux knob + 4-bit CRC over RIIC.
@@ -106,17 +106,17 @@ test "Phase 4 virtual ICs (OPT4001, LIS2DTW12, XU316, Hall cover) mount on ra8p1
     try std.testing.expect(!brd.pins.pinLevel(pins.xu_int_n.port, pins.xu_int_n.pin));
 
     try riicWriteRead(brd, ics.xu316.address, &.{ ics.xu316.reg.command, ics.xu316.reg.cmd_apply_clock }, &.{});
-    board.EreaderState.fromBoard(brd).?.syncInputsToGpio(&brd.pins);
+    (board.EreaderState.fromBoard(brd) orelse return error.TestUnexpectedResult).syncInputsToGpio(&brd.pins);
     try std.testing.expect(brd.pins.pinLevel(pins.xu_int_n.port, pins.xu_int_n.pin));
 
     // 5. Structured telemetry has all Phase 4 keys and ZERO dropped entries.
     const sinfo = ra8.session.custom_part.sessionInfo(brd);
     try std.testing.expectEqual(@as(u32, 0), sinfo.telemetry.dropped);
-    try std.testing.expectEqual(@as(u64, 240), sinfo.telemetry.find("als", "lux").?.value.uint);
-    try std.testing.expectEqualStrings("landscape_cw", sinfo.telemetry.find("accel", "orientation").?.value.text);
-    try std.testing.expectEqual(false, sinfo.telemetry.find("cover", "closed").?.value.boolean);
-    try std.testing.expectEqual(@as(u64, 22_579_200), sinfo.telemetry.find("xu316", "sample_rate_hz").?.value.uint);
-    try std.testing.expectEqual(true, sinfo.telemetry.find("xu316", "host_muted").?.value.boolean);
+    try std.testing.expectEqual(@as(u64, 240), (sinfo.telemetry.find("als", "lux") orelse return error.TestUnexpectedResult).value.uint);
+    try std.testing.expectEqualStrings("landscape_cw", (sinfo.telemetry.find("accel", "orientation") orelse return error.TestUnexpectedResult).value.text);
+    try std.testing.expectEqual(false, (sinfo.telemetry.find("cover", "closed") orelse return error.TestUnexpectedResult).value.boolean);
+    try std.testing.expectEqual(@as(u64, 22_579_200), (sinfo.telemetry.find("xu316", "sample_rate_hz") orelse return error.TestUnexpectedResult).value.uint);
+    try std.testing.expectEqual(true, (sinfo.telemetry.find("xu316", "host_muted") orelse return error.TestUnexpectedResult).value.boolean);
 }
 
 test "Board RIIC/GPIO parity: TPS651851 PWRUP standby, TPS25751S INT_MASK1/4CC/BQ25798 clamp, and U328 isolation" {
@@ -140,7 +140,7 @@ test "Board RIIC/GPIO parity: TPS651851 PWRUP standby, TPS25751S INT_MASK1/4CC/B
     defer opened.deinit();
 
     const brd = opened.board();
-    const st = board.EreaderState.fromBoard(brd).?;
+    const st = board.EreaderState.fromBoard(brd) orelse return error.TestUnexpectedResult;
 
     // 1. TPS651851 (0x68): drive PERIPH_5V_EN + EPD_WAKEUP + EPD_PWRUP via board state,
     //    verify PWRGOOD=high, then drop EPD_PWRUP=low -> HV drops cleanly while I2C stays awake.

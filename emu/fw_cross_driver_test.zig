@@ -208,7 +208,7 @@ test "live cross-driver parity: real fw_drv_sensors (Opt4001, Lis2dtw12, HallCov
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out_buf: [128]u8 = undefined;
     var clk = StepClock{};
     var riic_bus = SensRiicAdapter{ .brd = brd };
@@ -289,7 +289,7 @@ test "live cross-driver parity: real fw_drv_audio (self_test, Xu316Usb, Uac2Brid
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out_buf: [128]u8 = undefined;
     var clk = StepClock{};
     var riic_bus = AudioRiicAdapter{ .brd = brd };

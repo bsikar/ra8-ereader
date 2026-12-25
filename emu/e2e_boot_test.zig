@@ -244,7 +244,7 @@ test "e2e boot: live cpu0 Cortex-M85 ELF boots on ra8p1 + ereader, executes inst
 
     const brd = opened.board();
     const sess = opened.session();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var ctl: [64]u8 = undefined;
 
     // Hold LTC2954 KILL# high so MAIN_PWR_EN remains active during boot execution.
@@ -284,8 +284,9 @@ test "e2e boot: live cpu0 Cortex-M85 ELF boots on ra8p1 + ereader, executes inst
     const sinfo = ra8.session.custom_part.sessionInfo(brd);
     try std.testing.expect(sinfo.is_custom);
     try std.testing.expectEqualStrings("ereader", sinfo.part_name);
-    try std.testing.expectEqual(@as(u16, 1072), sinfo.display.?.width);
-    try std.testing.expectEqual(@as(u16, 1448), sinfo.display.?.height);
+    const disp = sinfo.display orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u16, 1072), disp.width);
+    try std.testing.expectEqual(@as(u16, 1448), disp.height);
     try std.testing.expectEqual(@as(u32, 0), sinfo.telemetry.dropped);
     try std.testing.expect(!sinfo.faults.hasCritical());
 

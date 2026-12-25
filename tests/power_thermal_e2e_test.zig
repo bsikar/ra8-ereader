@@ -157,7 +157,7 @@ const SharedBoardHw = struct {
             bi.cpu_ctrl.base + bi.cpu_ctrl.off_cpu1_waitcr => s.cpu1_waitcr,
             else => blk: {
                 for (0..3) |ch| {
-                    const rb = hal_mmio.riic.base(@intCast(ch)).?;
+                    const rb = hal_mmio.riic.base(@intCast(ch)) orelse continue;
                     if (addr == rb + hal_mmio.riic.off_iccr1) break :blk s.riic_iccr1[ch];
                     if (addr == rb + hal_mmio.riic.off_iccr2) break :blk s.riic_iccr2[ch];
                 }
@@ -197,7 +197,7 @@ const SharedBoardHw = struct {
             },
             bi.cpu_ctrl.base + bi.cpu_ctrl.off_cpu1_waitcr => s.cpu1_waitcr = val & bi.cpu_ctrl.waitcr_cpuwait,
             else => for (0..3) |ch| {
-                const rb = hal_mmio.riic.base(@intCast(ch)).?;
+                const rb = hal_mmio.riic.base(@intCast(ch)) orelse continue;
                 if (addr == rb + hal_mmio.riic.off_iccr1) s.riic_iccr1[ch] = val;
                 if (addr == rb + hal_mmio.riic.off_iccr2) s.riic_iccr2[ch] = val;
             },
@@ -581,7 +581,7 @@ test "e2e 4: VBTBKR[0..5] board_init BootControlBlock and VBTBKR[8..23] fw_drv_r
     try std.testing.expect(seq2 > seq1);
 
     // 3. Prove VBTBKR[0..5] BootControlBlock AND guard canaries [6..7], [24] are 100% untouched.
-    const ctrl_after_rtc = bi.readBootControl(mmio).?;
+    const ctrl_after_rtc = bi.readBootControl(mmio) orelse return error.TestUnexpectedResult;
     try std.testing.expect(ctrl_after_rtc.isValid());
     try std.testing.expectEqual(@as(u32, 1), ctrl_after_rtc.total_boots);
     try std.testing.expectEqual(@as(u32, 0xA5A5_5A5A), hw.vbtbkr[6]);
@@ -602,7 +602,7 @@ test "e2e 4: VBTBKR[0..5] board_init BootControlBlock and VBTBKR[8..23] fw_drv_r
     const fallback = try rtc_store.load();
     try std.testing.expectEqual(rtc.BackupReadStatus.recovered_fallback, fallback.status);
     try std.testing.expectEqual(@as(u32, 42), fallback.payload.streak_day_index);
-    try std.testing.expect(bi.readBootControl(mmio).?.isValid());
+    try std.testing.expect((bi.readBootControl(mmio) orelse return error.TestUnexpectedResult).isValid());
 }
 
 test "e2e 5: abnormal-reset crash loop triggers board_init Safe Mode + BootMetrics + scrubbed support bundle" {
@@ -759,12 +759,14 @@ test "e2e 6: thermal throttle -> critical -> hysteresis recovery and degraded th
     });
     try std.testing.expect(!aborted.isReady());
     try std.testing.expectEqual(board.bringup.Phase.safe_halted, aborted.bringup_phase);
-    try std.testing.expect(aborted.fault_report.?.power_kill_released);
+    const fault_rep = aborted.fault_report orelse return error.TestUnexpectedResult;
+    try std.testing.expect(fault_rep.power_kill_released);
 
     // Cool boot recovers cleanly to .running with 7/7 selftest pass and intact VBTBKR[8..23].
     const recovered = try bi.initCpu0Board(hw.mmioBus(), .{});
     try std.testing.expect(recovered.isReady());
-    try std.testing.expect(recovered.selftest.?.allPassed());
+    const st = recovered.selftest orelse return error.TestUnexpectedResult;
+    try std.testing.expect(st.allPassed());
     for (8..24) |idx| {
         try std.testing.expectEqual(@as(u32, 0x5A5A_0000 | @as(u32, @intCast(idx))), hw.vbtbkr[idx]);
     }

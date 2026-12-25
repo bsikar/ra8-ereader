@@ -399,12 +399,12 @@ test "e2e crash-safe FSWL SyncJournal -> FBK1 secret-free backup -> RA8B XChaCha
     try std.testing.expectEqualSlices(u8, fbk_archive, unsealed.plaintext);
 
     var reader = try sync.BundleReader.open(unsealed.plaintext);
-    const s1 = (try reader.nextSection()).?;
+    const s1 = (try reader.nextSection()) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(sync.SectionKind.bookmarks, s1.kind);
     try std.testing.expectEqualStrings("dune-epub", s1.key);
     try std.testing.expectEqualStrings("ch=4,p=88", s1.payload);
 
-    const s2 = (try reader.nextSection()).?;
+    const s2 = (try reader.nextSection()) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(sync.SectionKind.eq_presets, s2.kind);
     try std.testing.expectEqualStrings("hd600", s2.key);
     try std.testing.expectEqualStrings("warm:+1.5dB@100Hz", s2.payload);
@@ -480,7 +480,8 @@ test "e2e support_bundle scrubs adversarial secrets from flight recorder, crash 
     const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, stats.json, .{});
     defer parsed.deinit();
     try std.testing.expect(parsed.value == .object);
-    try std.testing.expectEqualStrings("ra8-support-bundle-v1", parsed.value.object.get("schema").?.string);
+    const schema = parsed.value.object.get("schema") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("ra8-support-bundle-v1", schema.string);
 }
 
 test "e2e ota truncated stream, excess-byte abort, revoked key veto, and corrupt SyncJournal recovery" {

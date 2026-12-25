@@ -52,7 +52,7 @@ test "scenario 1: RIIC I2C discovery, TPS25751->BQ25798 4CC proxy, and SCI5 BT A
     board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
 
     // TPS651851 (0x68) sleeps until EPD_WAKEUP=1
-    const pmic_dev = brd.wire.controller.devices.find(ics.tps651851.address).?;
+    const pmic_dev = brd.wire.controller.devices.find(ics.tps651851.address) orelse return error.TestUnexpectedResult;
     try std.testing.expect(!pmic_dev.acks());
     board.driveGpioOutput(&brd.pins, pins.epd_wakeup, true);
     try std.testing.expect(pmic_dev.acks());
@@ -63,7 +63,7 @@ test "scenario 1: RIIC I2C discovery, TPS25751->BQ25798 4CC proxy, and SCI5 BT A
     pmic_dev.stop();
 
     // ES9039Q2M (0x48) isolated until AUDIO_DIG_EN & AUDIO_AUX_EN high
-    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address).?;
+    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address) orelse return error.TestUnexpectedResult;
     try std.testing.expect(!dac_dev.acks());
     board.driveGpioOutput(&brd.pins, pins.audio_dig_en, true);
     board.driveGpioOutput(&brd.pins, pins.audio_aux_en, true);
@@ -74,14 +74,14 @@ test "scenario 1: RIIC I2C discovery, TPS25751->BQ25798 4CC proxy, and SCI5 BT A
     dac_dev.stop();
 
     // MAX17261 (0x36) always-on
-    const fg_dev = brd.wire.controller.devices.find(ics.max17261.address).?;
+    const fg_dev = brd.wire.controller.devices.find(ics.max17261.address) orelse return error.TestUnexpectedResult;
     fg_dev.write(ics.max17261.reg.dev_name);
     try std.testing.expectEqual(@as(usize, 2), fg_dev.read(rx[0..2]));
     try std.testing.expectEqual(ics.max17261.default_dev_name, std.mem.readInt(u16, rx[0..2], .little));
     fg_dev.stop();
 
     // TPS25751S Port A (0x20) proxies BQ25798 (0x6B) PART_INFO via I2Cr 4CC
-    const pd_dev = brd.wire.controller.devices.find(ics.tps25751s.port_a_address).?;
+    const pd_dev = brd.wire.controller.devices.find(ics.tps25751s.port_a_address) orelse return error.TestUnexpectedResult;
     for ([_]u8{ ics.tps25751s.reg.data1, 3, ics.bq25798.address, ics.bq25798.reg.part_info, 1 }) |b| pd_dev.write(b);
     pd_dev.stop();
     for ([_]u8{ ics.tps25751s.reg.cmd1, 4, 'I', '2', 'C', 'r' }) |b| pd_dev.write(b);
@@ -96,7 +96,7 @@ test "scenario 1: RIIC I2C discovery, TPS25751->BQ25798 4CC proxy, and SCI5 BT A
     board.driveGpioOutput(&brd.pins, pins.bt_pwr_en, true);
     board.driveGpioOutput(&brd.pins, pins.bt_reset_n, true);
     board.driveGpioOutput(&brd.pins, pins.bt_sys_ctrl, true);
-    const bt_uart = brd.serial.channels[ics.fsc_bt1058.sci_channel].device.?;
+    const bt_uart = brd.serial.channels[ics.fsc_bt1058.sci_channel].device orelse return error.TestUnexpectedResult;
     _ = bt_uart.feed('A');
     _ = bt_uart.feed('T');
     try std.testing.expect(std.mem.indexOf(u8, bt_uart.feed('\r'), "OK") != null);
@@ -110,7 +110,7 @@ test "scenario 2: 1072x1448 EPD refresh, HV readiness guard, TPS61165 frontlight
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var ctl: [64]u8 = undefined;
 
     // Refresh before HV power-up fails and flags EPD_HV_NOT_READY
@@ -139,7 +139,7 @@ test "scenario 2: 1072x1448 EPD refresh, HV readiness guard, TPS61165 frontlight
 
     _ = try mounted.control("faults.clear", "", &ctl);
     _ = try mounted.control("frontlight.set", "600,400,25000", &ctl);
-    const snap = mounted.displaySnapshot().?;
+    const snap = mounted.displaySnapshot() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u16, 1072), snap.width);
     try std.testing.expectEqual(@as(u16, 1448), snap.height);
     try std.testing.expect(snap.frontlight.enabled);
@@ -160,7 +160,7 @@ test "scenario 3: K404/K405 safe relay switching vs hot-switch, HV-on-SE, rail, 
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var ctl: [64]u8 = undefined;
 
     board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
@@ -173,8 +173,9 @@ test "scenario 3: K404/K405 safe relay switching vs hot-switch, HV-on-SE, rail, 
     board.driveGpioOutput(&brd.pins, pins.audio_mute_relay_n, true);
 
     const safe_info = ra8.session.custom_part.sessionInfo(brd);
-    try std.testing.expect(safe_info.audio.?.relays_safe);
-    try std.testing.expectEqualStrings("desktop_12v", safe_info.audio.?.amp_mode);
+    const safe_audio = safe_info.audio orelse return error.TestUnexpectedResult;
+    try std.testing.expect(safe_audio.relays_safe);
+    try std.testing.expectEqualStrings("desktop_12v", safe_audio.amp_mode);
 
     // Unsafe hot-switch back to 3.5mm SE while unmuted + HV active
     board.driveGpioOutput(&brd.pins, pins.audio_out_sel, false);
@@ -225,12 +226,12 @@ test "scenario 4: U328 PCA9306 camera isolation violation, power-up recovery, an
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
-    const st = board.EreaderState.fromBoard(brd).?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
+    const st = board.EreaderState.fromBoard(brd) orelse return error.TestUnexpectedResult;
     var ctl: [64]u8 = undefined;
 
     // Accessing IMX708 (0x1A) while CAM_PWR_EN is LOW violates U328 PCA9306 isolation
-    const imx_dev = brd.wire.controller.devices.find(ics.camera.imx708_address).?;
+    const imx_dev = brd.wire.controller.devices.find(ics.camera.imx708_address) orelse return error.TestUnexpectedResult;
     try std.testing.expect(!imx_dev.acks());
     try std.testing.expect(hasFaultCode(&ra8.session.custom_part.faultReport(brd), "CAM_I2C_ISOLATION_VIOLATION"));
 
@@ -248,7 +249,7 @@ test "scenario 4: U328 PCA9306 camera isolation violation, power-up recovery, an
 
     // Configure AF target = 640 and sweep DW9807 via RIIC to converge onto peak sharpness
     _ = try mounted.control("cam.af_target", "640", &ctl);
-    const vcm_dev = brd.wire.controller.devices.find(ics.camera.dw9807_address).?;
+    const vcm_dev = brd.wire.controller.devices.find(ics.camera.dw9807_address) orelse return error.TestUnexpectedResult;
     vcm_dev.write(0x02);
     vcm_dev.write(0x00);
     vcm_dev.stop();
@@ -283,8 +284,8 @@ test "scenario 5: LTC2954 power button, virtual SD fixtures & hot-eject, ESP32-C
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
-    const st = board.EreaderState.fromBoard(brd).?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
+    const st = board.EreaderState.fromBoard(brd) orelse return error.TestUnexpectedResult;
     var ctl: [64]u8 = undefined;
 
     // 1. LTC2954 hold KILL#, test short press, long press soft-shutdown, and power-cycle recovery
@@ -301,7 +302,7 @@ test "scenario 5: LTC2954 power button, virtual SD fixtures & hot-eject, ESP32-C
     board.driveGpioOutput(&brd.pins, pins.sd_pwr_en, true);
     board.driveGpioOutput(&brd.pins, pins.sd_io_req, true);
     try std.testing.expect(brd.pins.pinLevel(pins.sd_ready.port, pins.sd_ready.pin));
-    const epub = st.sd.findFixture("/books/alice.epub").?;
+    const epub = st.sd.findFixture("/books/alice.epub") orelse return error.TestUnexpectedResult;
     var sec: [ics.sdcard.sector_size]u8 = @splat(0);
     try st.sd.readSector(epub.start_lba, &sec);
     try std.testing.expect(std.mem.startsWith(u8, &sec, "PK"));
@@ -330,10 +331,10 @@ test "scenario 5: LTC2954 power button, virtual SD fixtures & hot-eject, ESP32-C
 
     const sinfo = ra8.session.custom_part.sessionInfo(brd);
     try std.testing.expectEqual(@as(u32, 0), sinfo.telemetry.dropped);
-    try std.testing.expectEqualStrings("pd_desktop_ready", sinfo.telemetry.find("pd", "mode").?.value.text);
-    try std.testing.expectEqualStrings("connected", sinfo.telemetry.find("wifi", "state").?.value.text);
-    try std.testing.expectEqualStrings("running", sinfo.telemetry.find("power_ctl", "state").?.value.text);
-    try std.testing.expectEqual(@as(u64, 3), sinfo.telemetry.find("sdcard", "fixtures").?.value.uint);
+    try std.testing.expectEqualStrings("pd_desktop_ready", (sinfo.telemetry.find("pd", "mode") orelse return error.TestUnexpectedResult).value.text);
+    try std.testing.expectEqualStrings("connected", (sinfo.telemetry.find("wifi", "state") orelse return error.TestUnexpectedResult).value.text);
+    try std.testing.expectEqualStrings("running", (sinfo.telemetry.find("power_ctl", "state") orelse return error.TestUnexpectedResult).value.text);
+    try std.testing.expectEqual(@as(u64, 3), (sinfo.telemetry.find("sdcard", "fixtures") orelse return error.TestUnexpectedResult).value.uint);
 
     var json_buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer json_buf.deinit();
@@ -349,7 +350,7 @@ test "scenario 6: control validates strict schemas, refreshes GPIO/amp interlock
     defer opened.deinit();
 
     const brd = opened.board();
-    const mounted = &brd.custom_part.?;
+    const mounted = if (brd.custom_part) |*p| p else return error.TestUnexpectedResult;
     var out: [128]u8 = undefined;
 
     // 1. Malformed boolean and trailing CSV arguments fail closed with InvalidArg.

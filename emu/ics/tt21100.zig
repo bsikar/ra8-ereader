@@ -100,7 +100,7 @@ pub const Tt21100 = struct {
         var pos: usize = 7;
         for (self.slots) |slot| {
             if (!slot.active) continue;
-            if (pos + 10 > out.len) break;
+            if (out.len - pos < 10) break;
             out[pos + 0] = 0x00;
             out[pos + 1] = slot.id & 0x1F;
             out[pos + 2] = @truncate(slot.x & 0xFF);
@@ -115,7 +115,7 @@ pub const Tt21100 = struct {
             count += 1;
         }
 
-        const total_len: u16 = @intCast(pos);
+        const total_len: u16 = @intCast(@min(pos, std.math.maxInt(u16)));
         out[0] = @truncate(total_len & 0xFF);
         out[1] = @truncate(total_len >> 8);
         out[2] = 0x01; // TT21100 touch report ID
@@ -179,4 +179,19 @@ test "TT21100 enforces power/reset I2C faults, empty reads, IRQ clear, and event
     try std.testing.expectError(error.BusIsolated, tp.i2cWrite(&.{0x00}));
     try std.testing.expectError(error.BusIsolated, tp.i2cRead(&pkt));
     try std.testing.expect(!tp.injectTouch(0, 50, 50, 50, true));
+}
+
+test "TT21100 truncates touch records cleanly when caller output buffer is tight" {
+    var tp = Tt21100{};
+    try std.testing.expect(tp.injectTouch(0, 100, 200, 150, true));
+    try std.testing.expect(tp.injectTouch(1, 300, 400, 160, true));
+
+    var hdr_only: [7]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 7), try tp.i2cRead(&hdr_only));
+    try std.testing.expectEqual(@as(u8, 0), hdr_only[6]);
+
+    tp.report_pending = true;
+    var one_slot: [17]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 17), try tp.i2cRead(&one_slot));
+    try std.testing.expectEqual(@as(u8, 1), one_slot[6]);
 }

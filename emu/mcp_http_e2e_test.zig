@@ -379,7 +379,8 @@ test "parseHttpResponse and validateSseHygiene reject truncated, malformed, and 
     );
     defer ok.deinit(gpa);
     try std.testing.expectEqual(@as(u16, 200), ok.status);
-    try std.testing.expectEqualStrings("sess-42", ok.headerValue("mcp-session-id").?);
+    const sid = ok.headerValue("mcp-session-id") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("sess-42", sid);
     try std.testing.expectEqual(@as(?[]const u8, null), ok.headerValue("x-missing"));
     try std.testing.expectEqualStrings("{\"ok\":true}", ok.body);
 

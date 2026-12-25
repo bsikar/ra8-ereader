@@ -37,7 +37,8 @@ const DemoPanelCtx = struct {
     draw_calls: u32 = 0,
 
     fn draw(raw_ctx: ?*anyopaque, surface: *blit.Surface, _: blit.Rect) void {
-        const self: *DemoPanelCtx = @ptrCast(@alignCast(raw_ctx.?));
+        const ptr = raw_ctx orelse return;
+        const self: *DemoPanelCtx = @ptrCast(@alignCast(ptr));
         self.draw_calls += 1;
         self.hits.clear();
 
@@ -100,7 +101,8 @@ const ModalLayerCtx = struct {
     draws: u32 = 0,
 
     fn draw(raw_ctx: ?*anyopaque, surface: *blit.Surface, _: blit.Rect) void {
-        const self: *ModalLayerCtx = @ptrCast(@alignCast(raw_ctx.?));
+        const ptr = raw_ctx orelse return;
+        const self: *ModalLayerCtx = @ptrCast(@alignCast(ptr));
         self.draws += 1;
         const r = surface.clip;
         surface.fillRect(r, self.fill);
@@ -206,9 +208,9 @@ test "E2E: Light/Dark polarity toggle across DisplayPrefs, StatusBarController, 
 }
 
 test "E2E: RTL locales (ar-SA, he-IL), locale formatting, and high-contrast font-scale invariants" {
-    const ar = os.LocaleId.parseBcp47("ar-SA").?;
-    const he = os.LocaleId.parseBcp47("he-IL").?;
-    const de = os.LocaleId.parseBcp47("de-DE").?;
+    const ar = os.LocaleId.parseBcp47("ar-SA") orelse return error.TestUnexpectedResult;
+    const he = os.LocaleId.parseBcp47("he-IL") orelse return error.TestUnexpectedResult;
+    const de = os.LocaleId.parseBcp47("de-DE") orelse return error.TestUnexpectedResult;
 
     try std.testing.expect(ar.isRtl());
     try std.testing.expect(he.isRtl());
@@ -266,17 +268,17 @@ test "E2E: Critical modal preemption, focus trap, Quick Shade preemption, and z-
 
     // Open Quick Shade, normal modal, and normal toast.
     try std.testing.expect(ov.openShade());
-    const m_norm = ov.pushConfirm("Format SD?", "Erase all files?", .{ .priority = .normal }).?;
-    const t_norm = ov.pushToast("Syncing library", .{ .priority = .normal, .duration_ms = 4_000 }).?;
+    const m_norm = ov.pushConfirm("Format SD?", "Erase all files?", .{ .priority = .normal }) orelse return error.TestUnexpectedResult;
+    const t_norm = ov.pushToast("Syncing library", .{ .priority = .normal, .duration_ms = 4_000 }) orelse return error.TestUnexpectedResult;
     _ = ov.tick(1_000);
-    try std.testing.expectEqual(@as(u32, 3_000), ov.activeToast().?.remaining_ms);
+    try std.testing.expectEqual(@as(u32, 3_000), (ov.activeToast() orelse return error.TestUnexpectedResult).remaining_ms);
 
     // Push critical thermal modal with back-button trap: preempts normal modal AND closes Quick Shade.
     const m_crit = ov.pushAlert("Thermal Critical", "Cooling down", .{
         .priority = .critical,
         .trap_back_button = true,
-    }).?;
-    try std.testing.expectEqual(m_crit, ov.activeModal().?.id);
+    }) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(m_crit, (ov.activeModal() orelse return error.TestUnexpectedResult).id);
     try std.testing.expect(!ov.shade.isOpen());
     try std.testing.expectEqual(os.FocusTarget.modal, ov.focusTarget());
     try std.testing.expect(!ov.openShade());
@@ -325,15 +327,15 @@ test "E2E: Critical modal preemption, focus trap, Quick Shade preemption, and z-
 
     // Dismiss critical modal -> suspended normal modal resumes cleanly.
     try std.testing.expect(ov.dismissModal(m_crit));
-    try std.testing.expectEqual(m_norm, ov.activeModal().?.id);
+    try std.testing.expectEqual(m_norm, (ov.activeModal() orelse return error.TestUnexpectedResult).id);
 
     // High-priority toast preempts normal toast, expires, and normal toast resumes with 3s TTL.
-    const t_high = ov.pushToast("Thermal Foldback", .{ .priority = .high, .duration_ms = 1_500 }).?;
-    try std.testing.expectEqual(t_high, ov.activeToast().?.id);
+    const t_high = ov.pushToast("Thermal Foldback", .{ .priority = .high, .duration_ms = 1_500 }) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(t_high, (ov.activeToast() orelse return error.TestUnexpectedResult).id);
     const tick_res = ov.tick(1_500);
     try std.testing.expectEqual(@as(u8, 1), tick_res.expired_toast_count);
-    try std.testing.expectEqual(t_norm, ov.activeToast().?.id);
-    try std.testing.expectEqual(@as(u32, 3_000), ov.activeToast().?.remaining_ms);
+    try std.testing.expectEqual(t_norm, (ov.activeToast() orelse return error.TestUnexpectedResult).id);
+    try std.testing.expectEqual(@as(u32, 3_000), (ov.activeToast() orelse return error.TestUnexpectedResult).remaining_ms);
 
     // Dismiss remaining modal -> touch passes back through to app.
     try std.testing.expect(ov.dismissModal(m_norm));
@@ -370,7 +372,8 @@ test "E2E: Hardware button debouncer, power+vol_down screenshot chord, handednes
     // Left-hand remap flips physical page_top -> logical page_next.
     buttons.setHandedness(.left_handed);
     _ = buttons.update(maskOf(&.{.page_top}), 20);
-    const nav_ev = buttons.popAction().?.toButtonEvent().?;
+    const nav_act = buttons.popAction() orelse return error.TestUnexpectedResult;
+    const nav_ev = nav_act.toButtonEvent() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(os.Button.page_next, nav_ev.button);
     try std.testing.expect(ov.handleButton(nav_ev) == .pass_to_app);
     app.handleAction(.{ .select_tile_index = 1 });
@@ -383,10 +386,10 @@ test "E2E: Hardware button debouncer, power+vol_down screenshot chord, handednes
     _ = buttons.update(maskOf(&.{.power}), 20);
     _ = buttons.update(ss_chord, 20);
     _ = buttons.update(ss_chord, 250);
-    const chord_act = buttons.popAction().?;
+    const chord_act = buttons.popAction() orelse return error.TestUnexpectedResult;
     try std.testing.expect(chord_act.eql(.{ .chord = .screenshot }));
     _ = ov.pushToast("Screenshot saved", .{ .priority = .normal, .duration_ms = 2_000 });
-    try std.testing.expectEqualStrings("Screenshot saved", ov.activeToast().?.message());
+    try std.testing.expectEqualStrings("Screenshot saved", (ov.activeToast() orelse return error.TestUnexpectedResult).message());
 
     _ = buttons.update(0, 20);
     try std.testing.expectEqual(@as(usize, 0), buttons.pendingCount());
@@ -395,9 +398,9 @@ test "E2E: Hardware button debouncer, power+vol_down screenshot chord, handednes
     _ = buttons.update(maskOf(&.{.shutter_half}), 20);
     _ = buttons.update(maskOf(&.{.shutter_half}), 40);
     try std.testing.expect(buttons.isAfLocked());
-    try std.testing.expect(buttons.popAction().?.eql(.{ .chord = .camera_af_lock }));
+    try std.testing.expect((buttons.popAction() orelse return error.TestUnexpectedResult).eql(.{ .chord = .camera_af_lock }));
     _ = buttons.update(maskOf(&.{ .shutter_half, .shutter_full }), 20);
-    try std.testing.expect(buttons.popAction().?.eql(.{ .button = .{ .button = .shutter, .pressed = true } }));
+    try std.testing.expect((buttons.popAction() orelse return error.TestUnexpectedResult).eql(.{ .button = .{ .button = .shutter, .pressed = true } }));
     _ = buttons.update(0, 20);
     var drain: [4]os.InputAction = undefined;
     const drained = buttons.drainActions(&drain);
@@ -408,12 +411,12 @@ test "E2E: Hardware button debouncer, power+vol_down screenshot chord, handednes
     const pwr = maskOf(&.{.power});
     _ = buttons.update(pwr, 20);
     _ = buttons.update(pwr, 3_000);
-    try std.testing.expect(buttons.popAction().?.eql(.{ .chord = .power_long_shutdown }));
+    try std.testing.expect((buttons.popAction() orelse return error.TestUnexpectedResult).eql(.{ .chord = .power_long_shutdown }));
     _ = ov.pushConfirm("Power Off?", "Shut down RA8P1?", .{ .priority = .high });
     try std.testing.expectEqual(os.FocusTarget.modal, ov.focusTarget());
 
     _ = buttons.update(pwr, 7_000);
-    try std.testing.expect(buttons.popAction().?.eql(.{ .chord = .force_reset }));
+    try std.testing.expect((buttons.popAction() orelse return error.TestUnexpectedResult).eql(.{ .chord = .force_reset }));
 }
 
 test "E2E: fw_drv_display widgets + HitMap touch dispatch drives LauncherApp and Compositor diff schedule" {
@@ -442,7 +445,7 @@ test "E2E: fw_drv_display widgets + HitMap touch dispatch drives LauncherApp and
     var sb_model = os.StatusBarModel{};
 
     // 1. Tap second tab ("Books") via HitMap.
-    const tab_hit = panel_ctx.hits.hitTest(160, 24).?;
+    const tab_hit = panel_ctx.hits.hitTest(160, 24) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(widgets.HitKind.tab_segment, tab_hit.kind);
     try std.testing.expectEqual(@as(u8, 1), tab_hit.sub_index);
     panel_ctx.active_tab = tab_hit.sub_index;
@@ -454,8 +457,8 @@ test "E2E: fw_drv_display widgets + HitMap touch dispatch drives LauncherApp and
         if (reg.id == 20 and reg.kind == .row_toggle) toggle_rect = reg.rect;
         if (reg.id == 21 and reg.kind == .row_slider) slider_rect = reg.rect;
     }
-    const tr = toggle_rect.?;
-    const wifi_hit = panel_ctx.hits.hitTest(tr.x + tr.w / 2, tr.y + tr.h / 2).?;
+    const tr = toggle_rect orelse return error.TestUnexpectedResult;
+    const wifi_hit = panel_ctx.hits.hitTest(tr.x + tr.w / 2, tr.y + tr.h / 2) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(widgets.HitKind.row_toggle, wifi_hit.kind);
     const was_wifi = app.shade.wifi_enabled;
     app.handleAction(.shade_toggle_wifi);
@@ -463,10 +466,10 @@ test "E2E: fw_drv_display widgets + HitMap touch dispatch drives LauncherApp and
     panel_ctx.wifi_on = app.shade.wifi_enabled;
 
     // 3. Drag frontlight slider via HitMap -> updates LauncherApp & StatusBarModel.
-    const sr = slider_rect.?;
-    const sl_hit = panel_ctx.hits.hitTest(sr.x + (sr.w * 3) / 4, sr.y + sr.h / 2).?;
+    const sr = slider_rect orelse return error.TestUnexpectedResult;
+    const sl_hit = panel_ctx.hits.hitTest(sr.x + (sr.w * 3) / 4, sr.y + sr.h / 2) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(widgets.HitKind.row_slider, sl_hit.kind);
-    const permille = sl_hit.slider_permille.?;
+    const permille = sl_hit.slider_permille orelse return error.TestUnexpectedResult;
     try std.testing.expect(permille >= 650 and permille <= 850);
     const pct: u8 = @intCast((@as(u32, permille) * 100) / 1000);
     app.handleAction(.{ .shade_set_warm = pct });
@@ -476,7 +479,7 @@ test "E2E: fw_drv_display widgets + HitMap touch dispatch drives LauncherApp and
     try std.testing.expectEqual(pct, sb_model.frontlight_pct);
 
     // 4. Tap primary Launch button via HitMap -> launches selected app on LauncherApp.
-    const btn_hit = panel_ctx.hits.hitTest(80, 198).?;
+    const btn_hit = panel_ctx.hits.hitTest(80, 198) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(widgets.HitKind.button, btn_hit.kind);
     try std.testing.expectEqual(@as(u16, 30), btn_hit.id);
     app.handleAction(.launch_selected);
@@ -520,7 +523,7 @@ test "E2E: Sleep -> screensaver render -> GC16 commit -> HV-off transition with 
     try std.testing.expect(mrep.slot_a_valid or mrep.slot_b_valid);
     try std.testing.expect(mrep.generation >= 1);
     var restored_app = launcher.LauncherApp.init();
-    const last_id = Persist.load(&restored_app, &restored_store).?;
+    const last_id = Persist.load(&restored_app, &restored_store) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("reader", last_id);
     try std.testing.expectEqual(@as(u8, 62), restored_app.shade.frontlight_warm_pct);
     try std.testing.expectEqual(@as(u8, 24), restored_app.shade.frontlight_cool_pct);
