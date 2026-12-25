@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 620" width="1080" role="img" aria-label="ra8-ereader dual-core RA8P1 architecture: Cortex-M85 fw_os and apps, Cortex-M33 fw_os_audio DSP daemon, board BSP and drivers, external hardware subsystems, and emu/ BoardRegistry plugin with ra8-ereader-mcp">
+  <defs>
+    <marker id="aBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="aGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/>
+    </marker>
+    <marker id="aPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc8cff"/>
+    </marker>
+    <marker id="aCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#39c5cf"/>
+    </marker>
+    <marker id="aAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d29922"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1080" height="620" fill="#0d1117"/>
+
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="34" fill="#e6edf3" font-size="15" font-weight="bold">ra8-ereader -- Dual-Core RA8P1 Firmware &amp; Virtual Board Architecture</text>
+    <text x="24" y="54" fill="#8b949e" font-size="10">Pure-Zig product firmware (src/) + reusable platform libraries (ra8-firmware) + custom BoardRegistry emulator plugin (emu/)</text>
+
+    <rect x="20" y="72" width="760" height="416" rx="10" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="36" y="94" fill="#58a6ff" font-size="12" font-weight="bold">Renesas RA8P1 (R7KA8P1KFLCAC, BGA289) -- Dual-Core Firmware</text>
+
+    <rect x="36" y="108" width="468" height="364" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1.2"/>
+    <text x="50" y="129" fill="#e6edf3" font-size="11" font-weight="bold">CPU0 -- Cortex-M85 @ 1 GHz + Ethos-U55 NPU (src/main.zig)</text>
+
+    <rect x="50" y="142" width="440" height="74" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.1"/>
+    <text x="62" y="160" fill="#58a6ff" font-size="10" font-weight="bold">src/apps/ -- First-Party fw_os Applications</text>
+    <rect x="62" y="170" width="76" height="34" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="100" y="191" text-anchor="middle" fill="#e6edf3" font-size="10">launcher</text>
+    <rect x="146" y="170" width="76" height="34" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="184" y="191" text-anchor="middle" fill="#e6edf3" font-size="10">reader</text>
+    <rect x="230" y="170" width="76" height="34" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="268" y="191" text-anchor="middle" fill="#e6edf3" font-size="10">dap</text>
+    <rect x="314" y="170" width="76" height="34" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="352" y="191" text-anchor="middle" fill="#e6edf3" font-size="10">camera</text>
+    <rect x="398" y="170" width="80" height="34" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="438" y="191" text-anchor="middle" fill="#e6edf3" font-size="10">settings</text>
+
+    <line x1="270" y1="216" x2="270" y2="236" stroke="#58a6ff" stroke-width="1.3" marker-end="url(#aBlue)"/>
+    <rect x="50" y="238" width="440" height="62" rx="6" fill="#161b22" stroke="#3fb950" stroke-width="1.2"/>
+    <text x="62" y="257" fill="#3fb950" font-size="10" font-weight="bold">fw_os (ra8-firmware) -- Portable Product OS Runtime</text>
+    <text x="62" y="275" fill="#c9d1d9" font-size="9">AppManager, EventBus, Widget UI, VFS/Book/Translate, Power &amp; Thermal</text>
+    <text x="62" y="290" fill="#8b949e" font-size="9">Zero MMIO; hardware-agnostic traits + loadable .fwapp slot</text>
+
+    <line x1="270" y1="300" x2="270" y2="320" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
+    <rect x="50" y="322" width="440" height="68" rx="6" fill="#161b22" stroke="#d29922" stroke-width="1.2"/>
+    <text x="62" y="341" fill="#d29922" font-size="10" font-weight="bold">fw_drv_* (ra8-firmware) -- Freestanding IC Drivers</text>
+    <rect x="62" y="350" width="98" height="30" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="111" y="369" text-anchor="middle" fill="#e6edf3" font-size="9">fw_drv_display</text>
+    <rect x="168" y="350" width="98" height="30" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="217" y="369" text-anchor="middle" fill="#e6edf3" font-size="9">fw_drv_power</text>
+    <rect x="274" y="350" width="98" height="30" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="323" y="369" text-anchor="middle" fill="#e6edf3" font-size="9">fw_drv_audio</text>
+    <rect x="380" y="350" width="98" height="30" rx="4" fill="#1f242c" stroke="#30363d"/>
+    <text x="429" y="369" text-anchor="middle" fill="#e6edf3" font-size="9">fw_drv_camera</text>
+
+    <line x1="270" y1="390" x2="270" y2="408" stroke="#d29922" stroke-width="1.3" marker-end="url(#aAmber)"/>
+    <rect x="50" y="410" width="440" height="50" rx="6" fill="#161b22" stroke="#39c5cf" stroke-width="1.2"/>
+    <text x="62" y="429" fill="#39c5cf" font-size="10" font-weight="bold">src/board/ -- RA8P1 BGA289 BSP + ra8_hal</text>
+    <text x="62" y="446" fill="#8b949e" font-size="9">199 GPIO + 90 ded. balls | 4 I2C buses + isolators | 64 MiB SDRAM + OSPI</text>
+
+    <line x1="490" y1="268" x2="540" y2="268" stroke="#bc8cff" stroke-width="1.8" marker-start="url(#aPurple)" marker-end="url(#aPurple)"/>
+    <text x="515" y="258" text-anchor="middle" fill="#bc8cff" font-size="9" font-weight="bold">IPC</text>
+    <text x="515" y="284" text-anchor="middle" fill="#8b949e" font-size="8">fw_rpc</text>
+
+    <rect x="542" y="108" width="222" height="364" rx="8" fill="#0d1117" stroke="#bc8cff" stroke-width="1.2"/>
+    <text x="556" y="129" fill="#bc8cff" font-size="11" font-weight="bold">CPU1 -- Cortex-M33</text>
+    <text x="556" y="145" fill="#8b949e" font-size="9">src/cpu1_main.zig @ 250 MHz</text>
+
+    <rect x="556" y="162" width="194" height="72" rx="6" fill="#161b22" stroke="#bc8cff" stroke-width="1.1"/>
+    <text x="653" y="182" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">fw_os_audio Daemon</text>
+    <text x="653" y="200" text-anchor="middle" fill="#8b949e" font-size="9">Always-running audio service</text>
+    <text x="653" y="216" text-anchor="middle" fill="#8b949e" font-size="9">Survives CPU0 UI sleep</text>
+
+    <line x1="653" y1="234" x2="653" y2="254" stroke="#bc8cff" stroke-width="1.3" marker-end="url(#aPurple)"/>
+
+    <rect x="556" y="256" width="194" height="106" rx="6" fill="#161b22" stroke="#30363d"/>
+    <text x="653" y="276" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">DspAudioPipeline</text>
+    <text x="653" y="294" text-anchor="middle" fill="#c9d1d9" font-size="9">Zero-heap 128-frame chunks</text>
+    <text x="653" y="310" text-anchor="middle" fill="#8b949e" font-size="9">Gapless -&gt; 10-band EQ -&gt;</text>
+    <text x="653" y="326" text-anchor="middle" fill="#8b949e" font-size="9">Crossfeed -&gt; R128 Limiter -&gt;</text>
+    <text x="653" y="342" text-anchor="middle" fill="#8b949e" font-size="9">SoftMuteRamp -&gt; TPDF Dither</text>
+
+    <line x1="653" y1="362" x2="653" y2="382" stroke="#39c5cf" stroke-width="1.3" marker-end="url(#aCyan)"/>
+
+    <rect x="556" y="384" width="194" height="76" rx="6" fill="#161b22" stroke="#39c5cf" stroke-width="1.1"/>
+    <text x="653" y="404" text-anchor="middle" fill="#39c5cf" font-size="10" font-weight="bold">I2S DMA / Codec Seam</text>
+    <text x="653" y="422" text-anchor="middle" fill="#c9d1d9" font-size="9">SSI1_B TX -&gt; ES9039Q2M</text>
+    <text x="653" y="438" text-anchor="middle" fill="#c9d1d9" font-size="9">SSI RX &lt;- TLV320ADC5120</text>
+    <text x="653" y="452" text-anchor="middle" fill="#8b949e" font-size="8">XU316 USB + FSC-BT1058 mux</text>
+
+    <rect x="20" y="506" width="760" height="94" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.2"/>
+    <text x="36" y="526" fill="#8b949e" font-size="10" font-weight="bold">Board Hardware Subsystems (Physical PCB or Virtual ICs in emu/)</text>
+
+    <rect x="36" y="536" width="138" height="50" rx="5" fill="#0d1117" stroke="#58a6ff"/>
+    <text x="105" y="555" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Display &amp; Touch</text>
+    <text x="105" y="571" text-anchor="middle" fill="#8b949e" font-size="8">ED060KHE + TPS651851</text>
+    <text x="105" y="582" text-anchor="middle" fill="#8b949e" font-size="8">TT21100 + 2x TPS61165</text>
+
+    <rect x="184" y="536" width="138" height="50" rx="5" fill="#0d1117" stroke="#bc8cff"/>
+    <text x="253" y="555" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Audiophile DAP</text>
+    <text x="253" y="571" text-anchor="middle" fill="#8b949e" font-size="8">ES9039Q2M + XU316</text>
+    <text x="253" y="582" text-anchor="middle" fill="#8b949e" font-size="8">OPA/BUF634A + K404/5</text>
+
+    <rect x="332" y="536" width="138" height="50" rx="5" fill="#0d1117" stroke="#d29922"/>
+    <text x="401" y="555" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Power &amp; Safety</text>
+    <text x="401" y="571" text-anchor="middle" fill="#8b949e" font-size="8">2x TPS25751S + BQ25798</text>
+    <text x="401" y="582" text-anchor="middle" fill="#8b949e" font-size="8">MAX17261 + TMP1075 + LTC</text>
+
+    <rect x="480" y="536" width="138" height="50" rx="5" fill="#0d1117" stroke="#3fb950"/>
+    <text x="549" y="555" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Rear Camera</text>
+    <text x="549" y="571" text-anchor="middle" fill="#8b949e" font-size="8">IMX708 2-lane CSI-2</text>
+    <text x="549" y="582" text-anchor="middle" fill="#8b949e" font-size="8">DW9807 AF + TPS61052</text>
+
+    <rect x="628" y="536" width="138" height="50" rx="5" fill="#0d1117" stroke="#39c5cf"/>
+    <text x="697" y="555" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Radios &amp; Storage</text>
+    <text x="697" y="571" text-anchor="middle" fill="#8b949e" font-size="8">ESP32-C6 + FSC-BT1058</text>
+    <text x="697" y="582" text-anchor="middle" fill="#8b949e" font-size="8">SDHI microSD + 64M OSPI</text>
+
+    <line x1="253" y1="488" x2="253" y2="506" stroke="#39c5cf" stroke-width="1.3" marker-end="url(#aCyan)"/>
+    <line x1="653" y1="488" x2="653" y2="506" stroke="#bc8cff" stroke-width="1.3" marker-end="url(#aPurple)"/>
+
+    <rect x="802" y="72" width="258" height="528" rx="10" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+    <text x="818" y="94" fill="#3fb950" font-size="12" font-weight="bold">emu/ -- Virtual Board</text>
+    <text x="818" y="112" fill="#8b949e" font-size="9">Custom BoardRegistry plugin</text>
+
+    <rect x="818" y="128" width="226" height="84" rx="6" fill="#0d1117" stroke="#58a6ff"/>
+    <text x="931" y="148" text-anchor="middle" fill="#58a6ff" font-size="10" font-weight="bold">ra8-ereader-mcp</text>
+    <text x="931" y="166" text-anchor="middle" fill="#c9d1d9" font-size="9">emu/mcp_main.zig</text>
+    <text x="931" y="182" text-anchor="middle" fill="#8b949e" font-size="9">Registers CustomPart "ereader"</text>
+    <text x="931" y="198" text-anchor="middle" fill="#8b949e" font-size="9">with ra8-emulator MCP/UI</text>
+
+    <line x1="931" y1="212" x2="931" y2="234" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
+
+    <rect x="818" y="236" width="226" height="106" rx="6" fill="#0d1117" stroke="#3fb950"/>
+    <text x="931" y="256" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">ra8-emulator Core</text>
+    <text x="931" y="274" text-anchor="middle" fill="#c9d1d9" font-size="9">RA8P1 CM85 + CM33 + U55</text>
+    <text x="931" y="290" text-anchor="middle" fill="#8b949e" font-size="9">Runs unmodified ARM ELFs</text>
+    <text x="931" y="306" text-anchor="middle" fill="#8b949e" font-size="9">Telemetry &amp; FaultSink hooks</text>
+    <text x="931" y="322" text-anchor="middle" fill="#8b949e" font-size="9">EPD framebuffer + touch inject</text>
+
+    <line x1="931" y1="342" x2="931" y2="364" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
+
+    <rect x="818" y="366" width="226" height="154" rx="6" fill="#0d1117" stroke="#30363d"/>
+    <text x="931" y="386" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">emu/ics/ Virtual Models</text>
+    <text x="832" y="406" fill="#c9d1d9" font-size="9">- TPS25751S + BQ25798 proxy</text>
+    <text x="832" y="422" fill="#c9d1d9" font-size="9">- MAX17261 + TMP1075</text>
+    <text x="832" y="438" fill="#c9d1d9" font-size="9">- TPS651851 + ED060KHE</text>
+    <text x="832" y="454" fill="#c9d1d9" font-size="9">- TT21100 touch controller</text>
+    <text x="832" y="470" fill="#c9d1d9" font-size="9">- ES9039Q2M + TLV320ADC</text>
+    <text x="832" y="486" fill="#c9d1d9" font-size="9">- AmpRelay + FSC-BT1058</text>
+    <text x="832" y="502" fill="#c9d1d9" font-size="9">- IMX708 + DW9807 camera</text>
+
+    <rect x="818" y="534" width="226" height="50" rx="6" fill="#0d1117" stroke="#30363d"/>
+    <text x="931" y="553" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Shared Zero-Dep Leaves</text>
+    <text x="931" y="570" text-anchor="middle" fill="#8b949e" font-size="9">fw-rpc + ra8-target-model</text>
+
+    <line x1="780" y1="288" x2="816" y2="288" stroke="#3fb950" stroke-width="1.5" stroke-dasharray="4,3" marker-start="url(#aGreen)" marker-end="url(#aGreen)"/>
+  </g>
+</svg>

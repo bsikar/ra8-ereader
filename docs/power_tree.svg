@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 660" width="1080" role="img" aria-label="ra8-ereader power distribution tree: dual USB-C PD TPS25751S, private I2C_PD_LOCAL BQ25798 2S charger, MAX17261 fuel gauge, LTC2954 KILL latch, system rails, isolated EPD HV and camera rails, and gated portable/desktop audio rails">
+  <defs>
+    <marker id="aBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="aAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d29922"/>
+    </marker>
+    <marker id="aRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#f85149"/>
+    </marker>
+    <marker id="aPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc8cff"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1080" height="660" fill="#0d1117"/>
+
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+    <text x="24" y="34" fill="#e6edf3" font-size="15" font-weight="bold">Power Rail Tree &amp; Safety Interlocks (2S NVDC Architecture)</text>
+    <text x="24" y="54" fill="#8b949e" font-size="10">Dual USB-C PD + private I2C_PD_LOCAL charger + LTC2954 supervisor + hardware-gated EPD, Camera, and Audio rails</text>
+
+    <rect x="20" y="72" width="230" height="114" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.4"/>
+    <text x="34" y="93" fill="#58a6ff" font-size="11" font-weight="bold">Dual USB-C PD + Wet Port</text>
+    <text x="34" y="111" fill="#e6edf3" font-size="9">2x TPS25751SRSMR (+3V3_AON)</text>
+    <text x="34" y="127" fill="#c9d1d9" font-size="9">Port A: 0x20 | Port B: 0x21</text>
+    <text x="34" y="143" fill="#8b949e" font-size="9">SBU liquid detect -&gt; WET_PORT#</text>
+    <text x="34" y="159" fill="#3fb950" font-size="9">PD &gt;= 20W -&gt; desktop_amp gate</text>
+    <text x="34" y="175" fill="#8b949e" font-size="8">Host I2Cr/I2Cw 4CC proxy to 0x6B</text>
+
+    <line x1="250" y1="129" x2="294" y2="129" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#aBlue)"/>
+    <text x="272" y="118" text-anchor="middle" fill="#58a6ff" font-size="8">I2C_PD</text>
+    <text x="272" y="143" text-anchor="middle" fill="#8b949e" font-size="8">private</text>
+
+    <rect x="296" y="72" width="246" height="114" rx="8" fill="#161b22" stroke="#d29922" stroke-width="1.4"/>
+    <text x="310" y="93" fill="#d29922" font-size="11" font-weight="bold">BQ25798RQMR 2S Charger</text>
+    <text x="310" y="111" fill="#e6edf3" font-size="9">0x6B on private I2C_PD_LOCAL</text>
+    <text x="310" y="127" fill="#c9d1d9" font-size="9">+ CAT24C512 patch EEPROM 0x50</text>
+    <text x="310" y="143" fill="#8b949e" font-size="9">Clamps: 6.0..8.4V (8.2V long.)</text>
+    <text x="310" y="159" fill="#8b949e" font-size="9">Ichg &lt;= 2.0A | Iin &lt;= 3.3A</text>
+    <text x="310" y="175" fill="#f85149" font-size="8">Zero RA8P1 bus attach; NTC 0..45C</text>
+
+    <line x1="542" y1="129" x2="574" y2="129" stroke="#d29922" stroke-width="1.6" marker-start="url(#aAmber)" marker-end="url(#aAmber)"/>
+    <rect x="576" y="72" width="234" height="114" rx="8" fill="#161b22" stroke="#3fb950" stroke-width="1.4"/>
+    <text x="590" y="93" fill="#3fb950" font-size="11" font-weight="bold">2S1P Pack + Fuel Gauge</text>
+    <text x="590" y="111" fill="#e6edf3" font-size="9">3500 mAh LiPo (7.4V nom, &lt;=3A)</text>
+    <text x="590" y="127" fill="#c9d1d9" font-size="9">MAX17261 @ 0x36 (I2C_PWR, 10mR)</text>
+    <text x="590" y="143" fill="#8b949e" font-size="9">15% low / 8% crit nag hysteresis</text>
+    <text x="590" y="159" fill="#f85149" font-size="9">HW Prot: S-8252AAG + BQ29209</text>
+    <text x="590" y="175" fill="#8b949e" font-size="8">OV 4.30V | UV 2.80V | 15mA bal</text>
+
+    <rect x="826" y="72" width="234" height="114" rx="8" fill="#161b22" stroke="#f85149" stroke-width="1.4"/>
+    <text x="840" y="93" fill="#f85149" font-size="11" font-weight="bold">LTC2954 Supervisor</text>
+    <text x="840" y="111" fill="#e6edf3" font-size="9">Always-on (+3V3_AON / VSYS)</text>
+    <text x="840" y="127" fill="#c9d1d9" font-size="9">INT#: POWER_BUTTON_N (IRQ29)</text>
+    <text x="840" y="143" fill="#c9d1d9" font-size="9">KILL#: POWER_KILL_N (P207 OD)</text>
+    <text x="840" y="159" fill="#f85149" font-size="9">Drives MAIN_PWR_EN latch</text>
+    <text x="840" y="175" fill="#8b949e" font-size="8">Timeout / crit thermal -&gt; KILL#</text>
+
+    <line x1="419" y1="186" x2="419" y2="212" stroke="#d29922" stroke-width="2" marker-end="url(#aAmber)"/>
+    <rect x="20" y="214" width="1040" height="32" rx="6" fill="#272115" stroke="#d29922" stroke-width="1.5"/>
+    <text x="540" y="234" text-anchor="middle" fill="#f2cc60" font-size="11" font-weight="bold">VSYS NVDC Bus (6.0 .. 8.8 V, 7.4 V nominal)  --  NEVER wire 5.5 V-max ICs directly to VSYS</text>
+
+    <line x1="145" y1="246" x2="145" y2="274" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="405" y1="246" x2="405" y2="274" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="670" y1="246" x2="670" y2="274" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="930" y1="246" x2="930" y2="274" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+
+    <rect x="20" y="276" width="250" height="364" rx="8" fill="#161b22" stroke="#39c5cf" stroke-width="1.3"/>
+    <text x="34" y="297" fill="#39c5cf" font-size="11" font-weight="bold">Core &amp; System Rails</text>
+
+    <rect x="34" y="310" width="222" height="52" rx="5" fill="#0d1117" stroke="#30363d"/>
+    <text x="44" y="328" fill="#e6edf3" font-size="10" font-weight="bold">+3V3_AON (Always-On)</text>
+    <text x="44" y="344" fill="#8b949e" font-size="9">TPS7A1633 -&gt; VBATT, PD, LTC</text>
+    <text x="44" y="356" fill="#8b949e" font-size="8">RTC &amp; SOMCR retention</text>
+
+    <rect x="34" y="372" width="222" height="142" rx="5" fill="#0d1117" stroke="#39c5cf"/>
+    <text x="44" y="390" fill="#39c5cf" font-size="10" font-weight="bold">+3V3_SYS (TPS62933)</text>
+    <text x="44" y="406" fill="#f85149" font-size="8">EN: MAIN_PWR_EN</text>
+    <text x="44" y="422" fill="#c9d1d9" font-size="9">- +3V3_MCU / +3V3_USB</text>
+    <text x="44" y="437" fill="#c9d1d9" font-size="9">- +3V3_SD (SD_PWR_EN)</text>
+    <text x="44" y="452" fill="#c9d1d9" font-size="9">- +3V3_RADIO (WIFI_PWR_EN)</text>
+    <text x="44" y="467" fill="#c9d1d9" font-size="9">- +3V3_TP (TP_PWR_EN)</text>
+    <text x="44" y="482" fill="#c9d1d9" font-size="9">- +3V3_AUDIO_DIG (DIG_EN)</text>
+    <text x="44" y="497" fill="#c9d1d9" font-size="9">- +3V3_FLASH (TPS61052 0x33)</text>
+    <text x="44" y="510" fill="#8b949e" font-size="8">- +0V9_XU316 (TPS62825)</text>
+
+    <rect x="34" y="524" width="222" height="46" rx="5" fill="#0d1117" stroke="#30363d"/>
+    <text x="44" y="542" fill="#e6edf3" font-size="10" font-weight="bold">+1V8_SYS (TPS629210)</text>
+    <text x="44" y="558" fill="#8b949e" font-size="9">EN: MAIN_PWR_EN | before 0V9</text>
+
+    <rect x="34" y="580" width="222" height="48" rx="5" fill="#0d1117" stroke="#30363d"/>
+    <text x="44" y="598" fill="#e6edf3" font-size="10" font-weight="bold">FL_LED_STRINGS (21V)</text>
+    <text x="44" y="614" fill="#8b949e" font-size="9">2x TPS61165 Cool/Warm PWM</text>
+
+    <rect x="284" y="276" width="256" height="364" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.3"/>
+    <text x="298" y="297" fill="#58a6ff" font-size="11" font-weight="bold">+5V0_PERIPH Sub-Rails</text>
+    <text x="298" y="313" fill="#8b949e" font-size="9">TPS629210 | EN: PERIPH_5V_EN</text>
+
+    <rect x="298" y="326" width="228" height="114" rx="5" fill="#0d1117" stroke="#58a6ff"/>
+    <text x="308" y="344" fill="#58a6ff" font-size="10" font-weight="bold">EPD HV: TPS651851 (0x68)</text>
+    <text x="308" y="360" fill="#c9d1d9" font-size="9">U301 PCA9306 I2C isolator</text>
+    <text x="308" y="375" fill="#c9d1d9" font-size="9">VNEG -15V | VEE -20V</text>
+    <text x="308" y="390" fill="#c9d1d9" font-size="9">VPOS +15V | VDDH +22V</text>
+    <text x="308" y="405" fill="#c9d1d9" font-size="9">VCOM 0..-5.11V (9-bit DAC)</text>
+    <text x="308" y="420" fill="#3fb950" font-size="8">EPD_PWRGOOD guard + emg disch.</text>
+    <text x="308" y="432" fill="#8b949e" font-size="8">Zero back-power when 5V off</text>
+
+    <rect x="298" y="450" width="228" height="106" rx="5" fill="#0d1117" stroke="#3fb950"/>
+    <text x="308" y="468" fill="#3fb950" font-size="10" font-weight="bold">Camera Isolated Sub-Rails</text>
+    <text x="308" y="484" fill="#c9d1d9" font-size="9">EN: CAM_PWR_EN (P415)</text>
+    <text x="308" y="499" fill="#c9d1d9" font-size="9">- CAM_3V3 (TPS7A2033, 200mA)</text>
+    <text x="308" y="514" fill="#c9d1d9" font-size="9">- +1V8_MIPI_HOST (LT3042)</text>
+    <text x="308" y="529" fill="#c9d1d9" font-size="9">- U328 PCA9306 on IIC1_CAM</text>
+    <text x="308" y="544" fill="#8b949e" font-size="8">PWUP=CAM_PWR_REQ &amp; RESET_N</text>
+
+    <rect x="298" y="566" width="228" height="62" rx="5" fill="#0d1117" stroke="#30363d"/>
+    <text x="308" y="584" fill="#e6edf3" font-size="10" font-weight="bold">BT_VBAT_IN (3.3 V LDO)</text>
+    <text x="308" y="600" fill="#c9d1d9" font-size="9">TPS7A2033 | EN: BT_PWR_EN</text>
+    <text x="308" y="616" fill="#f85149" font-size="8">FSC-BT1058 (NEVER on 2S VSYS)</text>
+
+    <rect x="554" y="276" width="246" height="364" rx="8" fill="#161b22" stroke="#bc8cff" stroke-width="1.3"/>
+    <text x="568" y="297" fill="#bc8cff" font-size="11" font-weight="bold">Quiet Portable Audio</text>
+    <text x="568" y="313" fill="#f85149" font-size="9">EN: AUDIO_AUX_EN &amp; MAIN_EN</text>
+
+    <rect x="568" y="328" width="218" height="68" rx="5" fill="#0d1117" stroke="#30363d"/>
+    <text x="578" y="346" fill="#e6edf3" font-size="10" font-weight="bold">Pre-Regulators (+/-5.5V)</text>
+    <text x="578" y="362" fill="#c9d1d9" font-size="9">+5V5_PRE: TPS629210 (+5.44V)</text>
+    <text x="578" y="378" fill="#c9d1d9" font-size="9">-5V5_PRE: TPS63700 (-5.50V)</text>
+
+    <line x1="677" y1="396" x2="677" y2="418" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+
+    <rect x="568" y="420" width="218" height="106" rx="5" fill="#0d1117" stroke="#bc8cff"/>
+    <text x="578" y="438" fill="#bc8cff" font-size="10" font-weight="bold">Ultra-Low-Noise LDOs</text>
+    <text x="578" y="456" fill="#c9d1d9" font-size="9">+5V0_AUDIO: LT3045 / LT3042</text>
+    <text x="578" y="472" fill="#c9d1d9" font-size="9">-5V0_AUDIO: LT3094</text>
+    <text x="578" y="488" fill="#c9d1d9" font-size="9">+3V3_DAC_AVCC: LT3042</text>
+    <text x="578" y="504" fill="#3fb950" font-size="9">PG: AUDIO_AUX_PG (PC14)</text>
+    <text x="578" y="518" fill="#8b949e" font-size="8">U404/U424 PCA9306 I2C isol.</text>
+
+    <rect x="568" y="540" width="218" height="88" rx="5" fill="#0d1117" stroke="#30363d"/>
+    <text x="578" y="558" fill="#e6edf3" font-size="10" font-weight="bold">Portable Stage Consumers</text>
+    <text x="578" y="576" fill="#c9d1d9" font-size="9">- ES9039Q2M analog AVCC</text>
+    <text x="578" y="592" fill="#c9d1d9" font-size="9">- 2x OPA1622 IEM amp (+/-5V)</text>
+    <text x="578" y="608" fill="#3fb950" font-size="9">- Safe for 3.5 mm SE J401</text>
+
+    <rect x="814" y="276" width="246" height="364" rx="8" fill="#161b22" stroke="#f85149" stroke-width="1.4"/>
+    <text x="828" y="297" fill="#f85149" font-size="11" font-weight="bold">Desktop Balanced HV Amp</text>
+    <text x="828" y="313" fill="#8b949e" font-size="9">LT8582 Dual Boost/Inverting</text>
+
+    <rect x="828" y="328" width="218" height="122" rx="5" fill="#0d1117" stroke="#f85149"/>
+    <text x="838" y="346" fill="#f85149" font-size="10" font-weight="bold">Hardware AND Gate</text>
+    <text x="838" y="364" fill="#c9d1d9" font-size="9">1. AUDIO_DESK_EN (P809)</text>
+    <text x="838" y="380" fill="#c9d1d9" font-size="9">2. AUDIO_OUT_SEL = 4.4mm</text>
+    <text x="838" y="396" fill="#c9d1d9" font-size="9">3. AUDIO_FAULT_N = HIGH</text>
+    <text x="838" y="412" fill="#c9d1d9" font-size="9">4. AUDIO_THERM_ALERT_N</text>
+    <text x="838" y="428" fill="#c9d1d9" font-size="9">5. MAIN_PWR_EN = HIGH</text>
+    <text x="838" y="442" fill="#f85149" font-size="8">SE 3.5mm HV hardware locked</text>
+
+    <line x1="937" y1="450" x2="937" y2="472" stroke="#f85149" stroke-width="1.4" marker-end="url(#aRed)"/>
+
+    <rect x="828" y="474" width="218" height="154" rx="5" fill="#0d1117" stroke="#d29922"/>
+    <text x="838" y="492" fill="#d29922" font-size="10" font-weight="bold">Selectable HV Rails</text>
+    <text x="838" y="510" fill="#e6edf3" font-size="9">AUDIO_HP_RAIL_SEL (P812):</text>
+    <text x="838" y="528" fill="#3fb950" font-size="9">LOW  = +/-8.5 V (Low-Z)</text>
+    <text x="838" y="544" fill="#d29922" font-size="9">HIGH = +/-12.0 V (High-Z)</text>
+    <text x="838" y="560" fill="#f85149" font-size="8">  requires USB-PD &gt;= 20 W</text>
+    <text x="838" y="580" fill="#c9d1d9" font-size="9">Drives 2x OPA1656 +</text>
+    <text x="838" y="596" fill="#c9d1d9" font-size="9">8x BUF634A -&gt; J402 4.4mm</text>
+    <text x="838" y="614" fill="#8b949e" font-size="8">TMP1075 (0x49) hot-zone guard</text>
+  </g>
+</svg>
