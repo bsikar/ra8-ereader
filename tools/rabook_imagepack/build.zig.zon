@@ -1,0 +1,27 @@
+.{
+    .name = .rabook_imagepack,
+    .version = "0.1.0",
+    .fingerprint = 0xef2bb2f04b84c02,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/zig_build" },
+        .fw_fmt = .{ .path = "../../packages/fw_fmt" },
+        .fw_webp = .{ .path = "../../../ra8-firmware/libs/codecs/fw_webp" },
+        .fw_imgdec = .{ .path = "../../../ra8-firmware/libs/codecs/fw_imgdec" },
+        .fw_mem = .{ .path = "../../../ra8-firmware/libs/core/fw_mem" },
+        .fw_jpeg = .{ .path = "../../../ra8-firmware/libs/codecs/fw_jpeg" },
+        .fw_core = .{ .path = "../../../ra8-firmware/libs/core/fw_core" },
+        .fw_arch_armv8m = .{ .path = "../../../ra8-firmware/libs/core/fw_arch_armv8m" },
+        .fw_jof = .{ .path = "../../packages/fw_jof" },
+        .fw_book = .{ .path = "../../packages/fw_book" },
+        .fw_compress = .{ .path = "../../../ra8-firmware/libs/codecs/fw_compress" },
+        .fw_rabook_compile = .{ .path = "../../packages/fw_rabook_compile" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        ".zig-test-contract.json",
+        "src",
+        "tests",
+    },
+}

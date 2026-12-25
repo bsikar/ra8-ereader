@@ -162,7 +162,7 @@ pub const PollOutcome = union(enum) {
     failed,
 };
 
-/// Optional hardware NPU backend vtable (Ethos-U55 / `libs/fw_translate`).
+/// Optional hardware NPU backend vtable (Ethos-U55 / `libs/core/fw_translate`).
 pub const NpuBackend = struct {
     ctx: *anyopaque,
     availability_fn: *const fn (ctx: *anyopaque, src: Language, dst: Language) NpuAvailability,

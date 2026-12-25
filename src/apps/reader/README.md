@@ -1,12 +1,12 @@
 # E-Reader App (`src/apps/reader/`)
 
-First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs/fw_os/` with zero heap allocation in the steady-state tick loop and freestanding Cortex-M85 compatibility.
+First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs/os/fw_os/` with zero heap allocation in the steady-state tick loop and freestanding Cortex-M85 compatibility.
 
 ## Module Layout
 
 | File | Responsibility |
 | --- | --- |
-| `library.zig` | Book shelf, grid/list layout metrics, bitmask collections, sort/filter, reading progress %, and `FullTextSearchProvider` contract for `libs/fw_library`. |
+| `library.zig` | Book shelf, grid/list layout metrics, bitmask collections, sort/filter, reading progress %, and `FullTextSearchProvider` contract for `packages/fw_library`. |
 | `reader.zig` | EPUB/CBZ/CBR/Manga (RTL)/Longstrip reader state machine, tap-zone/swipe/hardware-button navigation, pinch & double-tap zoom with pan clamping, TOC jump + return stack, progress save/resume, and E-Ink refresh hinting. |
 | `annotations.zig` | Bookmarks, highlights, notes, CRC-32 binary round-trip serialization, and zero-heap Markdown/JSON export. |
 | `translate_overlay.zig` | Offline Ethos-U55 NPU manga speech-bubble translation overlay state machine, source/target language switching, confidence badges, per-bubble original-text peek, and graceful fallback when NPU is unavailable or thermal-throttled. |

@@ -17,13 +17,18 @@
             .lazy = true,
         },
         .fw_rpc = .{
-            .url = "https://github.com/bsikar/fw-rpc/archive/60d778d5cb6b7fb1805764ffa97de42a7718a3e3.tar.gz",
-            .hash = "fw_rpc-0.1.0-FrPYnWJGAwCxcIV_jWIIMR6riwqD4pinU8uxdxjekNox",
+            .url = "https://github.com/bsikar/fw-rpc/archive/refs/tags/v0.1.1.tar.gz",
+            .hash = "fw_rpc-0.1.1-FrPYnQHOAwDyvDyQLxeru8JaArmWVj7fZ4jUsfML8DmT",
             .lazy = true,
         },
         .ra8_target_model = .{
-            .url = "https://github.com/bsikar/ra8-target-model/archive/521f68d8b920e1308ceab27cd9c1ec526f668983.tar.gz",
-            .hash = "ra8_target_model-0.1.0-Pd-ljctFAABgjgygeIw518k8iNelW8WZ0wZASc28LElN",
+            .url = "https://github.com/bsikar/ra8-target-model/archive/refs/tags/v0.1.1.tar.gz",
+            .hash = "ra8_target_model-0.1.1-Pd-ljWMkAQB3WgHm2xANpaF7g1Sav7v14LuJUKaCknQD",
+            .lazy = true,
+        },
+        .zig_mcp = .{
+            .url = "https://github.com/bsikar/zig-mcp/archive/refs/tags/v0.1.1.tar.gz",
+            .hash = "zig_mcp-0.1.1-2onSfCRGAwCun_xD53R1cmqxHE58XO_NFuYSnt5JeObF",
             .lazy = true,
         },
     },

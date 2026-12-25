@@ -3,7 +3,7 @@
 //!
 //! Book shelf, grid/list layout, collections, sorting/filtering, reading
 //! progress tracking, and pluggable full-text search integration contract
-//! aligned with `libs/fw_library`. Pure freestanding zero-heap Zig.
+//! aligned with `packages/fw_library`. Pure freestanding zero-heap Zig.
 
 const std = @import("std");
 
@@ -190,7 +190,7 @@ pub const SearchHit = struct {
     }
 };
 
-/// Integration contract for plugging `libs/fw_library` `SearchIndex` into the shelf.
+/// Integration contract for plugging `packages/fw_library` `SearchIndex` into the shelf.
 pub const FullTextSearchProvider = struct {
     ctx: *anyopaque,
     query_fn: *const fn (ctx: *anyopaque, query: []const u8, out: []SearchHit) usize,

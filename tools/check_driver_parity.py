@@ -309,13 +309,13 @@ def _check_vbtbkr_partition(
         )
 
     if fw_root is not None:
-        bh_path = fw_root / "libs" / "fw_drv_rtc" / "src" / "backup_health.zig"
+        bh_path = fw_root / "libs" / "drivers" / "fw_drv_rtc" / "src" / "backup_health.zig"
         if not bh_path.is_file():
             report.findings.append(
                 ParityFinding(
                     "vbtbkr",
                     "error",
-                    "fw-root missing libs/fw_drv_rtc/src/backup_health.zig",
+                    "fw-root missing libs/drivers/fw_drv_rtc/src/backup_health.zig",
                 )
             )
             return
@@ -455,7 +455,7 @@ def _write_synthetic_repo(
     (root / "emu" / "ics").mkdir(parents=True)
     (root / "docs").mkdir(parents=True)
     fw_root = root / "fw"
-    (fw_root / "libs" / "fw_drv_rtc" / "src").mkdir(parents=True)
+    (fw_root / "libs" / "drivers" / "fw_drv_rtc" / "src").mkdir(parents=True)
 
     (root / "src" / "board" / "pinmux.zig").write_text(
         'PortId.init(0x2, 7), .signal = "POWER_KILL_N",\n'
@@ -508,7 +508,7 @@ def _write_synthetic_repo(
     )
 
     slot_a = 12 if bad_vbtbkr else 32
-    (fw_root / "libs" / "fw_drv_rtc" / "src" / "backup_health.zig").write_text(
+    (fw_root / "libs" / "drivers" / "fw_drv_rtc" / "src" / "backup_health.zig").write_text(
         f"const slot_a_byte_off: usize = rtc.regs.off_vbtbkr0 + {slot_a};\n"
         "const slot_b_byte_off: usize = rtc.regs.off_vbtbkr0 + 64;\n",
         encoding="ascii",

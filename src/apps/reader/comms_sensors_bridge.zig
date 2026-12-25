@@ -1,9 +1,9 @@
 //! SPDX-License-Identifier: MIT
 //! Copyright (c) 2026 Brighton Sikarskie
 //!
-//! Comptime hardware bridges wiring `libs/fw_drv_comms/` (`http_client` for
+//! Comptime hardware bridges wiring `libs/drivers/fw_drv_comms/` (`http_client` for
 //! OPDS 1.2 Atom fetch + KOSync JSON GET/PUT, and `sdhi` hot-eject protection)
-//! and `libs/fw_drv_sensors/` (`TT21100` tap/double-tap/swipe/pinch-zoom/
+//! and `libs/drivers/fw_drv_sensors/` (`TT21100` tap/double-tap/swipe/pinch-zoom/
 //! long-press gestures and `LIS2DTW12` 0/90/180/270 deg orientation layout)
 //! directly into `ReaderApp`. Pure freestanding zero-heap Zig.
 
