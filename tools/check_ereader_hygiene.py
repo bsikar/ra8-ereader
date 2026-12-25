@@ -16,6 +16,8 @@ Repository hygiene gate for `bsikar/ra8-ereader`:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -30,6 +32,7 @@ SKIP_DIRS = {
     ".git",
     ".zig-cache",
     "zig-out",
+    "zig-pkg",
     "__pycache__",
     ".pytest_cache",
     ".ruff_cache",
@@ -62,17 +65,23 @@ BANNED_BRANDING_RE = re.compile(
     re.IGNORECASE,
 )
 
+_OCT = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+
 PRIVATE_IP_RE = re.compile(
-    r"\b(?:"
-    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
-    r"192\.168\.\d{1,3}\.\d{1,3}|"
-    r"172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
-    r"100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
-    r")\b"
+    rf"\b(?:"
+    rf"10\.{_OCT}\.{_OCT}\.{_OCT}|"
+    rf"192\.168\.{_OCT}\.{_OCT}|"
+    rf"172\.(?:1[6-9]|2\d|3[01])\.{_OCT}\.{_OCT}|"
+    rf"100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.{_OCT}\.{_OCT}"
+    rf")\b"
 )
 
-PRIVATE_KEY_MARKER = "-----BEGIN " + "PRIVATE KEY-----"
-RSA_KEY_MARKER = "-----BEGIN " + "RSA PRIVATE KEY-----"
+PRIVATE_KEY_MARKERS = (
+    "-----BEGIN " + "PRIVATE KEY-----",
+    "-----BEGIN " + "RSA PRIVATE KEY-----",
+    "-----BEGIN " + "EC PRIVATE KEY-----",
+    "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+)
 
 
 @dataclass
@@ -129,7 +138,7 @@ def check_file(root: Path, path: Path) -> list[Violation]:
                         line=line_no,
                     )
                 )
-        if PRIVATE_KEY_MARKER in line or RSA_KEY_MARKER in line:
+        if any(marker in line for marker in PRIVATE_KEY_MARKERS):
             violations.append(
                 Violation(
                     path=rel,
@@ -138,8 +147,7 @@ def check_file(root: Path, path: Path) -> list[Violation]:
                     line=line_no,
                 )
             )
-        ip_match = PRIVATE_IP_RE.search(line)
-        if ip_match:
+        for ip_match in PRIVATE_IP_RE.finditer(line):
             violations.append(
                 Violation(
                     path=rel,
@@ -295,11 +303,65 @@ def run_selftest() -> int:
         assert any(v.rule == "no-legacy-branding" for v in check_file(root, brand))
         brand.unlink()
 
-        # 8. Malformed SVG XML rejected.
+        # 8. Malformed SVG XML and non-<svg> root element rejected.
         bad_svg = root / "docs" / "broken.svg"
         bad_svg.write_text("<svg><rect></svg>\n", encoding="ascii")
         assert any(v.rule == "svg-xml" for v in check_file(root, bad_svg))
+        bad_svg.write_text("<html><body>not svg</body></html>\n", encoding="ascii")
+        assert any(v.rule == "svg-xml" for v in check_file(root, bad_svg))
         bad_svg.unlink()
+
+        # 9. Private key markers (PEM/RSA/EC/OpenSSH) rejected.
+        secret_file = root / "src" / "key.txt"
+        for marker in PRIVATE_KEY_MARKERS:
+            secret_file.write_text(marker + "\n", encoding="ascii")
+            assert any(v.rule == "no-secrets" for v in check_file(root, secret_file))
+        secret_file.unlink()
+
+        # 10. Multiple private IPs on one line caught; public IPs & invalid octets ignored.
+        multi_ip = root / "src" / "ips.txt"
+        multi_ip.write_text(
+            f"{'.'.join(('10', '0', '0', '1'))} {'.'.join(('172', '16', '5', '4'))} "
+            f"{'.'.join(('8', '8', '8', '8'))} {'.'.join(('10', '999', '0', '1'))}\n",
+            encoding="ascii",
+        )
+        multi_viols = [
+            v for v in check_file(root, multi_ip) if v.rule == "no-private-ip"
+        ]
+        assert len(multi_viols) == 2, f"expected 2 IP violations, got {multi_viols}"
+        multi_ip.unlink()
+
+        # 11. >1000 lines in .py rejected.
+        big_py = root / "src" / "big.py"
+        big_py.write_text("x = 1\n" * (MAX_PROD_LINES + 2), encoding="ascii")
+        assert any(v.rule == "file-size" for v in check_file(root, big_py))
+        big_py.unlink()
+
+        # 12. Vendored zig-pkg cache directory is skipped cleanly.
+        zig_pkg = root / "zig-pkg" / "dep"
+        zig_pkg.mkdir(parents=True)
+        (zig_pkg / "vendored.zig").write_bytes(b"// non-ascii \xe2\x80\x94\n")
+        scanned_after, viols_after = check_repo(root)
+        assert scanned_after == 2 and not viols_after
+
+        # 13. Deterministic --json CLI output & exit codes (0 clean, 1 violation).
+        buf1, buf2 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf1):
+            rc1 = main(["--root", str(root), "--json"])
+        with contextlib.redirect_stdout(buf2):
+            rc2 = main(["--root", str(root), "--json"])
+        assert rc1 == 0 and rc2 == 0 and buf1.getvalue() == buf2.getvalue()
+        parsed_ok = json.loads(buf1.getvalue())
+        assert parsed_ok["files_scanned"] == 2 and parsed_ok["violation_count"] == 0
+
+        bad_cli = root / "src" / "bad_cli.zig"
+        bad_cli.write_bytes(b"// \xc3\xa9\n")
+        buf_bad = io.StringIO()
+        with contextlib.redirect_stdout(buf_bad):
+            rc_bad = main(["--root", str(root), "--json"])
+        assert rc_bad == 1
+        assert json.loads(buf_bad.getvalue())["violation_count"] == 1
+        bad_cli.unlink()
 
     print("check_ereader_hygiene.py --selftest: ALL PASS")
     return 0
@@ -335,6 +397,8 @@ def main(argv: list[str] | None = None) -> int:
                     "violations": [asdict(v) for v in violations],
                 },
                 indent=2,
+                sort_keys=True,
+                ensure_ascii=True,
             )
         )
     else:

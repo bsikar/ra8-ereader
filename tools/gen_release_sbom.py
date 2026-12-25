@@ -12,7 +12,9 @@ Deterministic JSON SBOM generator for `bsikar/ra8-ereader`:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import re
 import sys
@@ -42,45 +44,55 @@ def _sha256_file(path: Path) -> str:
 
 def parse_build_zig_zon(zon_path: Path) -> dict[str, Any]:
     """Extract deterministic package metadata and pinned dependencies from `build.zig.zon`."""
-    text = zon_path.read_text(encoding="ascii")
+    try:
+        text = zon_path.read_text(encoding="ascii")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"non-ASCII content in {zon_path.name}: {exc}") from exc
 
     name_m = ZON_IDENT_RE.search(text)
     fp_m = ZON_FINGERPRINT_RE.search(text)
     ver_m = re.search(r'\.version\s*=\s*"([^"]+)"', text)
     zig_m = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', text)
+    if not name_m or not ver_m:
+        raise ValueError(f"malformed {zon_path.name}: missing .name or .version")
 
     deps_idx = text.find(".dependencies")
     deps_list: list[dict[str, Any]] = []
     if deps_idx >= 0:
         brace_start = text.find("{", deps_idx)
-        if brace_start >= 0:
-            depth = 0
-            brace_end = brace_start
-            for i in range(brace_start, len(text)):
-                if text[i] == "{":
-                    depth += 1
-                elif text[i] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        brace_end = i
-                        break
-            deps_body = text[brace_start + 1 : brace_end]
-            for m in DEP_BLOCK_RE.finditer(deps_body):
-                dep_name = m.group(1)
-                body = m.group(2)
-                fields = dict(ZON_FIELD_RE.findall(body))
-                url = fields.get("url", "")
-                sha_m = ARCHIVE_SHA_RE.search(url)
-                lazy = ".lazy = true" in body
-                deps_list.append(
-                    {
-                        "commit_sha": sha_m.group(1) if sha_m else "",
-                        "hash": fields.get("hash", ""),
-                        "lazy": lazy,
-                        "name": dep_name,
-                        "url": url,
-                    }
-                )
+        if brace_start < 0:
+            raise ValueError(f"malformed {zon_path.name}: .dependencies missing '{{'")
+        depth = 0
+        brace_end = -1
+        for i in range(brace_start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    brace_end = i
+                    break
+        if brace_end < 0:
+            raise ValueError(
+                f"malformed {zon_path.name}: unbalanced .dependencies braces"
+            )
+        deps_body = text[brace_start + 1 : brace_end]
+        for m in DEP_BLOCK_RE.finditer(deps_body):
+            dep_name = m.group(1)
+            body = m.group(2)
+            fields = dict(ZON_FIELD_RE.findall(body))
+            url = fields.get("url", "")
+            sha_m = ARCHIVE_SHA_RE.search(url)
+            lazy = ".lazy = true" in body
+            deps_list.append(
+                {
+                    "commit_sha": sha_m.group(1) if sha_m else "",
+                    "hash": fields.get("hash", ""),
+                    "lazy": lazy,
+                    "name": dep_name,
+                    "url": url,
+                }
+            )
 
     deps_list.sort(key=lambda d: d["name"])
     return {
@@ -100,6 +112,8 @@ def collect_library_inventory(root: Path) -> dict[str, Any]:
 
     if lib_dir.is_dir():
         for epub in sorted(lib_dir.glob("*.epub"), key=lambda p: p.name):
+            if not epub.is_file():
+                continue
             size_bytes = epub.stat().st_size
             digest = _sha256_file(epub)
             rel_path = f"content/library/{epub.name}"
@@ -200,11 +214,66 @@ def run_selftest() -> int:
             == hashlib.sha256(b"PK\x03\x04alpha").hexdigest()
         )
 
+        # --out write and --check pass/drift round-trip.
         out_path = root / "sbom.json"
-        out_path.write_text(s1, encoding="ascii")
-        assert main(["--root", str(root), "--check", str(out_path)]) == 0
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert main(["--root", str(root), "--out", str(out_path)]) == 0
+            assert main(["--root", str(root), "--check", str(out_path)]) == 0
+
+        # Tampering an EPUB payload (same length or new length) triggers SBOM drift.
+        book_a.write_bytes(b"PK\x03\x04ALPHA")
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(root), "--check", str(out_path)]) == 1
+        book_a.write_bytes(b"PK\x03\x04alpha_extended")
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(root), "--check", str(out_path)]) == 1
+        book_a.write_bytes(b"PK\x03\x04alpha")
+
+        # Tampered/corrupt/missing --check files fail cleanly without tracebacks.
         out_path.write_text("{}\n", encoding="ascii")
-        assert main(["--root", str(root), "--check", str(out_path)]) == 1
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(root), "--check", str(out_path)]) == 1
+        out_path.write_bytes(b"\xff\xfeinvalid")
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(root), "--check", str(out_path)]) == 1
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert (
+                main(["--root", str(root), "--check", str(root / "missing.json")]) == 1
+            )
+
+        # Multiple unordered dependencies sort deterministically; empty library works.
+        empty_lib_root = Path(tmp) / "empty_lib"
+        empty_lib_root.mkdir()
+        (empty_lib_root / "build.zig.zon").write_text(
+            ".{\n"
+            "    .name = .ra8_ereader,\n"
+            '    .version = "0.2.0",\n'
+            "    .dependencies = .{\n"
+            '        .zeta = .{ .url = "https://example.com/archive/aaaaaaa.tar.gz", .hash = "z" },\n'
+            '        .alpha = .{ .url = "https://example.com/archive/bbbbbbb.tar.gz", .hash = "a" },\n'
+            "    },\n"
+            "}\n",
+            encoding="ascii",
+        )
+        sb_empty = generate_sbom(empty_lib_root)
+        assert [d["name"] for d in sb_empty["dependencies"]] == ["alpha", "zeta"]
+        assert sb_empty["content_library"]["count"] == 0
+        assert sb_empty["content_library"]["total_bytes"] == 0
+
+        # Malformed/unbalanced/non-ASCII/missing build.zig.zon return exit code 1 cleanly.
+        bad_root = Path(tmp) / "bad_zon"
+        bad_root.mkdir()
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(bad_root)]) == 1
+        (bad_root / "build.zig.zon").write_text(
+            '.{ .name = .x, .version = "1", .dependencies = .{ .a = .{ ',
+            encoding="ascii",
+        )
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(bad_root)]) == 1
+        (bad_root / "build.zig.zon").write_bytes(b'.{ .name = .x, .version = "\xff" }')
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert main(["--root", str(bad_root)]) == 1
 
     print("gen_release_sbom.py --selftest: ALL PASS")
     return 0
@@ -237,13 +306,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.selftest:
         return run_selftest()
 
-    rendered = format_sbom_json(generate_sbom(args.root))
+    try:
+        rendered = format_sbom_json(generate_sbom(args.root))
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"gen_release_sbom: {exc}", file=sys.stderr)
+        return 1
 
     if args.check is not None:
         if not args.check.is_file():
             print(f"gen_release_sbom: missing {args.check}", file=sys.stderr)
             return 1
-        existing = args.check.read_text(encoding="ascii")
+        try:
+            existing = args.check.read_text(encoding="ascii")
+        except (UnicodeDecodeError, OSError) as exc:
+            print(
+                f"gen_release_sbom: unreadable SBOM {args.check}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
         if existing != rendered:
             print(
                 f"gen_release_sbom: SBOM drift detected vs {args.check}",

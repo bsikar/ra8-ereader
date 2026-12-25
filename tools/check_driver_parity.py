@@ -16,6 +16,8 @@ Cross-layer hardware parity checker for `bsikar/ra8-ereader`:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -33,7 +35,7 @@ PINMUX_ENTRY_RE = re.compile(
 EMU_PIN_RE = re.compile(
     r"pub const (\w+)\s*:\s*Pin\s*=\s*\.\{\s*\.port\s*=\s*(\d+)\s*,\s*\.pin\s*=\s*(\d+)\s*\}\s*;"
 )
-DEVICE_SPEC_RE = re.compile(r"\.\{\s*\.bus\s*=\s*\.(\w+),([^\n]+)\},")
+DEVICE_SPEC_RE = re.compile(r"\.\{\s*\.bus\s*=\s*\.(\w+),([^{}]+)\},")
 
 # Mapping from src/board/i2c.zig `addr.<board_key>` -> (emu_ic_file, emu_const_name).
 I2C_PARITY_MAP: tuple[tuple[str, str, str], ...] = (
@@ -89,6 +91,18 @@ def _fmt_port_pin(port: int, pin: int) -> str:
     return f"P{port:X}{pin:02d}"
 
 
+def _read_ascii_or_error(
+    path: Path, category: str, label: str, report: ParityReport
+) -> str | None:
+    try:
+        return path.read_text(encoding="ascii")
+    except (UnicodeDecodeError, OSError) as exc:
+        report.findings.append(
+            ParityFinding(category, "error", f"cannot read {label} as ASCII: {exc}")
+        )
+        return None
+
+
 def _parse_board_i2c_addrs(i2c_text: str) -> dict[str, int]:
     return {m.group(1): int(m.group(2), 16) for m in BOARD_ADDR_RE.finditer(i2c_text)}
 
@@ -110,7 +124,9 @@ def _check_i2c_parity(root: Path, report: ParityReport) -> dict[str, int]:
         )
         return {}
 
-    i2c_text = i2c_path.read_text(encoding="ascii")
+    i2c_text = _read_ascii_or_error(i2c_path, "i2c", "src/board/i2c.zig", report)
+    if i2c_text is None:
+        return {}
     board_addrs = _parse_board_i2c_addrs(i2c_text)
 
     emu_ics_dir = root / "emu" / "ics"
@@ -129,10 +145,12 @@ def _check_i2c_parity(root: Path, report: ParityReport) -> dict[str, int]:
             if not fpath.is_file():
                 emu_cache[emu_file] = {}
             else:
-                txt = fpath.read_text(encoding="ascii")
-                emu_cache[emu_file] = {
-                    m.group(1): int(m.group(2), 16) for m in EMU_ADDR_RE.finditer(txt)
-                }
+                txt = _read_ascii_or_error(fpath, "i2c", f"emu/ics/{emu_file}", report)
+                emu_cache[emu_file] = (
+                    {m.group(1): int(m.group(2), 16) for m in EMU_ADDR_RE.finditer(txt)}
+                    if txt is not None
+                    else {}
+                )
         emu_addrs = emu_cache[emu_file]
         if emu_const not in emu_addrs:
             report.findings.append(
@@ -187,7 +205,9 @@ def _check_isolator_and_proxy_rules(
     i2c_path = root / "src" / "board" / "i2c.zig"
     if not i2c_path.is_file():
         return
-    i2c_text = i2c_path.read_text(encoding="ascii")
+    i2c_text = _read_ascii_or_error(i2c_path, "pca9306", "src/board/i2c.zig", report)
+    if i2c_text is None:
+        return
 
     bq_proxy_ok = False
     for m in DEVICE_SPEC_RE.finditer(i2c_text):
@@ -231,17 +251,24 @@ def _check_isolator_and_proxy_rules(
         )
 
     bsp_path = root / "src" / "board" / "bsp_bindings.zig"
-    if bsp_path.is_file():
-        bsp_txt = bsp_path.read_text(encoding="ascii")
-        for token in ("ProxyRequired", "IsolatorDisabled", "Tps25751ProxyI2cBus"):
-            if token not in bsp_txt:
-                report.findings.append(
-                    ParityFinding(
-                        "pca9306",
-                        "error",
-                        f"src/board/bsp_bindings.zig missing required guard {token}",
+    if not bsp_path.is_file():
+        report.findings.append(
+            ParityFinding("pca9306", "error", "missing src/board/bsp_bindings.zig")
+        )
+    else:
+        bsp_txt = _read_ascii_or_error(
+            bsp_path, "pca9306", "src/board/bsp_bindings.zig", report
+        )
+        if bsp_txt is not None:
+            for token in ("ProxyRequired", "IsolatorDisabled", "Tps25751ProxyI2cBus"):
+                if token not in bsp_txt:
+                    report.findings.append(
+                        ParityFinding(
+                            "pca9306",
+                            "error",
+                            f"src/board/bsp_bindings.zig missing required guard {token}",
+                        )
                     )
-                )
 
     pca_emu = root / "emu" / "ics" / "pca9306.zig"
     if not pca_emu.is_file():
@@ -255,9 +282,14 @@ def _check_vbtbkr_partition(
 ) -> None:
     bi_path = root / "src" / "board" / "board_init.zig"
     if not bi_path.is_file():
+        report.findings.append(
+            ParityFinding("vbtbkr", "error", "missing src/board/board_init.zig")
+        )
+        return
+    bi_txt = _read_ascii_or_error(bi_path, "vbtbkr", "src/board/board_init.zig", report)
+    if bi_txt is None:
         return
     report.vbtbkr_checked = True
-    bi_txt = bi_path.read_text(encoding="ascii")
 
     if "pub const off_vbtbkr0: usize = 0xD00;" not in bi_txt:
         report.findings.append(
@@ -278,8 +310,19 @@ def _check_vbtbkr_partition(
 
     if fw_root is not None:
         bh_path = fw_root / "libs" / "fw_drv_rtc" / "src" / "backup_health.zig"
-        if bh_path.is_file():
-            bh_txt = bh_path.read_text(encoding="ascii")
+        if not bh_path.is_file():
+            report.findings.append(
+                ParityFinding(
+                    "vbtbkr",
+                    "error",
+                    "fw-root missing libs/fw_drv_rtc/src/backup_health.zig",
+                )
+            )
+            return
+        bh_txt = _read_ascii_or_error(
+            bh_path, "vbtbkr", "fw_drv_rtc/backup_health.zig", report
+        )
+        if bh_txt is not None:
             m_a = re.search(
                 r"slot_a_byte_off\s*:\s*usize\s*=\s*rtc\.regs\.off_vbtbkr0\s*\+\s*(\d+)",
                 bh_txt,
@@ -321,7 +364,9 @@ def _check_pin_parity(
         report.findings.append(ParityFinding("pins", "error", "missing emu/board.zig"))
         return
 
-    emu_txt = emu_board.read_text(encoding="ascii")
+    emu_txt = _read_ascii_or_error(emu_board, "pins", "emu/board.zig", report)
+    if emu_txt is None:
+        return
     for m in EMU_PIN_RE.finditer(emu_txt):
         sig = m.group(1).upper()
         emu_pp = (int(m.group(2)), int(m.group(3)))
@@ -387,7 +432,10 @@ def run_parity_check(root: Path, fw_root: Path | None = None) -> ParityReport:
         )
         pinmux_map: dict[str, tuple[int, int]] = {}
     else:
-        pinmux_map = _parse_pinmux(pinmux_path.read_text(encoding="ascii"))
+        pm_txt = _read_ascii_or_error(
+            pinmux_path, "pins", "src/board/pinmux.zig", report
+        )
+        pinmux_map = _parse_pinmux(pm_txt) if pm_txt is not None else {}
 
     _check_i2c_parity(root, report)
     _check_isolator_and_proxy_rules(root, pinmux_map, report)
@@ -492,6 +540,72 @@ def run_selftest() -> int:
         rep_vb = run_parity_check(t / "bad_vb", fw_vb)
         assert any(f.category == "vbtbkr" for f in rep_vb.errors)
 
+        # Missing required files (empty repo) report errors cleanly.
+        empty_root = t / "empty"
+        empty_root.mkdir()
+        rep_empty = run_parity_check(empty_root, t / "missing_fw")
+        cats_empty = {f.category for f in rep_empty.errors}
+        assert {"pins", "i2c", "vbtbkr"}.issubset(cats_empty)
+
+        # Missing BQ25798 proxy rule & invalid PCA9306 enable_signal caught.
+        bad_iso = t / "bad_iso"
+        fw_iso = _write_synthetic_repo(bad_iso)
+        (bad_iso / "src" / "board" / "i2c.zig").write_text(
+            (bad_iso / "src" / "board" / "i2c.zig")
+            .read_text(encoding="ascii")
+            .replace(".i2c_pd_local", ".i2c_pwr")
+            .replace('"CAM_PWR_EN"', '"UNKNOWN_EN_PIN"'),
+            encoding="ascii",
+        )
+        rep_iso = run_parity_check(bad_iso, fw_iso)
+        cats_iso = {f.category for f in rep_iso.errors}
+        assert "bq25798-proxy" in cats_iso and "pca9306" in cats_iso
+
+        # Missing bsp_bindings.zig guard token & missing pca9306.zig caught.
+        bad_bsp = t / "bad_bsp"
+        fw_bsp = _write_synthetic_repo(bad_bsp)
+        (bad_bsp / "src" / "board" / "bsp_bindings.zig").write_text(
+            "ProxyRequired\n", encoding="ascii"
+        )
+        (bad_bsp / "emu" / "ics" / "pca9306.zig").unlink()
+        rep_bsp = run_parity_check(bad_bsp, fw_bsp)
+        assert sum(1 for f in rep_bsp.errors if f.category == "pca9306") >= 3
+
+        # Docs SVG address and critical pin drift caught.
+        bad_docs = t / "bad_docs"
+        fw_docs = _write_synthetic_repo(bad_docs)
+        (bad_docs / "docs" / "power_tree.svg").write_text(
+            "<svg>POWER_KILL_N</svg>\n", encoding="ascii"
+        )
+        rep_docs = run_parity_check(bad_docs, fw_docs)
+        cats_docs = {f.category for f in rep_docs.errors}
+        assert "i2c-docs" in cats_docs and "pins-docs" in cats_docs
+
+        # Non-ASCII malformed i2c.zig reports clean error instead of traceback.
+        bad_enc = t / "bad_enc"
+        fw_enc = _write_synthetic_repo(bad_enc)
+        (bad_enc / "src" / "board" / "i2c.zig").write_bytes(
+            b"pub const x = 0; // \xff\n"
+        )
+        rep_enc = run_parity_check(bad_enc, fw_enc)
+        assert any(f.category == "i2c" for f in rep_enc.errors)
+
+        # Deterministic --json CLI output & exit codes (0 clean, 1 error).
+        j1, j2 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(j1):
+            rc1 = main(["--root", str(t / "ok"), "--fw-root", str(fw_ok), "--json"])
+        with contextlib.redirect_stdout(j2):
+            rc2 = main(["--root", str(t / "ok"), "--fw-root", str(fw_ok), "--json"])
+        assert rc1 == 0 and rc2 == 0 and j1.getvalue() == j2.getvalue()
+        assert json.loads(j1.getvalue())["error_count"] == 0
+
+        j_bad = io.StringIO()
+        with contextlib.redirect_stdout(j_bad):
+            rc_bad = main(
+                ["--root", str(t / "bad_i2c"), "--fw-root", str(fw_i2c), "--json"]
+            )
+        assert rc_bad == 1 and json.loads(j_bad.getvalue())["error_count"] >= 1
+
     print("check_driver_parity.py --selftest: ALL PASS")
     return 0
 
@@ -535,6 +649,8 @@ def main(argv: list[str] | None = None) -> int:
                     "findings": [asdict(f) for f in report.findings],
                 },
                 indent=2,
+                sort_keys=True,
+                ensure_ascii=True,
             )
         )
     else:
