@@ -22,16 +22,19 @@ pub const hal_mmio = @import("hal_mmio.zig");
 pub const startup = @import("startup.zig");
 pub const clock_tree_hw = @import("clock_tree_hw.zig");
 pub const sdram_ospi_init = @import("sdram_ospi_init.zig");
+pub const power_modes = @import("power_modes.zig");
+pub const dma_channels = @import("dma_channels.zig");
 pub const bringup = @import("bringup.zig");
 
 // Compile-time guarantee that every BSP table, IPC layout, partition contract,
-// and generated linker script is consistent whenever `src/board/root.zig` is imported.
+// generated linker script, and DMA channel assignment is consistent on import.
 comptime {
     @setEvalBranchQuota(250_000);
     validate.validateAll() catch |err| @compileError("ra8-ereader BSP invariant failed: " ++ @errorName(err));
     ipc_layout.validateAll() catch |err| @compileError("ra8-ereader IPC layout invariant failed: " ++ @errorName(err));
     linker_contract.validateAll() catch |err| @compileError("ra8-ereader linker contract invariant failed: " ++ @errorName(err));
     linker_scripts.validateAll() catch |err| @compileError("ra8-ereader linker script invariant failed: " ++ @errorName(err));
+    dma_channels.validateAll() catch |err| @compileError("ra8-ereader DMA channel invariant failed: " ++ @errorName(err));
 }
 
 test {
@@ -52,5 +55,7 @@ test {
     _ = startup;
     _ = clock_tree_hw;
     _ = sdram_ospi_init;
+    _ = power_modes;
+    _ = dma_channels;
     _ = bringup;
 }

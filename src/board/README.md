@@ -64,6 +64,12 @@ from `bsikar/ra8-hardware`:
 - `sdram_ospi_init.zig` -- 64 MiB 16-bit `IS42S16320F-6BLI` SDRAMC init +
   walking-ones/address-alias self-test and `IS25LX512M-JHLE` OSPI0 CS1 JEDEC
   ID probe + XIP bringup.
+- `power_modes.zig` -- RA8P1 Sleep, Software Standby, and Deep Software
+  Standby transitions with `WUPEN0/1` and `DPSIER0..5`/`DPSWCR` wake routing
+  matching `fw_os.PowerPolicy`, SDRAM self-refresh, and `MSTPCRA..E` save/restore.
+- `dma_channels.zig` -- Static zero-conflict DMAC0 (8 channels) and DTC0
+  (11 vector slots) assignment table for EPD, SSI1 audio, OSPI0, SDHI0/1,
+  Camera, SPI, I2C, UART, and GPT10 with `comptime validateAll()`.
 - `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
   with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero
