@@ -11,7 +11,7 @@ const fw_drv_sensors = @import("fw_drv_sensors");
 const fw_drv_audio = @import("fw_drv_audio");
 
 const board = @import("board.zig");
-const e2e = @import("e2e_boot_test.zig");
+const e2e = @import("e2e_boot.zig");
 const mcp_main = @import("mcp_main.zig");
 const pins = board.pins;
 

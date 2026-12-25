@@ -130,7 +130,7 @@ pub fn build(b: *std.Build) void {
         });
         const e2e_specs = [_]struct { path: []const u8, imports: []const std.Build.Module.Import }{
             .{
-                .path = "tests/security_ota_e2e_test.zig",
+                .path = "tests/security_ota_e2e.zig",
                 .imports = &.{
                     .{ .name = "fw_os_security", .module = fw_os_security_mod.? },
                     .{ .name = "fw_os_sync", .module = fw_os_sync_mod.? },
@@ -138,7 +138,7 @@ pub fn build(b: *std.Build) void {
                 },
             },
             .{
-                .path = "tests/library_stress_test.zig",
+                .path = "tests/library_stress.zig",
                 .imports = &.{
                     .{ .name = "reader", .module = reader_mod },
                     .{ .name = "fw_drv_display", .module = fw_drv_display_mod.? },
@@ -147,7 +147,7 @@ pub fn build(b: *std.Build) void {
                 },
             },
             .{
-                .path = "tests/ui_shell_e2e_test.zig",
+                .path = "tests/ui_shell_e2e.zig",
                 .imports = &.{
                     .{ .name = "fw_os", .module = fw_os_mod.? },
                     .{ .name = "fw_drv_display", .module = fw_drv_display_mod.? },
@@ -155,7 +155,7 @@ pub fn build(b: *std.Build) void {
                 },
             },
             .{
-                .path = "tests/media_dsp_e2e_test.zig",
+                .path = "tests/media_dsp_e2e.zig",
                 .imports = &.{
                     .{ .name = "fw_drv_audio", .module = fw_drv_audio_mod.? },
                     .{ .name = "fw_drv_camera", .module = fw_drv_camera_mod.? },
@@ -163,7 +163,7 @@ pub fn build(b: *std.Build) void {
                 },
             },
             .{
-                .path = "tests/comms_opds_e2e_test.zig",
+                .path = "tests/comms_opds_e2e.zig",
                 .imports = &.{
                     .{ .name = "fw_drv_comms", .module = fw_drv_comms_mod.? },
                     .{ .name = "fw_os_sync", .module = fw_os_sync_mod.? },
@@ -171,7 +171,7 @@ pub fn build(b: *std.Build) void {
                 },
             },
             .{
-                .path = "tests/dual_core_ipc_e2e_test.zig",
+                .path = "tests/dual_core_ipc_e2e.zig",
                 .imports = &.{
                     .{ .name = "board", .module = board_e2e_mod },
                     .{ .name = "fw_drv_power", .module = fw_drv_power_mod.? },
@@ -181,7 +181,7 @@ pub fn build(b: *std.Build) void {
                 },
             },
             .{
-                .path = "tests/power_thermal_e2e_test.zig",
+                .path = "tests/power_thermal_e2e.zig",
                 .imports = &.{
                     .{ .name = "board", .module = board_e2e_mod },
                     .{ .name = "fw_drv_power", .module = fw_drv_power_mod.? },

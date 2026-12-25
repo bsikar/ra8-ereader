@@ -6,6 +6,7 @@ Repository hygiene gate for `bsikar/ra8-ereader`:
 - `<= 1000` production lines for `.zig` (lines before first top-level `test`)
   and `<= 1000` total lines for `.py` scripts
 - Zero `pub ` declarations after the first top-level `test` block in `.zig`
+- Zero Go-style `*_test.zig` filenames (keep unit tests inline and drop `_test` from standalone suites)
 - 100% 7-bit ASCII across text/source/docs files
 - Zero test-section divider banners
 - Zero PII / RFC1918 / CGNAT IPv4 addresses or private-key markers
@@ -169,6 +170,15 @@ def check_file(root: Path, path: Path) -> list[Violation]:
 
     suffix = path.suffix.lower()
     if suffix == ".zig":
+        if path.name.endswith("_test.zig"):
+            violations.append(
+                Violation(
+                    path=rel,
+                    rule="no-test-suffix",
+                    detail="Go-style *_test.zig filename is forbidden; inline unit tests or drop _test suffix",
+                    line=1,
+                )
+            )
         first_test_line: int | None = None
         for line_no, line in enumerate(lines, 1):
             if first_test_line is None and TEST_START_RE.match(line):
@@ -362,6 +372,12 @@ def run_selftest() -> int:
         assert rc_bad == 1
         assert json.loads(buf_bad.getvalue())["violation_count"] == 1
         bad_cli.unlink()
+
+        # 14. Go-style *_test.zig filename rejected.
+        bad_suffix = root / "src" / "legacy_test.zig"
+        bad_suffix.write_text('test "ok" {}\n', encoding="ascii")
+        assert any(v.rule == "no-test-suffix" for v in check_file(root, bad_suffix))
+        bad_suffix.unlink()
 
     print("check_ereader_hygiene.py --selftest: ALL PASS")
     return 0

@@ -6,7 +6,7 @@
 [![EIL: ra8-emulator](https://img.shields.io/badge/EIL-ra8--emulator-blueviolet)](https://github.com/bsikar/ra8-emulator)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Pure-Zig dual-core product firmware, RA8P1 board BSP, first-party `fw_os` apps, and `ra8-emulator` virtual board plugin for the RA8P1 E-Reader and portable/desktop audiophile DAP. Built on all 12 reusable platform libraries from [ra8-firmware](https://github.com/bsikar/ra8-firmware) and emulated end-to-end via [ra8-emulator](https://github.com/bsikar/ra8-emulator).
+Pure-Zig dual-core product firmware, RA8P1 board BSP, first-party `fw_os` apps, and virtual board plugin for the RA8P1 E-Reader and portable/desktop audiophile DAP ([bsikar/ra8-ereader](https://github.com/bsikar/ra8-ereader)). Built on all 12 reusable platform libraries from [bsikar/ra8-firmware](https://github.com/bsikar/ra8-firmware), shared contracts from [bsikar/ra8-target-model](https://github.com/bsikar/ra8-target-model) and [bsikar/fw-rpc](https://github.com/bsikar/fw-rpc), emulated end-to-end via [bsikar/ra8-emulator](https://github.com/bsikar/ra8-emulator) and [bsikar/zig-mcp](https://github.com/bsikar/zig-mcp), and verified with [bsikar/ra8-ci](https://github.com/bsikar/ra8-ci).
 
 ## Architecture
 
