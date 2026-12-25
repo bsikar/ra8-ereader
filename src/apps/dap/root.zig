@@ -12,6 +12,7 @@ pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
 pub const media_wiring = @import("media_wiring.zig");
 pub const interaction = @import("interaction.zig");
+pub const workflow = @import("workflow.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -23,6 +24,11 @@ pub const UiShell = media_wiring.UiShell;
 pub const TouchController = interaction.TouchController;
 pub const AudioDriverPhase2Bridge = interaction.AudioDriverPhase2Bridge;
 pub const HardwareDspControls = interaction.HardwareDspControls;
+pub const DapHardwareWorkflow = workflow.DapHardwareWorkflow;
+pub const AudioPostSummary = workflow.AudioPostSummary;
+pub const CalibrationView = workflow.CalibrationView;
+pub const ProtectionStatusView = workflow.ProtectionStatusView;
+pub const Uac2SessionState = workflow.Uac2SessionState;
 
 pub const DapApp = app.DapApp;
 pub const Screen = app.Screen;

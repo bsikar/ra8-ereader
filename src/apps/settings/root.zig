@@ -12,6 +12,7 @@ pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
 pub const ui_wiring = @import("ui_wiring.zig");
 pub const interaction = @import("interaction.zig");
+pub const workflow = @import("workflow.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -24,6 +25,10 @@ pub const PowerBudgetView = interaction.PowerBudgetView;
 pub const PowerBudgetBridge = interaction.PowerBudgetBridge;
 pub const DisplayDiagnosticsView = interaction.DisplayDiagnosticsView;
 pub const DisplayDiagnosticsBridge = interaction.DisplayDiagnosticsBridge;
+pub const SettingsHardwareWorkflow = workflow.SettingsHardwareWorkflow;
+pub const OtaBootSummary = workflow.OtaBootSummary;
+pub const AudioDiagnosticsView = workflow.AudioDiagnosticsView;
+pub const SdCardHealthView = workflow.SdCardHealthView;
 
 pub const SettingsApp = app.SettingsApp;
 pub const Section = app.Section;

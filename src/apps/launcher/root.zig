@@ -12,6 +12,7 @@ pub const render = @import("render.zig");
 pub const drivers = @import("drivers.zig");
 pub const ui_wiring = @import("ui_wiring.zig");
 pub const interaction = @import("interaction.zig");
+pub const workflow = @import("workflow.zig");
 
 pub const Adapter = os_adapter.Adapter;
 pub const Renderer = render.Renderer;
@@ -22,6 +23,10 @@ pub const TouchController = interaction.TouchController;
 pub const HallCoverController = interaction.HallCoverController;
 pub const OrientationController = interaction.OrientationController;
 pub const ScreenAngle = interaction.ScreenAngle;
+pub const LauncherSystemWorkflow = workflow.LauncherSystemWorkflow;
+pub const SafeModeBanner = workflow.SafeModeBanner;
+pub const WakePlanView = workflow.WakePlanView;
+pub const SensorDispatchSummary = workflow.SensorDispatchSummary;
 
 pub const LauncherApp = app.LauncherApp;
 pub const Action = app.Action;
