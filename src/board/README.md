@@ -55,6 +55,15 @@ from `bsikar/ra8-hardware`:
   `MmioBus` with volatile `HardwareMmio` for M85/M33) covering RIIC0/1/2,
   SCI5/SCI0, OSPI0 CS1, Port 9 `PCNTR3` atomic EPD strobe, GPT10 frontlight
   PWM, AGT0 timer, and Armv8-M PMSAv8 MPU loader.
+- `startup.zig` -- Freestanding Cortex-M85 and Cortex-M33 exception vector
+  table, `.data`/`.bss` init, `SCB.VTOR`, FPU `CPACR`, `MSPLIM` stack guard,
+  and CRC-32 `NOINIT_CRASHLOG` (`0x220F_FF00`) fault capture.
+- `clock_tree_hw.zig` -- RA8P1 CGC bringup over `hal_mmio.MmioBus` (24 MHz
+  XTAL, `PLL1`, 32.768 kHz `SOMCR.SODRV=0b10` RTC, and muted `XU_CLK_SEL`
+  audio master clock switching).
+- `sdram_ospi_init.zig` -- 64 MiB 16-bit `IS42S16320F-6BLI` SDRAMC init +
+  walking-ones/address-alias self-test and `IS25LX512M-JHLE` OSPI0 CS1 JEDEC
+  ID probe + XIP bringup.
 - `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
   with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero

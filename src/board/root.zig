@@ -19,6 +19,9 @@ pub const ipc_layout = @import("ipc_layout.zig");
 pub const linker_contract = @import("linker_contract.zig");
 pub const linker_scripts = @import("linker_scripts.zig");
 pub const hal_mmio = @import("hal_mmio.zig");
+pub const startup = @import("startup.zig");
+pub const clock_tree_hw = @import("clock_tree_hw.zig");
+pub const sdram_ospi_init = @import("sdram_ospi_init.zig");
 pub const bringup = @import("bringup.zig");
 
 // Compile-time guarantee that every BSP table, IPC layout, partition contract,
@@ -46,5 +49,8 @@ test {
     _ = linker_contract;
     _ = linker_scripts;
     _ = hal_mmio;
+    _ = startup;
+    _ = clock_tree_hw;
+    _ = sdram_ospi_init;
     _ = bringup;
 }
