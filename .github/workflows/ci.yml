@@ -95,7 +95,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: ra8-ereader
-          lfs: false
+          lfs: true
 
       - name: Checkout ra8-firmware (8-domain libs + tools/host_ar + ra8_verify + ra8_eil)
         uses: actions/checkout@v4
