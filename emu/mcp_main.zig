@@ -12,6 +12,7 @@ const ra8 = @import("ra8");
 pub const board = @import("board.zig");
 pub const epd_panel = board.epd_panel;
 pub const ics = board.ics;
+pub const scenarios = @import("scenarios.zig");
 
 pub const board_part_name = board.part_name;
 

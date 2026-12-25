@@ -1,17 +1,18 @@
 //! Custom `ereader` board definition (`ra8.board.CustomPart`) for
 //! `bsikar/ra8-ereader`.
 //!
-//! Layers the Rev 1 hardware topology on top of the `ra8p1` base MCU:
+//! Layers the full Rev 1.1 hardware topology on top of the `ra8p1` base MCU:
 //! - 1072x1448 16-gray Carta 1300 (`ED060KHE`) virtual EPD panel + dual
-//!   cool/warm (`2x TPS61165`) frontlight state.
+//!   cool/warm (`2x TPS61165`) frontlight driver model.
 //! - Parade `TT21100` (`0x24`) multi-touch controller hook (`TP_INT_N`).
-//! - Virtual I2C/UART/GPIO IC suite: `TPS651851` (`0x68`), `ES9039Q2M`
-//!   (`0x48`), `TLV320ADC5120` (`0x4E`), `BQ25798` (`0x6B` behind `TPS25751S`
-//!   `0x20` `I2Cr`/`I2Cw` proxy), `MAX17261` (`0x36`), `TPS25751S`
-//!   (`0x20`/`0x21`), `TMP1075` (`0x49`), `FSC-BT1058` (`SCI5`), Omron
-//!   `K404`/`K405` + Portable/Desktop amp relay safety monitor, `OV5640`
-//!   (`0x3C`) + Rev 1.1 `IMX708` (`0x1A`) / `DW9807` (`0x0C`) / `TPS61052`
-//!   (`0x33`) camera stubs.
+//! - Virtual IC suite: `TPS651851` (`0x68`), `ES9039Q2M` (`0x48`),
+//!   `TLV320ADC5120` (`0x4E`), `BQ25798` (`0x6B` behind `TPS25751S` `0x20`
+//!   `I2Cr`/`I2Cw` proxy), `MAX17261` (`0x36`), `TPS25751S` (`0x20`/`0x21`),
+//!   `TMP1075` (`0x49`), `FSC-BT1058` (`SCI5`), Omron `K404`/`K405` +
+//!   Portable/Desktop amp relay safety monitor, `PCA9306` (`U328`) camera I2C
+//!   isolator, `OV5640` (`0x3C`) + Rev 1.1 `IMX708` (`0x1A`) / `DW9807`
+//!   (`0x0C`) / `TPS61052` (`0x33`), `ESP32-C6` Wi-Fi bridge, `LTC2954`
+//!   pushbutton controller, and virtual microSD (`VirtualSdCard`).
 const std = @import("std");
 const ra8 = @import("ra8");
 
@@ -72,12 +73,23 @@ pub const pins = struct {
     pub const gauge_alert_n: Pin = .{ .port = 0, .pin = 5 }; // P005
     pub const chg_int_n: Pin = .{ .port = 0, .pin = 4 }; // P004
     pub const chg_stat: Pin = .{ .port = 4, .pin = 13 }; // P413
+
+    pub const cam_pwr_en: Pin = .{ .port = 4, .pin = 15 }; // P415
+    pub const power_kill_n: Pin = .{ .port = 2, .pin = 7 }; // P207
+    pub const power_button_n: Pin = .{ .port = 3, .pin = 3 }; // P303
+    pub const sd_pwr_en: Pin = .{ .port = 1, .pin = 6 }; // P106
+    pub const sd_io_req: Pin = .{ .port = 4, .pin = 14 }; // P414
+    pub const sd_cd_n: Pin = .{ .port = 4, .pin = 6 }; // P406
+    pub const sd_ready: Pin = .{ .port = 4, .pin = 7 }; // P407
+    pub const wifi_pwr_en: Pin = .{ .port = 7, .pin = 7 }; // P707
+    pub const radio_reset_req_n: Pin = .{ .port = 7, .pin = 6 }; // P706
 };
 
 const Bridge = ics.i2c_bus.StreamBridge;
 
 pub const EreaderState = struct {
     epd: epd_panel.EpdPanel,
+    fl_drv: ics.tps61165.Tps61165Dual = .{},
     touch: ics.tt21100.Tt21100 = .{},
     pmic: ics.tps651851.Tps651851 = .{},
     dac: ics.es9039q2m.Es9039q2m = .{},
@@ -89,13 +101,16 @@ pub const EreaderState = struct {
     therm: ics.tmp1075.Tmp1075 = .{},
     bt: ics.fsc_bt1058.FscBt1058 = .{},
     amp: ics.amp_relay.AmpRelayMonitor = .{},
+    cam_iso: ics.pca9306.Pca9306 = .{ .name = "U328_CAM" },
     ov5640: ics.camera.Ov5640 = .{},
     imx708: ics.camera.Imx708 = .{},
     dw9807: ics.camera.Dw9807 = .{},
     flash: ics.camera.Tps61052 = .{},
+    wifi: ics.esp32_c6.Esp32C6 = .{},
+    pwr_ctl: ics.ltc2954.Ltc2954 = .{},
+    sd: ics.sdcard.VirtualSdCard = ics.sdcard.VirtualSdCard.initWithFixtures(),
 
     periph_5v_en: bool = true,
-    main_pwr_en: bool = true,
     in_gpio_sync: bool = false,
     now_ns: u64 = 0,
     gpio_ref: ?*gpio.Gpio = null,
@@ -114,6 +129,12 @@ pub const EreaderState = struct {
     br_dw9807: Bridge(ics.camera.Dw9807) = .{},
     br_flash: Bridge(ics.camera.Tps61052) = .{},
 
+    pub fn fromBoard(brd: *ra8.board.board.Board) ?*EreaderState {
+        const mounted = brd.custom_part orelse return null;
+        const inst = mounted.instance orelse return null;
+        return @ptrCast(@alignCast(inst));
+    }
+
     fn makeRiicDevice(comptime DevT: type, addr: u7, bridge: *Bridge(DevT), dev: *DevT) riic.bus.Device {
         bridge.bind(dev);
         return .{
@@ -126,7 +147,7 @@ pub const EreaderState = struct {
         };
     }
 
-    fn syncInputsToGpio(self: *EreaderState, g: *gpio.Gpio) void {
+    pub fn syncInputsToGpio(self: *EreaderState, g: *gpio.Gpio) void {
         const was_syncing = self.in_gpio_sync;
         self.in_gpio_sync = true;
         defer self.in_gpio_sync = was_syncing;
@@ -146,6 +167,9 @@ pub const EreaderState = struct {
         g.setInput(pins.gauge_alert_n.port, pins.gauge_alert_n.pin, self.gauge.alertNPin());
         g.setInput(pins.chg_int_n.port, pins.chg_int_n.pin, self.charger.intNPin());
         g.setInput(pins.chg_stat.port, pins.chg_stat.pin, self.charger.chgStatPin());
+        g.setInput(pins.power_button_n.port, pins.power_button_n.pin, self.pwr_ctl.int_n_pin);
+        g.setInput(pins.sd_cd_n.port, pins.sd_cd_n.pin, self.sd.cdNPin());
+        g.setInput(pins.sd_ready.port, pins.sd_ready.pin, self.sd.readyPin());
     }
 
     fn readPin(g: *const gpio.Gpio, p: Pin) bool {
@@ -153,6 +177,7 @@ pub const EreaderState = struct {
     }
 
     fn syncFromGpio(self: *EreaderState, g: *gpio.Gpio) void {
+        self.pwr_ctl.setKillPin(readPin(g, pins.power_kill_n));
         self.pmic.setPins(
             self.periph_5v_en,
             readPin(g, pins.epd_wakeup),
@@ -160,6 +185,15 @@ pub const EreaderState = struct {
             readPin(g, pins.epd_vcom_ctrl),
         );
         self.touch.setPowerPins(readPin(g, pins.tp_pwr_en), readPin(g, pins.tp_xres_n));
+
+        const cam_en = readPin(g, pins.cam_pwr_en);
+        self.cam_iso.setGate(cam_en, cam_en and self.periph_5v_en, self.now_ns);
+        self.ov5640.setPower(cam_en);
+        self.imx708.setPower(cam_en);
+        self.dw9807.setPower(cam_en);
+
+        self.sd.setControlPins(readPin(g, pins.sd_pwr_en), readPin(g, pins.sd_io_req));
+        self.wifi.setPowerPins(readPin(g, pins.wifi_pwr_en), readPin(g, pins.radio_reset_req_n));
 
         const dig_en = readPin(g, pins.audio_dig_en);
         const aux_en = readPin(g, pins.audio_aux_en);
@@ -175,7 +209,7 @@ pub const EreaderState = struct {
         );
 
         var next_amp = self.amp.pins;
-        next_amp.main_pwr_en = self.main_pwr_en;
+        next_amp.main_pwr_en = self.pwr_ctl.mainPwrEn();
         next_amp.audio_aux_en = aux_en;
         next_amp.audio_desk_en = readPin(g, pins.audio_desk_en);
         next_amp.audio_hp_rail_sel = if (readPin(g, pins.audio_hp_rail_sel)) .high_z_12v else .low_z_8v5;
@@ -210,14 +244,16 @@ pub const EreaderState = struct {
             .epd = panel,
             .gpio_ref = host.pins,
         };
-        // Wire private I2C_PD_LOCAL charger behind TPS25751 Port A I2Cr/I2Cw proxy.
         self.pd_a.attachLocalCharger(&self.charger);
+        self.ov5640.attachIsolator(&self.cam_iso);
+        self.imx708.attachIsolator(&self.cam_iso);
+        self.dw9807.attachIsolator(&self.cam_iso);
 
-        // Default power-up bringup defaults so direct I2C probes succeed cleanly until GPIO overrides.
-        self.pmic.setPins(true, true, false, false);
-        self.touch.setPowerPins(true, true);
-        self.dac.setPowerRails(true, true);
-        self.adc.setPower(true);
+        // Camera starts isolated (CAM_PWR_EN=0) matching Rev 1.1 hardware reset.
+        self.cam_iso.setGate(false, false, 0);
+        self.ov5640.setPower(false);
+        self.imx708.setPower(false);
+        self.dw9807.setPower(false);
 
         try host.attachI2c(.riic, makeRiicDevice(ics.tps651851.Tps651851, ics.tps651851.address, &self.br_pmic, &self.pmic));
         try host.attachI2c(.riic, makeRiicDevice(ics.es9039q2m.Es9039q2m, ics.es9039q2m.address, &self.br_dac, &self.dac));
@@ -254,6 +290,7 @@ pub const EreaderState = struct {
         const self: *EreaderState = @ptrCast(@alignCast(instance));
         self.now_ns = host.now_ns;
         self.gpio_ref = host.pins;
+        self.pwr_ctl.tick(host.now_ns);
         self.syncInputsToGpio(host.pins);
     }
 
@@ -292,9 +329,7 @@ pub const EreaderState = struct {
             .up, .cancel => false,
         };
         const ok = self.touch.injectTouch(point.id, point.x, point.y, point.pressure, active);
-        if (self.gpio_ref) |g| {
-            g.setInput(pins.tp_int_n.port, pins.tp_int_n.pin, self.touch.intNPin());
-        }
+        if (self.gpio_ref) |g| self.syncInputsToGpio(g);
         return ok;
     }
 
@@ -318,63 +353,69 @@ pub const EreaderState = struct {
         const self: *EreaderState = @ptrCast(@alignCast(instance));
         const pmic_t = self.pmic.telemetry();
         const dac_t = self.dac.telemetry();
-        const adc_t = self.adc.telemetry();
         const pd_t = self.pd_a.telemetry();
         const chg_t = self.charger.telemetry();
         const fg_t = self.gauge.telemetry();
         const th_t = self.therm.telemetry();
         const bt_t = self.bt.telemetry();
+        const fl_t = self.fl_drv.telemetry();
+        const wifi_t = self.wifi.telemetry();
+        const pwr_t = self.pwr_ctl.telemetry();
+        const sd_t = self.sd.telemetry();
         const amp_mode = self.amp.effectiveAmpMode();
 
         sink.emit(.{ .subsystem = "epd", .key = "refreshes", .value = .{ .uint = self.epd.refresh_count } });
         sink.emit(.{ .subsystem = "epd", .key = "vpos_mv", .value = .{ .milli = pmic_t.vpos_mv }, .unit = "mV" });
-        sink.emit(.{ .subsystem = "epd", .key = "vneg_mv", .value = .{ .milli = pmic_t.vneg_mv }, .unit = "mV" });
         sink.emit(.{ .subsystem = "epd", .key = "vcom_mv", .value = .{ .milli = pmic_t.vcom_mv }, .unit = "mV" });
         sink.emit(.{ .subsystem = "epd", .key = "pwrgood", .value = .{ .boolean = pmic_t.pwrgood } });
-        sink.emit(.{ .subsystem = "epd", .key = "fl_cool_permille", .value = .{ .uint = self.epd.frontlight.cool_permille }, .unit = "permille" });
-        sink.emit(.{ .subsystem = "epd", .key = "fl_warm_permille", .value = .{ .uint = self.epd.frontlight.warm_permille }, .unit = "permille" });
-        sink.emit(.{ .subsystem = "epd", .key = "fl_cct_k", .value = .{ .uint = self.epd.frontlight.cctKelvin() }, .unit = "K" });
+        sink.emit(.{ .subsystem = "frontlight", .key = "cool_permille", .value = .{ .uint = fl_t.cool_permille } });
+        sink.emit(.{ .subsystem = "frontlight", .key = "warm_permille", .value = .{ .uint = fl_t.warm_permille } });
+        sink.emit(.{ .subsystem = "frontlight", .key = "power_mw", .value = .{ .uint = fl_t.total_power_mw }, .unit = "mW" });
+        sink.emit(.{ .subsystem = "frontlight", .key = "cct_k", .value = .{ .uint = fl_t.cct_kelvin }, .unit = "K" });
         sink.emit(.{ .subsystem = "touch", .key = "active_contacts", .value = .{ .uint = self.touch.activeCount() } });
-        sink.emit(.{ .subsystem = "touch", .key = "total_events", .value = .{ .uint = self.touch.total_events } });
 
         sink.emit(.{ .subsystem = "dac", .key = "sample_rate_hz", .value = .{ .uint = dac_t.sample_rate_hz }, .unit = "Hz" });
-        sink.emit(.{ .subsystem = "dac", .key = "mclk_hz", .value = .{ .uint = dac_t.mclk_hz }, .unit = "Hz" });
         sink.emit(.{ .subsystem = "dac", .key = "volume_ch1_half_db", .value = .{ .int = dac_t.volume_ch1_half_db }, .unit = "0.5dB" });
         sink.emit(.{ .subsystem = "dac", .key = "muted", .value = .{ .boolean = dac_t.all_muted } });
         sink.emit(.{ .subsystem = "dac", .key = "filter", .value = .{ .text = dac_t.filter.label() } });
-        sink.emit(.{ .subsystem = "adc", .key = "awake", .value = .{ .boolean = adc_t.awake } });
-        sink.emit(.{ .subsystem = "adc", .key = "sample_rate_hz", .value = .{ .uint = adc_t.sample_rate_hz }, .unit = "Hz" });
 
         sink.emit(.{ .subsystem = "amp", .key = "mode", .value = .{ .text = amp_mode.label() } });
         sink.emit(.{ .subsystem = "amp", .key = "route", .value = .{ .text = self.amp.pins.audio_out_sel.label() } });
         sink.emit(.{ .subsystem = "amp", .key = "rail_mv", .value = .{ .milli = amp_mode.railMilliVolts() }, .unit = "mV" });
-        sink.emit(.{ .subsystem = "amp", .key = "relay_switches", .value = .{ .uint = self.amp.relay_switch_count } });
         sink.emit(.{ .subsystem = "amp", .key = "relays_safe", .value = .{ .boolean = self.amp.isSafe() } });
 
         sink.emit(.{ .subsystem = "pd", .key = "mode", .value = .{ .text = pd_t.power_mode.label() } });
         sink.emit(.{ .subsystem = "pd", .key = "contract_mv", .value = .{ .milli = pd_t.voltage_mv }, .unit = "mV" });
         sink.emit(.{ .subsystem = "pd", .key = "contract_ma", .value = .{ .milli = pd_t.current_ma }, .unit = "mA" });
         sink.emit(.{ .subsystem = "pd", .key = "pd_pwr_good", .value = .{ .boolean = pd_t.pd_pwr_good } });
-        sink.emit(.{ .subsystem = "pd", .key = "wet_port_fault", .value = .{ .boolean = pd_t.wet_port_fault } });
         sink.emit(.{ .subsystem = "pd", .key = "proxy_ops", .value = .{ .uint = pd_t.proxy_ops } });
 
         sink.emit(.{ .subsystem = "charger", .key = "phase", .value = .{ .text = chg_t.phase.label() } });
         sink.emit(.{ .subsystem = "charger", .key = "vbus_mv", .value = .{ .milli = chg_t.vbus_mv }, .unit = "mV" });
-        sink.emit(.{ .subsystem = "charger", .key = "vsys_mv", .value = .{ .milli = chg_t.vsys_mv }, .unit = "mV" });
         sink.emit(.{ .subsystem = "charger", .key = "ibat_ma", .value = .{ .milli = chg_t.ibat_ma }, .unit = "mA" });
 
         sink.emit(.{ .subsystem = "battery", .key = "soc_pct", .value = .{ .uint = fg_t.soc_pct }, .unit = "%" });
         sink.emit(.{ .subsystem = "battery", .key = "pack_mv", .value = .{ .milli = fg_t.pack_mv }, .unit = "mV" });
         sink.emit(.{ .subsystem = "battery", .key = "current_ma", .value = .{ .milli = fg_t.current_ma }, .unit = "mA" });
-        sink.emit(.{ .subsystem = "battery", .key = "j201_overcurrent", .value = .{ .boolean = fg_t.j201_overcurrent } });
 
         sink.emit(.{ .subsystem = "thermal", .key = "audio_temp_mc", .value = .{ .milli = th_t.temp_mc }, .unit = "mC" });
         sink.emit(.{ .subsystem = "thermal", .key = "alert_active", .value = .{ .boolean = th_t.alert_active } });
 
         sink.emit(.{ .subsystem = "bt", .key = "ready", .value = .{ .boolean = bt_t.ready } });
-        sink.emit(.{ .subsystem = "bt", .key = "sample_rate_hz", .value = .{ .uint = bt_t.sample_rate_hz }, .unit = "Hz" });
-        sink.emit(.{ .subsystem = "camera", .key = "ov5640_streaming", .value = .{ .boolean = self.ov5640.isStreaming() } });
-        sink.emit(.{ .subsystem = "camera", .key = "imx708_streaming", .value = .{ .boolean = self.imx708.streaming } });
+        sink.emit(.{ .subsystem = "camera", .key = "u328_pass", .value = .{ .boolean = self.cam_iso.isPassThrough() } });
+        sink.emit(.{ .subsystem = "camera", .key = "dw9807_pos", .value = .{ .uint = self.dw9807.vcm_position } });
+        sink.emit(.{ .subsystem = "camera", .key = "af_sharpness", .value = .{ .uint = self.imx708.afSharpnessScore(self.dw9807.vcm_position) } });
+
+        sink.emit(.{ .subsystem = "wifi", .key = "state", .value = .{ .text = wifi_t.state.label() } });
+        sink.emit(.{ .subsystem = "wifi", .key = "rssi_dbm", .value = .{ .int = wifi_t.rssi_dbm }, .unit = "dBm" });
+        sink.emit(.{ .subsystem = "wifi", .key = "tls_active", .value = .{ .boolean = wifi_t.tls_active } });
+
+        sink.emit(.{ .subsystem = "power_ctl", .key = "state", .value = .{ .text = pwr_t.state.label() } });
+        sink.emit(.{ .subsystem = "power_ctl", .key = "main_pwr_en", .value = .{ .boolean = pwr_t.main_pwr_en } });
+
+        sink.emit(.{ .subsystem = "sdcard", .key = "present", .value = .{ .boolean = sd_t.card_present } });
+        sink.emit(.{ .subsystem = "sdcard", .key = "ready", .value = .{ .boolean = sd_t.sd_ready } });
+        sink.emit(.{ .subsystem = "sdcard", .key = "fixtures", .value = .{ .uint = sd_t.fixture_count } });
     }
 
     fn collectFaults(instance: *anyopaque, sink: *cp.FaultSink) void {
@@ -407,6 +448,33 @@ pub const EreaderState = struct {
                 .timestamp_ns = self.now_ns,
             });
         }
+        if (self.fl_drv.power_cap_fault) {
+            sink.report(.{
+                .code = "FL_POWER_CAP_EXCEEDED",
+                .subsystem = "frontlight",
+                .severity = .warning,
+                .message = "TPS61165 dual frontlight exceeded combined 650 mW power cap",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.fl_drv.flicker_freq_fault) {
+            sink.report(.{
+                .code = "FL_PWM_FLICKER_FREQ",
+                .subsystem = "frontlight",
+                .severity = .warning,
+                .message = "TPS61165 frontlight PWM frequency outside 5..100 kHz safe window",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.cam_iso.hasViolation()) {
+            sink.report(.{
+                .code = "CAM_I2C_ISOLATION_VIOLATION",
+                .subsystem = "camera",
+                .severity = .critical,
+                .message = "Camera I2C target accessed while U328 PCA9306 isolator / CAM_PWR_EN was off",
+                .timestamp_ns = self.now_ns,
+            });
+        }
         if (self.bt.seq_violation_count > 0) {
             sink.report(.{
                 .code = "BT_SYS_CTRL_SEQ_FAULT",
@@ -434,6 +502,33 @@ pub const EreaderState = struct {
                 .timestamp_ns = self.now_ns,
             });
         }
+        if (self.pwr_ctl.isEmergencyLatched()) {
+            sink.report(.{
+                .code = "LTC2954_KILL_LATCHED",
+                .subsystem = "power_ctl",
+                .severity = .critical,
+                .message = "LTC2954 emergency KILL# shutdown latched (requires power cycle)",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.sd.unsafe_hot_eject_latched) {
+            sink.report(.{
+                .code = "SD_UNSAFE_HOT_EJECT",
+                .subsystem = "sdcard",
+                .severity = .critical,
+                .message = "microSD card ejected while SD_PWR_EN or SD_IO_REQ was active",
+                .timestamp_ns = self.now_ns,
+            });
+        }
+        if (self.wifi.last_fault != .none) {
+            sink.report(.{
+                .code = self.wifi.last_fault.code(),
+                .subsystem = "wifi",
+                .severity = .warning,
+                .message = "ESP32-C6 Wi-Fi fault injected or unexpected disconnect occurred",
+                .timestamp_ns = self.now_ns,
+            });
+        }
     }
 
     fn control(instance: *anyopaque, cmd: []const u8, arg: []const u8, out_buf: []u8) anyerror![]const u8 {
@@ -442,11 +537,7 @@ pub const EreaderState = struct {
             var it = std.mem.splitScalar(u8, arg, ',');
             const mv = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const ma = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
-            if (mv == 0 or ma == 0) {
-                self.pd_a.disconnect();
-            } else {
-                self.pd_a.setPdContract(mv, ma);
-            }
+            if (mv == 0 or ma == 0) self.pd_a.disconnect() else self.pd_a.setPdContract(mv, ma);
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "{s}:{d}mV/{d}mA", .{
                 self.pd_a.powerMode().label(),
@@ -483,11 +574,14 @@ pub const EreaderState = struct {
             var it = std.mem.splitScalar(u8, arg, ',');
             const cool = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const warm = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
+            const freq = if (it.next()) |fs| try std.fmt.parseInt(u32, fs, 10) else self.fl_drv.pwm_freq_hz;
             self.epd.frontlight.set(cool, warm);
-            return std.fmt.bufPrint(out_buf, "cool={d},warm={d},cct={d}K", .{
-                self.epd.frontlight.cool_permille,
-                self.epd.frontlight.warm_permille,
-                self.epd.frontlight.cctKelvin(),
+            self.fl_drv.setPwm(cool, warm, freq);
+            return std.fmt.bufPrint(out_buf, "cool={d},warm={d},mw={d},cct={d}K", .{
+                self.fl_drv.cool_permille,
+                self.fl_drv.warm_permille,
+                self.fl_drv.totalPowerMw(),
+                self.fl_drv.cctKelvin(),
             });
         }
         if (std.mem.eql(u8, cmd, "epd.fill")) {
@@ -511,11 +605,47 @@ pub const EreaderState = struct {
             self.amp.applyPins(next_amp, self.now_ns);
             return std.fmt.bufPrint(out_buf, "j35={d}mV,j44={d}mV", .{ m35, m44 });
         }
+        if (std.mem.eql(u8, cmd, "cam.af_target")) {
+            const code = try std.fmt.parseInt(u10, arg, 10);
+            self.imx708.setAfTargetCode(code);
+            return std.fmt.bufPrint(out_buf, "af_target={d}", .{code});
+        }
+        if (std.mem.eql(u8, cmd, "power.button_ms")) {
+            const dur_ms = try std.fmt.parseInt(u32, arg, 10);
+            const kind = self.pwr_ctl.injectPress(dur_ms);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "{s}:{s}", .{ @tagName(kind), self.pwr_ctl.state.label() });
+        }
+        if (std.mem.eql(u8, cmd, "power.cycle")) {
+            self.pwr_ctl.powerCycle(self.now_ns);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "{s}", .{self.pwr_ctl.state.label()});
+        }
+        if (std.mem.eql(u8, cmd, "sd.present")) {
+            const present = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            self.sd.setCardPresent(present);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "present={},unsafe={d}", .{ present, self.sd.unsafe_hot_eject_count });
+        }
+        if (std.mem.eql(u8, cmd, "wifi.fault")) {
+            if (std.mem.eql(u8, arg, "timeout")) {
+                self.wifi.setFaultKnobs(true, false);
+            } else if (std.mem.eql(u8, arg, "drop")) {
+                self.wifi.triggerUnexpectedDisconnect();
+            } else if (std.mem.eql(u8, arg, "clear")) {
+                self.wifi.clearFault();
+            } else return error.InvalidArg;
+            return std.fmt.bufPrint(out_buf, "wifi={s}", .{self.wifi.state.label()});
+        }
         if (std.mem.eql(u8, cmd, "faults.clear")) {
             self.amp.clearFaults();
             self.epd.hv_not_ready_faults = 0;
             self.pmic.seq_fault_count = 0;
             self.bt.seq_violation_count = 0;
+            self.fl_drv.clearFaults();
+            self.cam_iso.clearFaults();
+            self.sd.clearFaults();
+            self.wifi.clearFault();
             return std.fmt.bufPrint(out_buf, "cleared", .{});
         }
         return error.UnknownCommand;
@@ -564,11 +694,11 @@ pub fn register(reg: *BoardRegistry) !void {
     try reg.register(&part_spec);
 }
 
-fn driveGpioOutput(g: *gpio.Gpio, p: Pin, high: bool) void {
+pub fn driveGpioOutput(g: *gpio.Gpio, p: Pin, high: bool) void {
     const bit: u32 = @as(u32, 1) << p.pin;
     const addr = gpio.regAddress(p.port, gpio.pcntr1);
     const cur = g.readReg(addr, 4);
-    var next = cur | bit; // set PDR=1 (output)
+    var next = cur | bit;
     if (high) {
         next |= (bit << 16);
     } else {
@@ -577,342 +707,12 @@ fn driveGpioOutput(g: *gpio.Gpio, p: Pin, high: bool) void {
     g.applyWrite(addr, 4, next);
 }
 
-fn buildMinimalArmElf() [256]u8 {
-    var buf: [256]u8 = @splat(0);
-    @memcpy(buf[0..4], "\x7fELF");
-    buf[4] = 1;
-    buf[5] = 1;
-    buf[6] = 1;
-    std.mem.writeInt(u16, buf[16..18], 2, .little);
-    std.mem.writeInt(u16, buf[18..20], 40, .little);
-    std.mem.writeInt(u32, buf[20..24], 1, .little);
-    std.mem.writeInt(u32, buf[24..28], 0x0200_0041, .little);
-    std.mem.writeInt(u32, buf[28..32], 52, .little);
-    std.mem.writeInt(u16, buf[40..42], 52, .little);
-    std.mem.writeInt(u16, buf[42..44], 32, .little);
-    std.mem.writeInt(u16, buf[44..46], 1, .little);
-    std.mem.writeInt(u32, buf[52..56], 1, .little);
-    std.mem.writeInt(u32, buf[56..60], 0x80, .little);
-    std.mem.writeInt(u32, buf[60..64], 0x0200_0000, .little);
-    std.mem.writeInt(u32, buf[64..68], 0x0200_0000, .little);
-    std.mem.writeInt(u32, buf[68..72], 0x80, .little);
-    std.mem.writeInt(u32, buf[72..76], 0x80, .little);
-    std.mem.writeInt(u32, buf[76..80], 5, .little);
-    std.mem.writeInt(u32, buf[0x80..0x84], 0x2201_0000, .little);
-    std.mem.writeInt(u32, buf[0x84..0x88], 0x0200_0041, .little);
-    std.mem.writeInt(u16, buf[0xC0..0xC2], 0xE7FE, .little);
-    return buf;
-}
-
-test "ereader registers in BoardRegistry, mounts on ra8p1, and exposes all virtual ICs on RIIC/SCI5" {
+test "ereader part spec registers cleanly under canonical name and aliases" {
     var reg = BoardRegistry.init();
     try register(&reg);
+    try std.testing.expectEqual(@as(usize, 1), reg.count());
     try std.testing.expect(reg.contains("ereader"));
     try std.testing.expect(reg.contains("ereader-rev1"));
+    try std.testing.expect(reg.contains("ra8-ereader"));
     try std.testing.expectEqualStrings("ra8p1", reg.find("ereader").?.base_mcu);
-
-    const elf = buildMinimalArmElf();
-    var opened = try ra8.session.openWithRegistry(
-        std.testing.allocator,
-        std.testing.io,
-        .{ .elf_bytes = &elf },
-        &reg,
-        "ereader",
-    );
-    defer opened.deinit();
-
-    const brd = opened.board();
-    // TPS651851 (0x68) is asleep until EPD_WAKEUP is driven HIGH, then answers REVID.
-    const pmic_dev = brd.wire.controller.devices.find(ics.tps651851.address).?;
-    driveGpioOutput(&brd.pins, pins.epd_wakeup, false);
-    try std.testing.expect(!pmic_dev.acks());
-    driveGpioOutput(&brd.pins, pins.epd_wakeup, true);
-    try std.testing.expect(pmic_dev.acks());
-    pmic_dev.write(ics.tps651851.reg.revid);
-    var rx: [4]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 1), pmic_dev.read(rx[0..1]));
-    try std.testing.expectEqual(ics.tps651851.default_rev_id, rx[0]);
-    pmic_dev.stop();
-
-    // ES9039Q2M (0x48) is isolated until AUDIO_DIG_EN & AUDIO_AUX_EN are HIGH.
-    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address).?;
-    try std.testing.expect(!dac_dev.acks());
-    driveGpioOutput(&brd.pins, pins.audio_dig_en, true);
-    driveGpioOutput(&brd.pins, pins.audio_aux_en, true);
-    try std.testing.expect(dac_dev.acks());
-    dac_dev.write(ics.es9039q2m.reg.chip_id);
-    try std.testing.expectEqual(@as(usize, 1), dac_dev.read(rx[0..1]));
-    try std.testing.expectEqual(ics.es9039q2m.default_chip_id, rx[0]);
-    dac_dev.stop();
-
-    // MAX17261 (0x36) answers DEV_NAME over RIIC (always-on 2S_PACK_AON).
-    const fg_dev = brd.wire.controller.devices.find(ics.max17261.address).?;
-    fg_dev.write(ics.max17261.reg.dev_name);
-    try std.testing.expectEqual(@as(usize, 2), fg_dev.read(rx[0..2]));
-    try std.testing.expectEqual(ics.max17261.default_dev_name, std.mem.readInt(u16, rx[0..2], .little));
-    fg_dev.stop();
-
-    // TPS25751S Port A (0x20) proxies BQ25798 (0x6B) PART_INFO over private I2C_PD_LOCAL via I2Cr 4CC.
-    const pd_dev = brd.wire.controller.devices.find(ics.tps25751s.port_a_address).?;
-    for ([_]u8{ ics.tps25751s.reg.data1, 3, ics.bq25798.address, ics.bq25798.reg.part_info, 1 }) |b| pd_dev.write(b);
-    pd_dev.stop();
-    for ([_]u8{ ics.tps25751s.reg.cmd1, 4, 'I', '2', 'C', 'r' }) |b| pd_dev.write(b);
-    pd_dev.stop();
-    pd_dev.write(ics.tps25751s.reg.data1);
-    _ = pd_dev.read(&rx);
-    pd_dev.stop();
-    try std.testing.expectEqual(@as(u8, 0x00), rx[1]);
-    try std.testing.expectEqual(ics.bq25798.default_part_info, rx[2]);
-
-    // OV5640 (0x3C) & IMX708 (0x1A) camera stubs answer on RIIC.
-    const ov_dev = brd.wire.controller.devices.find(ics.camera.ov5640_address).?;
-    ov_dev.write(0x30);
-    ov_dev.write(0x0A);
-    try std.testing.expectEqual(@as(usize, 2), ov_dev.read(rx[0..2]));
-    try std.testing.expectEqual(@as(u8, 0x56), rx[0]);
-    try std.testing.expectEqual(@as(u8, 0x40), rx[1]);
-    ov_dev.stop();
-
-    const imx_dev = brd.wire.controller.devices.find(ics.camera.imx708_address).?;
-    imx_dev.write(0x00);
-    imx_dev.write(0x16);
-    try std.testing.expectEqual(@as(usize, 2), imx_dev.read(rx[0..2]));
-    try std.testing.expectEqual(@as(u8, 0x07), rx[0]);
-    try std.testing.expectEqual(@as(u8, 0x08), rx[1]);
-    imx_dev.stop();
-
-    // FSC-BT1058 UART AT stub answers on SCI5 once BT_PWR_EN / BT_RESET_N / BT_SYS_CTRL are high.
-    driveGpioOutput(&brd.pins, pins.bt_pwr_en, true);
-    driveGpioOutput(&brd.pins, pins.bt_reset_n, true);
-    driveGpioOutput(&brd.pins, pins.bt_sys_ctrl, true);
-    const bt_uart = brd.serial.channels[ics.fsc_bt1058.sci_channel].device.?;
-    try std.testing.expectEqual(@as(usize, 0), bt_uart.feed('A').len);
-    try std.testing.expectEqual(@as(usize, 0), bt_uart.feed('T').len);
-    const bt_reply = bt_uart.feed('\r');
-    try std.testing.expect(std.mem.indexOf(u8, bt_reply, "OK") != null);
-}
-
-test "ereader drives 1072x1448 EPD panel, dual frontlight, and TT21100 multi-touch" {
-    var reg = BoardRegistry.init();
-    try register(&reg);
-    const elf = buildMinimalArmElf();
-    var opened = try ra8.session.openWithRegistry(
-        std.testing.allocator,
-        std.testing.io,
-        .{ .elf_bytes = &elf },
-        &reg,
-        "ereader",
-    );
-    defer opened.deinit();
-
-    const brd = opened.board();
-    const mounted = &brd.custom_part.?;
-    var ctl: [64]u8 = undefined;
-
-    // Power up TPS651851 HV rails & VCOM via GPIO pins
-    driveGpioOutput(&brd.pins, pins.epd_wakeup, true);
-    driveGpioOutput(&brd.pins, pins.epd_pwrup, true);
-    driveGpioOutput(&brd.pins, pins.epd_vcom_ctrl, true);
-    try std.testing.expect(brd.pins.pinLevel(pins.epd_pwrgood.port, pins.epd_pwrgood.pin));
-
-    // Stage gray level 6 and commit a GC16 refresh across 1072x1448 panel
-    _ = try mounted.control("epd.fill", "6", &ctl);
-    const refresh_res = try mounted.control("epd.refresh", "gc16", &ctl);
-    try std.testing.expectEqualStrings("ok=true,refreshes=1", refresh_res);
-
-    // Adjust cool/warm frontlight and verify DisplaySnapshot + visible framebuffer copy
-    _ = try mounted.control("frontlight.set", "700,300", &ctl);
-    const snap = mounted.displaySnapshot().?;
-    try std.testing.expectEqual(@as(u16, 1072), snap.width);
-    try std.testing.expectEqual(@as(u16, 1448), snap.height);
-    try std.testing.expectEqual(@as(u16, 16), snap.gray_levels);
-    try std.testing.expectEqual(@as(u32, 1), snap.refreshes);
-    try std.testing.expect(snap.frontlight.enabled);
-    try std.testing.expectEqual(@as(u16, 700), snap.frontlight.cool_level);
-    try std.testing.expectEqual(@as(u16, 300), snap.frontlight.warm_level);
-
-    var frame_head: [16]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 16), mounted.copyDisplayFrame(&frame_head));
-    try std.testing.expectEqual(@as(u8, 0x66), frame_head[0]);
-
-    // Inject multi-touch on TT21100 and confirm TP_INT_N asserts low
-    driveGpioOutput(&brd.pins, pins.tp_pwr_en, true);
-    driveGpioOutput(&brd.pins, pins.tp_xres_n, true);
-    try std.testing.expect(mounted.injectTouch(.{ .id = 0, .action = .down, .x = 400, .y = 800, .pressure = 220 }));
-    try std.testing.expect(!brd.pins.pinLevel(pins.tp_int_n.port, pins.tp_int_n.pin));
-}
-
-test "ereader permits safe relay switching and catches unsafe hot-switch + HV-on-SE in fault_report" {
-    var reg = BoardRegistry.init();
-    try register(&reg);
-    const elf = buildMinimalArmElf();
-    var opened = try ra8.session.openWithRegistry(
-        std.testing.allocator,
-        std.testing.io,
-        .{ .elf_bytes = &elf },
-        &reg,
-        "ereader",
-    );
-    defer opened.deinit();
-
-    const brd = opened.board();
-    // Ensure safe boot pins first
-    driveGpioOutput(&brd.pins, pins.audio_dig_en, true);
-    driveGpioOutput(&brd.pins, pins.audio_aux_en, true);
-    driveGpioOutput(&brd.pins, pins.audio_mute_relay_n, false);
-    driveGpioOutput(&brd.pins, pins.audio_out_sel, true); // 4.4mm balanced while muted
-    driveGpioOutput(&brd.pins, pins.audio_hp_rail_sel, true); // +/-12V while desk off
-    driveGpioOutput(&brd.pins, pins.audio_desk_en, true);
-    driveGpioOutput(&brd.pins, pins.audio_mute_relay_n, true); // unmute safely
-
-    const safe_info = ra8.session.custom_part.sessionInfo(brd);
-    try std.testing.expect(safe_info.audio.?.relays_safe);
-    try std.testing.expectEqualStrings("desktop_12v", safe_info.audio.?.amp_mode);
-    try std.testing.expect(!safe_info.faults.hasCritical());
-
-    // Now perform an UNSAFE hot-switch back to 3.5mm SE while unmuted + HV energized!
-    driveGpioOutput(&brd.pins, pins.audio_out_sel, false);
-
-    const frep = ra8.session.custom_part.faultReport(brd);
-    try std.testing.expect(frep.hasCritical());
-    var saw_hot_switch = false;
-    var saw_hv_on_se = false;
-    for (frep.faults.items()) |f| {
-        if (std.mem.eql(u8, f.code, "RELAY_HOT_SWITCH")) saw_hot_switch = true;
-        if (std.mem.eql(u8, f.code, "HV_ON_SE_VIOLATION")) saw_hv_on_se = true;
-    }
-    try std.testing.expect(saw_hot_switch);
-    try std.testing.expect(saw_hv_on_se);
-
-    var json_buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer json_buf.deinit();
-    try ra8.session.custom_part.writeFaultReportJson(&frep, &json_buf.writer);
-    try std.testing.expect(std.mem.indexOf(u8, json_buf.written(), "RELAY_HOT_SWITCH") != null);
-    try std.testing.expect(std.mem.indexOf(u8, json_buf.written(), "HV_ON_SE_VIOLATION") != null);
-}
-
-test "ereader exposes PD, battery, thermal, and ES9039Q2M DAC telemetry cleanly in session_info" {
-    var reg = BoardRegistry.init();
-    try register(&reg);
-    const elf = buildMinimalArmElf();
-    var opened = try ra8.session.openWithRegistry(
-        std.testing.allocator,
-        std.testing.io,
-        .{ .elf_bytes = &elf },
-        &reg,
-        "ereader",
-    );
-    defer opened.deinit();
-
-    const brd = opened.board();
-    const mounted = &brd.custom_part.?;
-    var ctl: [64]u8 = undefined;
-
-    // Configure PD desktop contract (15V / 3A), battery state, and thermal sensor
-    _ = try mounted.control("pd.contract", "15000,3000", &ctl);
-    _ = try mounted.control("battery.set", "88,7950,1400", &ctl);
-    _ = try mounted.control("thermal.temp_mc", "41500", &ctl);
-    try std.testing.expect(brd.pins.pinLevel(pins.pd_pwr_good.port, pins.pd_pwr_good.pin));
-
-    // Program ES9039Q2M DAC via RIIC: 192 kHz, linear-phase apodizing filter, -6 dB, unmuted
-    driveGpioOutput(&brd.pins, pins.audio_dig_en, true);
-    driveGpioOutput(&brd.pins, pins.audio_aux_en, true);
-    driveGpioOutput(&brd.pins, pins.xu_clk_sel, true); // 49.152 MHz family
-    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address).?;
-    dac_dev.write(ics.es9039q2m.reg.dac_clock_config);
-    dac_dev.write(3); // 768k / 4 = 192 kHz
-    dac_dev.stop();
-    dac_dev.write(ics.es9039q2m.reg.filter_shape);
-    dac_dev.write(@backingInt(ics.es9039q2m.FilterShape.linear_phase_fast_apodizing));
-    dac_dev.stop();
-    dac_dev.write(ics.es9039q2m.reg.volume_ch1);
-    dac_dev.write(12); // -6.0 dB
-    dac_dev.write(12);
-    dac_dev.stop();
-    dac_dev.write(ics.es9039q2m.reg.dac_mute);
-    dac_dev.write(0x00);
-    dac_dev.stop();
-
-    const sinfo = ra8.session.custom_part.sessionInfo(brd);
-    try std.testing.expectEqual(@as(u32, 0), sinfo.telemetry.dropped);
-    try std.testing.expectEqualStrings("pd_desktop_ready", sinfo.telemetry.find("pd", "mode").?.value.text);
-    try std.testing.expectEqual(@as(i64, 15000), sinfo.telemetry.find("pd", "contract_mv").?.value.milli);
-    try std.testing.expectEqual(@as(u64, 88), sinfo.telemetry.find("battery", "soc_pct").?.value.uint);
-    try std.testing.expectEqual(@as(i64, 7950), sinfo.telemetry.find("battery", "pack_mv").?.value.milli);
-    try std.testing.expectEqual(@as(i64, 41500), sinfo.telemetry.find("thermal", "audio_temp_mc").?.value.milli);
-    try std.testing.expectEqual(@as(u64, 192_000), sinfo.telemetry.find("dac", "sample_rate_hz").?.value.uint);
-    try std.testing.expectEqual(@as(i64, -12), sinfo.telemetry.find("dac", "volume_ch1_half_db").?.value.int);
-    try std.testing.expectEqualStrings("linear_phase_fast_apodizing", sinfo.audio.?.filter);
-
-    // Thermal over-temp trips AUDIO_THERM_ALERT_N low and surfaces warning in faultReport
-    _ = try mounted.control("thermal.temp_mc", "83000", &ctl);
-    try std.testing.expect(!brd.pins.pinLevel(pins.audio_therm_alert_n.port, pins.audio_therm_alert_n.pin));
-    const th_frep = ra8.session.custom_part.faultReport(brd);
-    try std.testing.expect(th_frep.hasAny());
-}
-
-test "ereader catches rail hot-switch, thermal lockout, wet jack, battery cap, EPD HV, and USB wet-port faults" {
-    var reg = BoardRegistry.init();
-    try register(&reg);
-    const elf = buildMinimalArmElf();
-    var opened = try ra8.session.openWithRegistry(
-        std.testing.allocator,
-        std.testing.io,
-        .{ .elf_bytes = &elf },
-        &reg,
-        "ereader",
-    );
-    defer opened.deinit();
-
-    const brd = opened.board();
-    const mounted = &brd.custom_part.?;
-    var ctl: [64]u8 = undefined;
-
-    // 1. EPD refresh with HV off flags EPD_HV_NOT_READY
-    const epd_res = try mounted.control("epd.refresh", "gc16", &ctl);
-    try std.testing.expectEqualStrings("ok=false,refreshes=0", epd_res);
-
-    // 2. USB wet-port fault asserts WET_PORT_FAULT_N low and reports USB_WET_PORT_FAULT
-    _ = try mounted.control("pd.wet", "1", &ctl);
-    try std.testing.expect(!brd.pins.pinLevel(pins.wet_port_fault_n.port, pins.wet_port_fault_n.pin));
-
-    // 3. Battery overcurrent (>3.0A J201) + thermal alert (>80C) + wet 4.4mm jack + rail hot-switch
-    _ = try mounted.control("battery.set", "50,7400,-3500", &ctl);
-    _ = try mounted.control("thermal.temp_mc", "85000", &ctl);
-    _ = try mounted.control("amp.moisture", "3300,1500", &ctl);
-
-    driveGpioOutput(&brd.pins, pins.audio_mute_relay_n, false);
-    driveGpioOutput(&brd.pins, pins.audio_out_sel, true); // 4.4mm bal
-    driveGpioOutput(&brd.pins, pins.audio_desk_en, true); // thermal lockout + battery cap violation
-    driveGpioOutput(&brd.pins, pins.audio_hp_rail_sel, true); // rail hot-switch while desk_en high
-    driveGpioOutput(&brd.pins, pins.audio_mute_relay_n, true); // wet jack energize
-
-    const frep = ra8.session.custom_part.faultReport(brd);
-    try std.testing.expect(frep.hasCritical());
-    var saw_epd = false;
-    var saw_wet_usb = false;
-    var saw_therm_lock = false;
-    var saw_rail_hot = false;
-    var saw_wet_jack = false;
-    var saw_batt_cap = false;
-    for (frep.faults.items()) |f| {
-        if (std.mem.eql(u8, f.code, "EPD_HV_NOT_READY")) saw_epd = true;
-        if (std.mem.eql(u8, f.code, "USB_WET_PORT_FAULT")) saw_wet_usb = true;
-        if (std.mem.eql(u8, f.code, "THERMAL_LOCKOUT_VIOLATION")) saw_therm_lock = true;
-        if (std.mem.eql(u8, f.code, "RAIL_HOT_SWITCH")) saw_rail_hot = true;
-        if (std.mem.eql(u8, f.code, "WET_JACK_ENERGIZE")) saw_wet_jack = true;
-        if (std.mem.eql(u8, f.code, "BATT_OVERCURRENT_CAP")) saw_batt_cap = true;
-    }
-    try std.testing.expect(saw_epd);
-    try std.testing.expect(saw_wet_usb);
-    try std.testing.expect(saw_therm_lock);
-    try std.testing.expect(saw_rail_hot);
-    try std.testing.expect(saw_wet_jack);
-    try std.testing.expect(saw_batt_cap);
-
-    // Clearing faults resets latched safety counters cleanly
-    _ = try mounted.control("pd.wet", "0", &ctl);
-    _ = try mounted.control("thermal.temp_mc", "35000", &ctl);
-    _ = try mounted.control("faults.clear", "", &ctl);
-    try std.testing.expect(!ra8.session.custom_part.faultReport(brd).hasAny());
 }

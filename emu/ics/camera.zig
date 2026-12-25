@@ -1,17 +1,71 @@
 //! Rear Camera Subsystem Virtual Stubs (`IIC1_CAM` & `I2C_PWR`):
-//! - `Ov5640` (`0x3C`): OV5640 SCCB/I2C camera stub (16-bit register addressing,
-//!   chip ID `0x5640`, streaming control, synthetic test-pattern frame rows).
+//! - `Ov5640` (`0x3C`): OV5640 SCCB/I2C camera stub (chip ID `0x5640`).
 //! - `Imx708` (`0x1A`): Rev 1.1 Raspberry Pi Camera Module 3 (Sony IMX708)
-//!   CSI-2 camera stub (chip ID `0x0708`, standby/streaming, exposure/gain).
+//!   CSI-2 sensor stub (chip ID `0x0708`, standby/streaming, exposure/gain,
+//!   deterministic grayscale checkerboard/gradient frame synthesis, and
+//!   calibrated AF sharpness scoring peaking at `optimal_vcm_code`).
 //! - `Dw9807` (`0x0C`): Rev 1.1 DW9807 10-bit VCM autofocus actuator stub.
 //! - `Tps61052` (`0x33`): Rev 1.1 TPS61052 rear flash/torch LED driver stub.
 const std = @import("std");
 const i2c = @import("i2c_bus.zig");
+const pca9306 = @import("pca9306.zig");
 
 pub const ov5640_address: u7 = 0x3C;
 pub const imx708_address: u7 = 0x1A;
 pub const dw9807_address: u7 = 0x0C;
 pub const tps61052_address: u7 = 0x33;
+
+pub const PatternMode = enum(u8) {
+    checkerboard = 0,
+    gradient = 1,
+};
+
+/// Deterministic unimodal AF contrast/sharpness score peaking at
+/// `optimal_code` (0..1023), allowing tap-to-focus sweeps to converge cleanly.
+pub fn computeAfSharpness(vcm_code: u10, optimal_code: u10) u32 {
+    const diff: u32 = if (vcm_code >= optimal_code)
+        @as(u32, vcm_code - optimal_code)
+    else
+        @as(u32, optimal_code - vcm_code);
+    const denom: u32 = 1024 + diff * diff;
+    return (100_000 * 1024) / denom;
+}
+
+/// Synthesize a deterministic 8-bit grayscale test pattern whose contrast
+/// scales with AF focus accuracy (`vcm_code` vs `optimal_code`).
+pub fn renderGray8TestPattern(
+    dst: []u8,
+    width: u16,
+    height: u16,
+    pattern: PatternMode,
+    vcm_code: u10,
+    optimal_code: u10,
+    frame_idx: u32,
+) usize {
+    const total = @min(dst.len, @as(usize, width) * @as(usize, height));
+    const sharpness = computeAfSharpness(vcm_code, optimal_code); // ~100..100000
+    const contrast_scale: u32 = @min(100, @max(12, sharpness / 1000));
+    var idx: usize = 0;
+    var y: u16 = 0;
+    while (y < height and idx < total) : (y += 1) {
+        var x: u16 = 0;
+        while (x < width and idx < total) : (x += 1) {
+            const raw: u32 = switch (pattern) {
+                .checkerboard => blk: {
+                    const tile = ((x >> 3) ^ (y >> 3)) & 1;
+                    break :blk if (tile == 0) 240 else 16;
+                },
+                .gradient => ((@as(u32, x) * 255) / @max(@as(u32, width -| 1), 1)) ^ ((frame_idx & 0x03) << 1),
+            };
+            // Blend toward mid-gray (128) when out of focus; crisp full contrast at peak focus
+            const centered: i32 = @as(i32, @intCast(raw)) - 128;
+            const scaled: i32 = 128 + @divTrunc(centered * @as(i32, @intCast(contrast_scale)), 100);
+            dst[idx] = @intCast(std.math.clamp(scaled, 0, 255));
+            idx += 1;
+        }
+    }
+    return idx;
+}
 
 pub const Ov5640 = struct {
     pub const address: u7 = ov5640_address;
@@ -22,9 +76,10 @@ pub const Ov5640 = struct {
     pub const pre_isp_test: u16 = 0x503D;
 
     cam_pwr_en: bool = true,
+    isolator: ?*pca9306.Pca9306 = null,
     reg_ptr: u16 = 0,
-    reg_sys_ctrl0: u8 = 0x42, // software power down by default
-    reg_format: u8 = 0x61, // RGB565
+    reg_sys_ctrl0: u8 = 0x42,
+    reg_format: u8 = 0x61,
     reg_test_pattern: u8 = 0x00,
     width: u16 = 640,
     height: u16 = 480,
@@ -34,7 +89,14 @@ pub const Ov5640 = struct {
         self.cam_pwr_en = cam_pwr_en;
     }
 
+    pub fn attachIsolator(self: *Ov5640, iso: *pca9306.Pca9306) void {
+        self.isolator = iso;
+    }
+
     pub fn i2cAck(self: *const Ov5640) bool {
+        if (self.isolator) |iso| {
+            return iso.checkAccess(address) and self.cam_pwr_en;
+        }
         return self.cam_pwr_en;
     }
 
@@ -43,6 +105,9 @@ pub const Ov5640 = struct {
     }
 
     pub fn i2cWrite(self: *Ov5640, data: []const u8) i2c.I2cError!void {
+        if (self.isolator) |iso| {
+            if (!iso.checkAccess(address)) return error.BusIsolated;
+        }
         if (!self.cam_pwr_en) return error.BusIsolated;
         if (data.len < 2) return error.InvalidLength;
         self.reg_ptr = (@as(u16, data[0]) << 8) | @as(u16, data[1]);
@@ -52,6 +117,9 @@ pub const Ov5640 = struct {
     }
 
     pub fn i2cRead(self: *Ov5640, out: []u8) i2c.I2cError!usize {
+        if (self.isolator) |iso| {
+            if (!iso.checkAccess(address)) return error.BusIsolated;
+        }
         if (!self.cam_pwr_en) return error.BusIsolated;
         for (out, 0..) |*slot, idx| {
             slot.* = self.readReg(self.reg_ptr +% @as(u16, @truncate(idx)));
@@ -64,7 +132,8 @@ pub const Ov5640 = struct {
             sys_ctrl0 => {
                 if ((val & 0x80) != 0) {
                     const pwr = self.cam_pwr_en;
-                    self.* = .{ .cam_pwr_en = pwr };
+                    const iso = self.isolator;
+                    self.* = .{ .cam_pwr_en = pwr, .isolator = iso };
                     return;
                 }
                 self.reg_sys_ctrl0 = val;
@@ -113,21 +182,48 @@ pub const Imx708 = struct {
     pub const reg_ana_gain_lo: u16 = 0x0205;
 
     cam_pwr_en: bool = true,
+    isolator: ?*pca9306.Pca9306 = null,
     reg_ptr: u16 = 0,
     streaming: bool = false,
     coarse_exposure: u16 = 0x03E8,
     analog_gain: u16 = 0x0070,
+    optimal_vcm_code: u10 = 580,
+    pattern: PatternMode = .checkerboard,
+    frame_counter: u32 = 0,
 
     pub fn setPower(self: *Imx708, cam_pwr_en: bool) void {
         self.cam_pwr_en = cam_pwr_en;
         if (!cam_pwr_en) self.streaming = false;
     }
 
+    pub fn attachIsolator(self: *Imx708, iso: *pca9306.Pca9306) void {
+        self.isolator = iso;
+    }
+
+    pub fn setAfTargetCode(self: *Imx708, code: u10) void {
+        self.optimal_vcm_code = code;
+    }
+
+    pub fn afSharpnessScore(self: *const Imx708, vcm_code: u10) u32 {
+        return computeAfSharpness(vcm_code, self.optimal_vcm_code);
+    }
+
+    pub fn captureGray8Frame(self: *Imx708, dst: []u8, width: u16, height: u16, vcm_code: u10) usize {
+        self.frame_counter += 1;
+        return renderGray8TestPattern(dst, width, height, self.pattern, vcm_code, self.optimal_vcm_code, self.frame_counter);
+    }
+
     pub fn i2cAck(self: *const Imx708) bool {
+        if (self.isolator) |iso| {
+            return iso.checkAccess(address) and self.cam_pwr_en;
+        }
         return self.cam_pwr_en;
     }
 
     pub fn i2cWrite(self: *Imx708, data: []const u8) i2c.I2cError!void {
+        if (self.isolator) |iso| {
+            if (!iso.checkAccess(address)) return error.BusIsolated;
+        }
         if (!self.cam_pwr_en) return error.BusIsolated;
         if (data.len < 2) return error.InvalidLength;
         self.reg_ptr = (@as(u16, data[0]) << 8) | @as(u16, data[1]);
@@ -145,6 +241,9 @@ pub const Imx708 = struct {
     }
 
     pub fn i2cRead(self: *Imx708, out: []u8) i2c.I2cError!usize {
+        if (self.isolator) |iso| {
+            if (!iso.checkAccess(address)) return error.BusIsolated;
+        }
         if (!self.cam_pwr_en) return error.BusIsolated;
         for (out, 0..) |*slot, idx| {
             const a = self.reg_ptr +% @as(u16, @truncate(idx));
@@ -167,6 +266,7 @@ pub const Dw9807 = struct {
     pub const address: u7 = dw9807_address;
 
     cam_pwr_en: bool = true,
+    isolator: ?*pca9306.Pca9306 = null,
     powered_down: bool = true,
     vcm_position: u10 = 512,
     reg_ptr: u8 = 0,
@@ -175,11 +275,21 @@ pub const Dw9807 = struct {
         self.cam_pwr_en = cam_pwr_en;
     }
 
+    pub fn attachIsolator(self: *Dw9807, iso: *pca9306.Pca9306) void {
+        self.isolator = iso;
+    }
+
     pub fn i2cAck(self: *const Dw9807) bool {
+        if (self.isolator) |iso| {
+            return iso.checkAccess(address) and self.cam_pwr_en;
+        }
         return self.cam_pwr_en;
     }
 
     pub fn i2cWrite(self: *Dw9807, data: []const u8) i2c.I2cError!void {
+        if (self.isolator) |iso| {
+            if (!iso.checkAccess(address)) return error.BusIsolated;
+        }
         if (!self.cam_pwr_en) return error.BusIsolated;
         if (data.len == 0) return error.InvalidLength;
         self.reg_ptr = data[0];
@@ -192,6 +302,9 @@ pub const Dw9807 = struct {
     }
 
     pub fn i2cRead(self: *Dw9807, out: []u8) i2c.I2cError!usize {
+        if (self.isolator) |iso| {
+            if (!iso.checkAccess(address)) return error.BusIsolated;
+        }
         if (!self.cam_pwr_en) return error.BusIsolated;
         for (out, 0..) |*slot, idx| {
             const r = self.reg_ptr +% @as(u8, @truncate(idx));
@@ -252,7 +365,7 @@ pub const Tps61052 = struct {
     }
 };
 
-test "OV5640 and Rev 1.1 IMX708 + DW9807 + TPS61052 camera stubs respond cleanly" {
+test "OV5640 and Rev 1.1 IMX708 + DW9807 + TPS61052 support AF sweep peak and test-pattern rendering" {
     var ov = Ov5640{};
     try ov.i2cWrite(&.{ 0x30, 0x0A });
     var id: [2]u8 = undefined;
@@ -260,19 +373,45 @@ test "OV5640 and Rev 1.1 IMX708 + DW9807 + TPS61052 camera stubs respond cleanly
     try std.testing.expectEqual(@as(u8, 0x56), id[0]);
     try std.testing.expectEqual(@as(u8, 0x40), id[1]);
 
-    try ov.i2cWrite(&.{ 0x30, 0x08, 0x02 });
-    try std.testing.expect(ov.isStreaming());
-
+    var iso = pca9306.Pca9306{};
     var imx = Imx708{};
-    try imx.i2cWrite(&.{ 0x00, 0x16 });
-    _ = try imx.i2cRead(&id);
-    try std.testing.expectEqual(@as(u8, 0x07), id[0]);
-    try std.testing.expectEqual(@as(u8, 0x08), id[1]);
-
     var vcm = Dw9807{};
-    try vcm.i2cWrite(&.{ 0x02, 0x00 });
-    try vcm.i2cWrite(&.{ 0x03, 0x02, 0x80 });
-    try std.testing.expectEqual(@as(u10, 0x280), vcm.vcm_position);
+    imx.attachIsolator(&iso);
+    vcm.attachIsolator(&iso);
+
+    // Accessing IMX708 while U328 is isolated flags violation
+    try std.testing.expectError(error.BusIsolated, imx.i2cWrite(&.{ 0x00, 0x16 }));
+    try std.testing.expect(iso.hasViolation());
+    try std.testing.expectEqual(imx708_address, iso.last_violating_addr);
+
+    iso.clearFaults();
+    iso.setGate(true, true, 0);
+    imx.setPower(true);
+    vcm.setPower(true);
+    imx.setAfTargetCode(620);
+
+    // Sweep DW9807 across 0..1023 and confirm AF sharpness peaks cleanly at 620
+    var best_code: u10 = 0;
+    var best_score: u32 = 0;
+    var c: u32 = 0;
+    while (c < 1024) : (c += 4) {
+        const code: u10 = @intCast(c);
+        const s = imx.afSharpnessScore(code);
+        if (s > best_score) {
+            best_score = s;
+            best_code = code;
+        }
+    }
+    try std.testing.expectEqual(@as(u10, 620), best_code);
+
+    // Synthesize sharp vs blurred checkerboard frames and confirm higher contrast at focus
+    var sharp_frame: [32 * 16]u8 = undefined;
+    var blur_frame: [32 * 16]u8 = undefined;
+    _ = imx.captureGray8Frame(&sharp_frame, 32, 16, 620);
+    _ = imx.captureGray8Frame(&blur_frame, 32, 16, 100);
+    const sharp_diff = @abs(@as(i32, sharp_frame[0]) - @as(i32, sharp_frame[8]));
+    const blur_diff = @abs(@as(i32, blur_frame[0]) - @as(i32, blur_frame[8]));
+    try std.testing.expect(sharp_diff > blur_diff);
 
     var flash = Tps61052{};
     try flash.i2cWrite(&.{ 0x00, 0x45 });

@@ -5,6 +5,7 @@ pub const board = @import("board.zig");
 pub const epd_panel = @import("epd_panel.zig");
 pub const ics = @import("ics/root.zig");
 pub const mcp_main = @import("mcp_main.zig");
+pub const scenarios = @import("scenarios.zig");
 
 test {
     std.testing.refAllDecls(@This());

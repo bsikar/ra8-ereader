@@ -1,4 +1,4 @@
-//! Virtual I2C/UART/GPIO IC models for `bsikar/ra8-ereader`.
+//! Virtual I2C/UART/GPIO/SDIO/Wi-Fi IC models for `bsikar/ra8-ereader`.
 const std = @import("std");
 
 pub const i2c_bus = @import("i2c_bus.zig");
@@ -13,6 +13,11 @@ pub const fsc_bt1058 = @import("fsc_bt1058.zig");
 pub const amp_relay = @import("amp_relay.zig");
 pub const camera = @import("camera.zig");
 pub const tt21100 = @import("tt21100.zig");
+pub const esp32_c6 = @import("esp32_c6.zig");
+pub const ltc2954 = @import("ltc2954.zig");
+pub const sdcard = @import("sdcard.zig");
+pub const tps61165 = @import("tps61165.zig");
+pub const pca9306 = @import("pca9306.zig");
 
 test {
     std.testing.refAllDecls(@This());
