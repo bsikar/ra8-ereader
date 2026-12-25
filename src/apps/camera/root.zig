@@ -8,8 +8,13 @@ pub const sensor = @import("sensor.zig");
 pub const gallery = @import("gallery.zig");
 pub const app = @import("app.zig");
 pub const os_adapter = @import("os_adapter.zig");
+pub const render = @import("render.zig");
+pub const drivers = @import("drivers.zig");
 
 pub const Adapter = os_adapter.Adapter;
+pub const Renderer = render.Renderer;
+pub const CameraHardwareBridge = drivers.CameraHardwareBridge;
+pub const ThermalBridge = drivers.ThermalBridge;
 
 pub const CameraApp = app.CameraApp;
 pub const Screen = app.Screen;

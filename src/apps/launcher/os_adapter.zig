@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const launcher_app = @import("app.zig");
+const launcher_render = @import("render.zig");
 
 pub fn Adapter(comptime Os: type) type {
     return struct {
@@ -110,39 +111,7 @@ pub fn Adapter(comptime Os: type) type {
             _ = ctx;
             const hint = self.inner.consumeRefreshHint();
             if (hint == .none) return .none;
-
-            const w = canvas.width();
-            const h = canvas.height();
-            canvas.clear(Os.WHITE);
-
-            if (self.inner.shade.open) {
-                canvas.fillRect(.{ .x = 0, .y = 0, .w = w, .h = @min(h, 460) }, Os.LIGHT_GRAY);
-                canvas.drawText(24, 24, "QUICK TOGGLES", Os.BLACK, 2);
-                canvas.drawText(24, 96, self.inner.shade.audio_route.label(), Os.BLACK, 2);
-                canvas.drawText(24, 140, self.inner.shade.refresh_mode.label(), Os.DARK_GRAY, 2);
-            } else {
-                const page_entries = self.inner.reg.pageSlice();
-                const cols: u16 = self.inner.reg.grid_cols;
-                const cell_w = if (cols > 0) w / cols else w;
-                for (page_entries, 0..) |*entry, i| {
-                    const col: u16 = @intCast(i % cols);
-                    const row: u16 = @intCast(i / cols);
-                    const x: u16 = col * cell_w + 24;
-                    const y: u16 = 64 + row * 240;
-                    canvas.strokeRect(.{ .x = x, .y = y, .w = cell_w -| 48, .h = 180 }, 2, Os.BLACK);
-                    canvas.drawText(x + 12, y + 132, entry.title(), Os.BLACK, 2);
-                }
-
-                const recent_y: u16 = @intCast((@as(u32, h) * 68) / 100);
-                canvas.drawHLine(16, recent_y, w -| 32, Os.DARK_GRAY);
-                canvas.drawText(24, recent_y + 16, "RECENT ACTIVITY", Os.DARK_GRAY, 2);
-                for (self.inner.recent_feed.slice(), 0..) |*item, i| {
-                    if (i >= 3) break;
-                    const ry: u16 = @intCast(recent_y + 56 + i * 48);
-                    canvas.drawText(24, ry, item.label(), Os.BLACK, 2);
-                }
-            }
-
+            _ = launcher_render.Renderer(Os).draw(&self.inner, canvas);
             if (self.inner.shade.consumeManualRefresh()) {
                 return .gc16;
             }
@@ -207,6 +176,7 @@ pub fn Adapter(comptime Os: type) type {
 const MockOs = struct {
     pub const BLACK: u4 = 0;
     pub const DARK_GRAY: u4 = 4;
+    pub const MID_GRAY: u4 = 8;
     pub const LIGHT_GRAY: u4 = 12;
     pub const WHITE: u4 = 15;
     pub const Error = error{NotSupported};
@@ -247,6 +217,9 @@ const MockOs = struct {
             self.draw_calls += 1;
         }
         pub fn drawHLine(self: *Canvas, _: u16, _: u16, _: u16, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn drawVLine(self: *Canvas, _: u16, _: u16, _: u16, _: u4) void {
             self.draw_calls += 1;
         }
         pub fn drawText(self: *Canvas, _: u16, _: u16, _: []const u8, _: u4, _: u8) void {

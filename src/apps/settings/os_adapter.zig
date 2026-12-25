@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const settings_app = @import("app.zig");
-const device = @import("device.zig");
+const settings_render = @import("render.zig");
 
 const menu_sections = [_]settings_app.Section{
     .wifi,
@@ -131,26 +131,7 @@ pub fn Adapter(comptime Os: type) type {
             _ = ctx;
             const hint = self.inner.consumeRefreshHint();
             if (hint == .none) return .none;
-
-            const w = canvas.width();
-            canvas.clear(Os.WHITE);
-            canvas.drawText(24, 20, self.inner.section.title(), Os.BLACK, 2);
-            canvas.drawHLine(0, 60, w, Os.BLACK);
-
-            if (self.inner.section == .root_menu) {
-                for (menu_sections, 0..) |sec, idx| {
-                    const y: u16 = @intCast(92 + idx * 96);
-                    canvas.drawText(36, y, sec.title(), if (idx == self.inner.menu_index) Os.BLACK else Os.DARK_GRAY, 2);
-                }
-            } else if (self.inner.section == .thermal) {
-                var tbuf: [16]u8 = undefined;
-                canvas.drawText(24, 88, self.inner.thermal.tier.label(), Os.BLACK, 2);
-                canvas.drawText(24, 128, device.ThermalTelemetry.formatTempC(self.inner.thermal.peakTempDc(), &tbuf), Os.DARK_GRAY, 2);
-            } else if (self.inner.section == .about) {
-                canvas.drawText(24, 88, self.inner.about.board_name, Os.BLACK, 2);
-                canvas.drawText(24, 128, self.inner.about.firmware_ver, Os.DARK_GRAY, 2);
-            }
-
+            _ = settings_render.Renderer(Os).draw(&self.inner, canvas);
             return switch (hint) {
                 .none => .none,
                 .fast_du => .du,
@@ -178,6 +159,7 @@ pub fn Adapter(comptime Os: type) type {
 const MockOs = struct {
     pub const BLACK: u4 = 0;
     pub const DARK_GRAY: u4 = 4;
+    pub const LIGHT_GRAY: u4 = 12;
     pub const WHITE: u4 = 15;
     pub const Error = error{NotSupported};
     pub const Rect = struct { x: u16, y: u16, w: u16, h: u16 };
@@ -208,6 +190,12 @@ const MockOs = struct {
             return self.h;
         }
         pub fn clear(self: *Canvas, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn fillRect(self: *Canvas, _: Rect, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn strokeRect(self: *Canvas, _: Rect, _: u16, _: u4) void {
             self.draw_calls += 1;
         }
         pub fn drawHLine(self: *Canvas, _: u16, _: u16, _: u16, _: u4) void {

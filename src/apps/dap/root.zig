@@ -8,8 +8,13 @@ pub const dsp = @import("dsp.zig");
 pub const output = @import("output.zig");
 pub const app = @import("app.zig");
 pub const os_adapter = @import("os_adapter.zig");
+pub const render = @import("render.zig");
+pub const drivers = @import("drivers.zig");
 
 pub const Adapter = os_adapter.Adapter;
+pub const Renderer = render.Renderer;
+pub const AudioBridge = drivers.AudioBridge;
+pub const PowerThermalBridge = drivers.PowerThermalBridge;
 
 pub const DapApp = app.DapApp;
 pub const Screen = app.Screen;

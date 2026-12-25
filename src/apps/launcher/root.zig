@@ -8,8 +8,12 @@ pub const recent = @import("recent.zig");
 pub const quick_shade = @import("quick_shade.zig");
 pub const app = @import("app.zig");
 pub const os_adapter = @import("os_adapter.zig");
+pub const render = @import("render.zig");
+pub const drivers = @import("drivers.zig");
 
 pub const Adapter = os_adapter.Adapter;
+pub const Renderer = render.Renderer;
+pub const OsLauncherBridge = drivers.OsLauncherBridge;
 
 pub const LauncherApp = app.LauncherApp;
 pub const Action = app.Action;

@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const dap_app = @import("app.zig");
+const dap_render = @import("render.zig");
 
 pub fn Adapter(comptime Os: type) type {
     return struct {
@@ -128,52 +129,7 @@ pub fn Adapter(comptime Os: type) type {
             _ = ctx;
             const hint = self.inner.consumeRefreshHint();
             if (hint == .none) return .none;
-
-            const w = canvas.width();
-            const h = canvas.height();
-            canvas.clear(Os.WHITE);
-            canvas.drawHLine(0, 56, w, Os.BLACK);
-
-            switch (self.inner.screen) {
-                .library => {
-                    canvas.drawText(24, 18, "MUSIC LIBRARY", Os.BLACK, 2);
-                    canvas.drawText(24, 72, self.inner.browse_tab.label(), Os.DARK_GRAY, 2);
-                },
-                .now_playing => {
-                    canvas.drawText(24, 18, "NOW PLAYING", Os.BLACK, 2);
-                    if (self.inner.currentTrack()) |tr| {
-                        canvas.drawText(24, 96, tr.title(), Os.BLACK, 2);
-                        canvas.drawText(24, 132, tr.artist(), Os.DARK_GRAY, 2);
-                        var bbuf: [40]u8 = undefined;
-                        canvas.drawText(24, 176, tr.formatBadge(&bbuf), Os.DARK_GRAY, 2);
-                    }
-                    var vbuf: [16]u8 = undefined;
-                    canvas.drawText(24, 220, self.inner.dsp_state.volume.formatDb(&vbuf), Os.BLACK, 2);
-                    canvas.drawText(24, 256, self.inner.gapless_status.label(), Os.MID_GRAY, 2);
-                    if (w > 48 and h > 360) {
-                        canvas.strokeRect(.{ .x = 24, .y = 300, .w = w - 48, .h = 16 }, 2, Os.BLACK);
-                    }
-                },
-                .eq_editor => {
-                    canvas.drawText(24, 18, "10-BAND EQUALIZER", Os.BLACK, 2);
-                    canvas.drawText(24, 72, self.inner.dsp_state.preset.label(), Os.DARK_GRAY, 2);
-                    canvas.drawText(24, 112, self.inner.dsp_state.crossfeed.label(), Os.DARK_GRAY, 2);
-                    canvas.drawText(24, 148, self.inner.dsp_state.loudness.label(), Os.DARK_GRAY, 2);
-                },
-                .output_amp => {
-                    canvas.drawText(24, 18, "OUTPUT & AMP STAGE", Os.BLACK, 2);
-                    canvas.drawText(24, 72, self.inner.out_ctrl.route.label(), Os.BLACK, 2);
-                    canvas.drawText(24, 112, self.inner.out_ctrl.amp_mode.label(), Os.DARK_GRAY, 2);
-                    if (self.inner.out_ctrl.active_lockout != .none) {
-                        canvas.drawText(24, 160, self.inner.out_ctrl.active_lockout.bannerText(), Os.BLACK, 2);
-                    }
-                },
-                .recorder => {
-                    canvas.drawText(24, 18, "MIC RECORDER", Os.BLACK, 2);
-                    canvas.drawText(24, 72, self.inner.recorder.source.label(), Os.BLACK, 2);
-                },
-            }
-
+            _ = dap_render.Renderer(Os).draw(&self.inner, canvas);
             return switch (hint) {
                 .none => .none,
                 .fast_du => .du,
@@ -251,6 +207,9 @@ const MockOs = struct {
             return self.h;
         }
         pub fn clear(self: *Canvas, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn fillRect(self: *Canvas, _: Rect, _: u4) void {
             self.draw_calls += 1;
         }
         pub fn drawHLine(self: *Canvas, _: u16, _: u16, _: u16, _: u4) void {

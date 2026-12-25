@@ -8,6 +8,7 @@
 const std = @import("std");
 const cam_app = @import("app.zig");
 const cam_sensor = @import("sensor.zig");
+const cam_render = @import("render.zig");
 
 pub fn Adapter(comptime Os: type) type {
     return struct {
@@ -147,32 +148,7 @@ pub fn Adapter(comptime Os: type) type {
             _ = ctx;
             const hint = self.inner.consumeRefreshHint();
             if (hint == .none) return .none;
-
-            const w = canvas.width();
-            const h = canvas.height();
-            canvas.clear(Os.WHITE);
-
-            switch (self.inner.screen) {
-                .viewfinder => {
-                    canvas.drawText(24, 18, "CAMERA (IMX708)", Os.BLACK, 2);
-                    canvas.drawText(24, 52, self.inner.sensor_ctrl.preview_mode.label(), Os.DARK_GRAY, 2);
-                    canvas.drawText(260, 52, self.inner.sensor_ctrl.flash.mode.label(), Os.DARK_GRAY, 2);
-                    var ev_buf: [16]u8 = undefined;
-                    canvas.drawText(480, 52, self.inner.sensor_ctrl.formatEv(&ev_buf), Os.BLACK, 2);
-                    if (w > 64 and h > 260) {
-                        canvas.strokeRect(.{ .x = 32, .y = 96, .w = w - 64, .h = h - 240 }, 2, Os.BLACK);
-                    }
-                },
-                .gallery => {
-                    canvas.drawText(24, 18, "PHOTO GALLERY", Os.BLACK, 2);
-                    if (self.inner.gal.current()) |photo| {
-                        canvas.drawText(24, 72, photo.path(), Os.BLACK, 2);
-                    } else {
-                        canvas.drawText(24, 72, "No photos on SD", Os.MID_GRAY, 2);
-                    }
-                },
-            }
-
+            _ = cam_render.Renderer(Os).draw(&self.inner, canvas);
             return switch (hint) {
                 .none => .none,
                 .fast_du => .du,
@@ -202,6 +178,7 @@ const MockOs = struct {
     pub const BLACK: u4 = 0;
     pub const DARK_GRAY: u4 = 4;
     pub const MID_GRAY: u4 = 8;
+    pub const LIGHT_GRAY: u4 = 12;
     pub const WHITE: u4 = 15;
     pub const Error = error{NotSupported};
     pub const Rect = struct { x: u16, y: u16, w: u16, h: u16 };
@@ -232,6 +209,15 @@ const MockOs = struct {
             return self.h;
         }
         pub fn clear(self: *Canvas, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn fillRect(self: *Canvas, _: Rect, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn drawHLine(self: *Canvas, _: u16, _: u16, _: u16, _: u4) void {
+            self.draw_calls += 1;
+        }
+        pub fn drawVLine(self: *Canvas, _: u16, _: u16, _: u16, _: u4) void {
             self.draw_calls += 1;
         }
         pub fn strokeRect(self: *Canvas, _: Rect, _: u16, _: u4) void {
