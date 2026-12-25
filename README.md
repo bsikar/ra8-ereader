@@ -6,7 +6,7 @@
 [![EIL: ra8-emulator](https://img.shields.io/badge/EIL-ra8--emulator-blueviolet)](https://github.com/bsikar/ra8-emulator)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Pure-Zig product firmware, RA8P1 board BSP, first-party `fw_os` apps, and `ra8-emulator` virtual board plugin for the RA8P1 E-Reader and portable/desktop audiophile DAP. Built on reusable platform libraries from [ra8-firmware](https://github.com/bsikar/ra8-firmware) (`fw_os`, `fw_os_audio`, `fw_drv_*`) and emulated end-to-end via [ra8-emulator](https://github.com/bsikar/ra8-emulator).
+Pure-Zig dual-core product firmware, RA8P1 board BSP, first-party `fw_os` apps, and `ra8-emulator` virtual board plugin for the RA8P1 E-Reader and portable/desktop audiophile DAP. Built on all 12 reusable platform libraries from [ra8-firmware](https://github.com/bsikar/ra8-firmware) and emulated end-to-end via [ra8-emulator](https://github.com/bsikar/ra8-emulator).
 
 ## Architecture
 
@@ -14,12 +14,18 @@ Pure-Zig product firmware, RA8P1 board BSP, first-party `fw_os` apps, and `ra8-e
 
 | Path | Role |
 | :--- | :--- |
-| `src/main.zig` | Cortex-M85 (`cpu0`) entry point binding `fw_os`, board BSP, drivers, and apps |
-| `src/cpu1_main.zig` | Cortex-M33 (`cpu1`) always-running `fw_os_audio` zero-heap DSP daemon |
-| `src/board/` | RA8P1 BGA289 BSP (pinmux, clock tree, SDRAM/OSPI map, I2C/GPIO registries) |
+| `src/main.zig` | Cortex-M85 (`cpu0`, MRAM `0x0201_0000`) entry point wiring `board_init.initCpu0Board()`, all 12 reusable `fw_*` libs, and 5 first-party apps |
+| `src/cpu1_main.zig` | Cortex-M33 (`cpu1`, MRAM `0x020C_0000`) always-running `fw_os_audio` zero-heap DSP daemon wired via `board_init.initCpu1Board()` |
+| `src/board/` | RA8P1 BGA289 BSP (`pinmux`, `clocks`, `linker_scripts`, `hal_mmio`, `startup`, `power_modes`, `dma_channels`, `bsp_bindings`, `board_init`) |
 | `src/apps/` | First-party `fw_os` apps: `launcher`, `reader`, `dap`, `camera`, `settings` |
-| `emu/` | Custom `ereader` `BoardRegistry` plugin, virtual ICs, and `ra8-ereader-mcp` host server |
-| `content/library/` | Bundled public-domain EPUB library (Git LFS) |
+| `emu/` | Custom `ereader` `BoardRegistry` plugin (15 virtual RIIC ICs, `1072x1448` EPD, `history_frames=240` rewind, `ra8-ereader-mcp` stdio & `--mcp-http`) |
+| `verify.zon` | Dual-core RA8P1 EIL verification contract for `ra8_verify` / `ra8_eil` |
+| `content/library/` | Bundled 64 public-domain EPUB library (Git LFS) |
+
+### Reusable Platform Libraries (`-Dfw-root=<ra8-firmware>`)
+
+- **OS & Services:** `fw_os`, `fw_os_audio`, `fw_os_security`, `fw_os_sync`, `fw_os_diagnostics`
+- **Hardware Drivers:** `fw_drv_audio`, `fw_drv_display`, `fw_drv_power`, `fw_drv_camera`, `fw_drv_sensors`, `fw_drv_comms`, `fw_drv_rtc`
 
 ## Power & Audio
 
@@ -29,16 +35,24 @@ Pure-Zig product firmware, RA8P1 board BSP, first-party `fw_os` apps, and `ra8-e
 
 Hardware and firmware interlocks (relay break-before-make, 3.5 mm SE HV lockout, USB-PD >= 20 W desktop gate, thermal tiers, 2S LiPo clamps, wet-port/wet-jack inhibits, camera reverse-order shutdown, EPD HV sequencing, and `LTC2954` `KILL#` latch) are specified in [`docs/safety_invariants.md`](docs/safety_invariants.md).
 
-## Building
+## Building & Verification
 
 Requires **Zig 0.17.0**:
 
 ```sh
+# Standalone host tests & formatting
 zig build test
 zig build fmt-check
-```
 
-For local multi-repo development against sibling checkouts of `ra8-firmware`, `ra8-emulator`, `fw-rpc`, and `ra8-target-model`, pass Zig `--fork=<path>` overrides (or launch through `ra8-dev.sh`).
+# Full 12-library host tests & dual-core freestanding MRAM ELFs
+zig build test -Dfw-root=../ra8-firmware
+zig build freestanding -Dfw-root=../ra8-firmware
+
+# Live dual-core virtual twin & MCP server (stdio / --mcp-http)
+zig build test-emu -Dwith-emu=true --fork=../ra8-emulator
+zig build mcp -Dwith-emu=true --fork=../ra8-emulator
+zig build mcp-http -Dwith-emu=true --fork=../ra8-emulator
+```
 
 ## License
 

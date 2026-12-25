@@ -38,13 +38,19 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     }
 
-    // Wire reusable firmware libraries when -Dfw-root is provided.
+    // Wire all 12 reusable firmware libraries when -Dfw-root is provided.
     var fw_os_mod: ?*std.Build.Module = null;
     var fw_os_audio_mod: ?*std.Build.Module = null;
+    var fw_os_security_mod: ?*std.Build.Module = null;
+    var fw_os_sync_mod: ?*std.Build.Module = null;
+    var fw_os_diagnostics_mod: ?*std.Build.Module = null;
     var fw_drv_audio_mod: ?*std.Build.Module = null;
     var fw_drv_display_mod: ?*std.Build.Module = null;
     var fw_drv_power_mod: ?*std.Build.Module = null;
     var fw_drv_camera_mod: ?*std.Build.Module = null;
+    var fw_drv_sensors_mod: ?*std.Build.Module = null;
+    var fw_drv_comms_mod: ?*std.Build.Module = null;
+    var fw_drv_rtc_mod: ?*std.Build.Module = null;
 
     if (fw_root) |fw| {
         const fw_rpc_mod = b.createModule(.{
@@ -71,6 +77,15 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "fw_audio_lossy", .module = fw_audio_lossy_mod },
             },
         });
+        fw_os_security_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_security/src/root.zig" }) },
+        });
+        fw_os_sync_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_sync/src/root.zig" }) },
+        });
+        fw_os_diagnostics_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_diagnostics/src/root.zig" }) },
+        });
         fw_drv_audio_mod = b.createModule(.{
             .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_audio/src/root.zig" }) },
         });
@@ -82,6 +97,15 @@ pub fn build(b: *std.Build) void {
         });
         fw_drv_camera_mod = b.createModule(.{
             .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_camera/src/root.zig" }) },
+        });
+        fw_drv_sensors_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_sensors/src/root.zig" }) },
+        });
+        fw_drv_comms_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_comms/src/root.zig" }) },
+        });
+        fw_drv_rtc_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_rtc/src/root.zig" }) },
         });
 
         // Reader app unit tests (depends on fw_os).
@@ -110,13 +134,20 @@ pub fn build(b: *std.Build) void {
     if (fw_os_mod) |os_m| {
         cpu0_mod.addImport("fw_os", os_m);
         cpu0_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
+        cpu0_mod.addImport("fw_os_security", fw_os_security_mod.?);
+        cpu0_mod.addImport("fw_os_sync", fw_os_sync_mod.?);
+        cpu0_mod.addImport("fw_os_diagnostics", fw_os_diagnostics_mod.?);
         cpu0_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
         cpu0_mod.addImport("fw_drv_display", fw_drv_display_mod.?);
         cpu0_mod.addImport("fw_drv_power", fw_drv_power_mod.?);
         cpu0_mod.addImport("fw_drv_camera", fw_drv_camera_mod.?);
+        cpu0_mod.addImport("fw_drv_sensors", fw_drv_sensors_mod.?);
+        cpu0_mod.addImport("fw_drv_comms", fw_drv_comms_mod.?);
+        cpu0_mod.addImport("fw_drv_rtc", fw_drv_rtc_mod.?);
 
         cpu1_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
         cpu1_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
+        cpu1_mod.addImport("fw_os_diagnostics", fw_os_diagnostics_mod.?);
     }
 
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = cpu0_mod })).step);
@@ -150,13 +181,20 @@ pub fn build(b: *std.Build) void {
     if (fw_os_mod) |os_m| {
         cpu0_m85_mod.addImport("fw_os", os_m);
         cpu0_m85_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
+        cpu0_m85_mod.addImport("fw_os_security", fw_os_security_mod.?);
+        cpu0_m85_mod.addImport("fw_os_sync", fw_os_sync_mod.?);
+        cpu0_m85_mod.addImport("fw_os_diagnostics", fw_os_diagnostics_mod.?);
         cpu0_m85_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
         cpu0_m85_mod.addImport("fw_drv_display", fw_drv_display_mod.?);
         cpu0_m85_mod.addImport("fw_drv_power", fw_drv_power_mod.?);
         cpu0_m85_mod.addImport("fw_drv_camera", fw_drv_camera_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_sensors", fw_drv_sensors_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_comms", fw_drv_comms_mod.?);
+        cpu0_m85_mod.addImport("fw_drv_rtc", fw_drv_rtc_mod.?);
 
         cpu1_m33_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
         cpu1_m33_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
+        cpu1_m33_mod.addImport("fw_os_diagnostics", fw_os_diagnostics_mod.?);
     }
     const ld_files = b.addWriteFiles();
     const cpu0_ld = ld_files.add("ra8p1_cpu0_m85.ld", linker_scripts.ra8p1_cpu0_m85_ld);

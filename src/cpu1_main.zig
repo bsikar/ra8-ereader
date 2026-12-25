@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Brighton Sikarskie
 
 //! Cortex-M33 (cpu1) always-running audiophile audio daemon entrypoint.
-//! Coordinates `fw_os_audio.AudioDaemon`, zero-heap `DspAudioPipeline`,
-//! lock-free `SharedSnapshot` for `cpu0`, and `fw_drv_audio` hardware safety.
+//! Coordinates `board.board_init.initCpu1Board()`, `fw_os_audio.AudioDaemon`,
+//! zero-heap `fw_drv_audio` DSP/safety, `fw_os_diagnostics.FlightRecorder`,
+//! and lock-free `SharedSnapshot` for `cpu0`.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -24,22 +25,36 @@ const MinimalAudioCore = struct {
 const FullAudioCore = struct {
     pub const fw_os_audio = @import("fw_os_audio");
     pub const fw_drv_audio = @import("fw_drv_audio");
+    pub const fw_os_diagnostics = @import("fw_os_diagnostics");
 
     comptime {
         if (fw_os_audio.protocol_version != 1)
             @compileError("unexpected fw_os_audio protocol version");
         if (fw_drv_audio.es9039q2m.default_i2c_addr != 0x48)
             @compileError("ES9039Q2M default I2C address mismatch");
+        _ = fw_drv_audio.biquad_eq.ParametricEq;
+        _ = fw_drv_audio.transition_ramp.RateTransitionFsm;
+        _ = fw_os_diagnostics.flight_recorder.DefaultFlightRecorder;
     }
 
     snapshot: fw_os_audio.SharedSnapshot = .{},
     routes: fw_os_audio.RouteController,
+    eq: fw_drv_audio.biquad_eq.ParametricEq = .{},
+    rate_ramp: fw_drv_audio.transition_ramp.RateTransitionFsm = .{},
+    flight_recorder: fw_os_diagnostics.flight_recorder.DefaultFlightRecorder = .{},
+    board_handles: ?board.board_init.Cpu1BoardHandles = null,
 
     pub fn init(hw: fw_os_audio.AmpHardware) FullAudioCore {
-        return .{
+        var core = FullAudioCore{
             .snapshot = .{},
             .routes = fw_os_audio.RouteController.init(hw, .{}),
         };
+        _ = core.flight_recorder.record(0, .audio_fault, .info, 0x0100, 0, "cpu1_init");
+        return core;
+    }
+
+    pub fn initHardware(self: *FullAudioCore, mmio: board.hal_mmio.MmioBus, cfg: board.board_init.Cpu1InitConfig) !void {
+        self.board_handles = try board.board_init.initCpu1Board(mmio, cfg);
     }
 };
 
@@ -48,6 +63,9 @@ var cpu1_core_storage: AudioCore = undefined;
 pub fn bootCpu1() callconv(.c) noreturn {
     if (full_stack_enabled) {
         cpu1_core_storage = FullAudioCore.init(FullAudioCore.fw_os_audio.AmpHardware.noop());
+        cpu1_core_storage.initHardware(board.hal_mmio.HardwareMmio.bus(), .{
+            .require_cpu0_magic = false,
+        }) catch {};
         while (true) {
             _ = cpu1_core_storage.routes.tick(0);
         }
@@ -141,4 +159,5 @@ test "cpu1 audio core starts safe muted and enforces SE desktop HV lockout" {
         error.SeHvLockout,
         core.routes.requestAmpMode(.desktop, 0),
     );
+    try std.testing.expectEqual(@as(usize, 1), core.flight_recorder.count);
 }
