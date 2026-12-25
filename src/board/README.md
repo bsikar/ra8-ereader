@@ -78,6 +78,11 @@ from `bsikar/ra8-hardware`:
 - `board_selftest.zig` -- Non-destructive 7-check BSP boot selftest covering
   clocks, SDRAM, OSPI0 JEDEC ID, `KILL#` latch, all 5 I2C buses, DMA/pinmux
   contracts, and `NOINIT_CRASHLOG` readability.
+- `board_init.zig` -- Unified zero-heap `initCpu0Board()` and
+  `initCpu1Board()` cold-boot, warm-wake (`VBTBKR` + `NOINIT_CRASHLOG`
+  preservation), and crash-loop safe-mode orchestrator tying together
+  startup, clocks, SDRAM/OSPI, DMA, low-power wake, MPU/IPC, bringup,
+  selftest, and `bsp_bindings` handles for `main.zig` and `cpu1_main.zig`.
 - `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
   with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero
