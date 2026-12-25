@@ -13,6 +13,7 @@ First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs
 | `sync.zig` | OPDS 1.2 Atom catalog browser, Calibre/LAN drop upload session state, KOSync bi-directional conflict resolution policies, and USB-MSC host-mount lock & safe-eject rescan hook. |
 | `settings.zig` | Typography (font family/size, margins, line spacing), dual cool/warm frontlight presets with gamma PWM duty mixing, GC16 cadence policy, RTL default, and CRC-32 binary persistence. |
 | `controller.zig` | Screen router and unified E-Reader controller coordinating shelf, reader engine, annotations, NPU overlay, sync, and settings. |
+| `render.zig` | Full 1072x1448 16-gray `fw_os.Canvas` renderer for Library grid/list, Reading viewport (LTR/RTL, zoom minimap, HUD), Manga Translate bubbles + peek popup, TOC drawer, Annotations drawer, Settings sheet, and OPDS/KOSync modals with Light/Dark themes. |
 | `app.zig` | `fw_os.App` vtable adapter (`ReaderApp`) mapping `fw_os.Event` inputs, syncing frontlight & GC16 cadence to `fw_os.AppContext`, and rendering 16-gray E-Ink screens onto `fw_os.Canvas`. |
 | `root.zig` | Package facade re-exporting all sub-modules and `ReaderApp`. |
 

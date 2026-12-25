@@ -10,6 +10,7 @@ pub const annotations = @import("annotations.zig");
 pub const translate_overlay = @import("translate_overlay.zig");
 pub const sync = @import("sync.zig");
 pub const controller = @import("controller.zig");
+pub const render = @import("render.zig");
 pub const app = @import("app.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
@@ -27,6 +28,9 @@ pub const TranslateOverlay = translate_overlay.TranslateOverlay;
 pub const SyncManager = sync.SyncManager;
 pub const KosyncManager = sync.KosyncManager;
 pub const ReaderController = controller.ReaderController;
+pub const ThemeMode = render.ThemeMode;
+pub const Palette = render.Palette;
+pub const RenderStats = render.RenderStats;
 pub const ReaderApp = app.ReaderApp;
 pub const APP_DESCRIPTOR = app.APP_DESCRIPTOR;
 
@@ -38,5 +42,6 @@ test {
     _ = translate_overlay;
     _ = sync;
     _ = controller;
+    _ = render;
     _ = app;
 }
