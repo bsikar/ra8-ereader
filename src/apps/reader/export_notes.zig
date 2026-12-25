@@ -240,7 +240,7 @@ fn parseChPage(s: []const u8) ?ChPage {
 }
 
 fn appendStr(out: []u8, pos: usize, s: []const u8) ExportError!usize {
-    if (pos + s.len > out.len) return error.BufferTooSmall;
+    if (pos > out.len or s.len > out.len - pos) return error.BufferTooSmall;
     @memcpy(out[pos .. pos + s.len], s);
     return pos + s.len;
 }
@@ -277,7 +277,7 @@ fn unescapeJsonString(raw: []const u8, out: []u8) ExportError![]const u8 {
     var i: usize = 0;
     while (i < raw.len) {
         if (raw[i] == '\\') {
-            if (i + 1 >= raw.len) return error.InvalidJson;
+            if (raw.len - i < 2) return error.InvalidJson;
             switch (raw[i + 1]) {
                 '"' => {
                     if (out_i < out.len) {
@@ -336,11 +336,11 @@ fn unescapeJsonString(raw: []const u8, out: []u8) ExportError![]const u8 {
                     i += 2;
                 },
                 'u' => {
-                    if (i + 6 > raw.len) return error.InvalidJson;
+                    if (raw.len - i < 6) return error.InvalidJson;
                     const cp = std.fmt.parseInt(u21, raw[i + 2 .. i + 6], 16) catch return error.InvalidJson;
                     if (!std.unicode.utf8ValidCodepoint(cp)) return error.InvalidJson;
                     const need = std.unicode.utf8CodepointSequenceLength(cp) catch return error.InvalidJson;
-                    if (out_i + need <= out.len) {
+                    if (need <= out.len - out_i) {
                         out_i += std.unicode.utf8Encode(cp, out[out_i..]) catch return error.InvalidJson;
                     }
                     i += 6;
@@ -371,6 +371,7 @@ fn extractJsonArray(json: []const u8, comptime key: []const u8) ExportError!?[]c
     while (i < json.len) : (i += 1) {
         if (in_str) {
             if (json[i] == '\\') {
+                if (json.len - i <= 1) break;
                 i += 1;
                 continue;
             }
@@ -400,6 +401,7 @@ fn nextJsonObject(arr: []const u8, cursor: *usize) ?[]const u8 {
     while (i < arr.len) : (i += 1) {
         if (in_str) {
             if (arr[i] == '\\') {
+                if (arr.len - i <= 1) break;
                 i += 1;
                 continue;
             }
@@ -446,6 +448,7 @@ fn extractJsonStringRaw(obj: []const u8, comptime key: []const u8) ?[]const u8 {
     const start = pos;
     while (pos < obj.len) : (pos += 1) {
         if (obj[pos] == '\\') {
+            if (obj.len - pos <= 1) return null;
             pos += 1;
             continue;
         }
@@ -485,7 +488,7 @@ fn utf8SafeLen(slice: []const u8) usize {
     }
     if (end == 0) return 0;
     const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
+    if (expected <= slice.len - (end - 1)) return slice.len;
     return end - 1;
 }
 
@@ -545,4 +548,24 @@ test "export_notes Markdown round-trip and adversarial truncated JSON rejection"
     try std.testing.expectError(error.InvalidJson, importJson("{", &bad));
     try std.testing.expectError(error.InvalidJson, importJson("{\"book_id\":5,\"bookmarks\":[{\"ch\":0", &bad));
     try std.testing.expectError(error.InvalidJson, importJson("{\"book_id\":5,\"highlights\":[{\"ch\":0,\"page\":1,\"quote\":\"bad\\x\"}]}", &bad));
+}
+
+test "export_notes subtraction-safe JSON escape bounds and buffer-too-small rejection" {
+    var out_small: [2]u8 = undefined;
+    // Trailing backslash and truncated \uXXXX escape rejected cleanly.
+    try std.testing.expectError(error.InvalidJson, unescapeJsonString("abc\\", &out_small));
+    try std.testing.expectError(error.InvalidJson, unescapeJsonString("\\u12", &out_small));
+
+    // Exact 2-byte UTF-8 \u00E9 fits in 2 bytes, skipped safely in 1-byte buffer.
+    const exact = try unescapeJsonString("\\u00E9", &out_small);
+    try std.testing.expectEqualStrings("\xC3\xA9", exact);
+    var out_one: [1]u8 = undefined;
+    const clipped = try unescapeJsonString("\\u00E9", &out_one);
+    try std.testing.expectEqualStrings("", clipped);
+
+    // Undersized export buffer fails cleanly via BufferTooSmall.
+    var mgr = AnnotationManager.init();
+    _ = try mgr.addBookmark(1, 0, 1, "Short", 10);
+    var tiny: [8]u8 = undefined;
+    try std.testing.expectError(error.BufferTooSmall, exportJson(&mgr, 1, &tiny));
 }

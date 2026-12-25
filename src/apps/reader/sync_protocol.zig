@@ -443,6 +443,7 @@ fn extractJsonString(json: []const u8, comptime key: []const u8) ?[]const u8 {
     const start = pos;
     while (pos < json.len) : (pos += 1) {
         if (json[pos] == '\\') {
+            if (json.len - pos <= 1) return null;
             pos += 1;
             continue;
         }
@@ -467,14 +468,14 @@ fn copyJsonUnescapedUtf8(dst: []u8, src: []const u8) ProtocolError!u8 {
     var i: usize = 0;
     while (i < src.len) {
         if (src[i] == '\\') {
-            if (i + 1 >= src.len) return error.InvalidJson;
+            if (src.len - i < 2) return error.InvalidJson;
             const esc = src[i + 1];
             if (esc == 'u') {
-                if (i + 6 > src.len) return error.InvalidJson;
+                if (src.len - i < 6) return error.InvalidJson;
                 const cp = std.fmt.parseInt(u21, src[i + 2 .. i + 6], 16) catch return error.InvalidJson;
                 if (!std.unicode.utf8ValidCodepoint(cp)) return error.InvalidJson;
                 const need = std.unicode.utf8CodepointSequenceLength(cp) catch return error.InvalidJson;
-                if (out_i + need <= dst.len) {
+                if (need <= dst.len - out_i) {
                     out_i += std.unicode.utf8Encode(cp, dst[out_i..]) catch return error.InvalidJson;
                 }
                 i += 6;
@@ -556,7 +557,7 @@ fn extractXmlAttr(tag: []const u8, comptime attr: []const u8) ?[]const u8 {
             const pos = cur + rel;
             const before_ok = pos > 0 and (tag[pos - 1] == ' ' or tag[pos - 1] == '\t' or tag[pos - 1] == '\r' or tag[pos - 1] == '\n');
             const after = pos + attr.len;
-            if (before_ok and after + 2 <= tag.len and tag[after] == '=' and tag[after + 1] == q) {
+            if (before_ok and tag.len - after >= 2 and tag[after] == '=' and tag[after + 1] == q) {
                 const s = after + 2;
                 const e = std.mem.indexOfScalar(u8, tag[s..], q) orelse return null;
                 return tag[s .. s + e];
@@ -572,7 +573,7 @@ fn copyUnescapedUtf8(dst: []u8, src: []const u8) u8 {
     var i: usize = 0;
     while (i < src.len and out_i < dst.len) {
         if (src[i] == '&') {
-            if (std.mem.indexOfScalar(u8, src[i..@min(i + 12, src.len)], ';')) |semi| {
+            if (std.mem.indexOfScalar(u8, src[i .. i + @min(@as(usize, 12), src.len - i)], ';')) |semi| {
                 var dec: [8]u8 = undefined;
                 const dlen = epub_mod.decodeEntity(src[i + 1 .. i + semi], &dec);
                 if (dlen > 0) {
@@ -608,12 +609,12 @@ fn utf8SafeLen(slice: []const u8) usize {
     }
     if (end == 0) return 0;
     const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
+    if (expected <= slice.len - (end - 1)) return slice.len;
     return end - 1;
 }
 
 fn appendLit(out: []u8, pos: usize, lit: []const u8) ProtocolError!usize {
-    if (pos + lit.len > out.len) return error.BufferTooSmall;
+    if (pos > out.len or lit.len > out.len - pos) return error.BufferTooSmall;
     @memcpy(out[pos .. pos + lit.len], lit);
     return pos + lit.len;
 }
@@ -663,8 +664,8 @@ test "OPDS 1.2 Atom XML feed parser handles pagination, entities, and malformed 
 
     const feed = try parseOpdsAtomFeed(xml);
     try std.testing.expectEqualStrings("Sci-Fi & Fantasy", feed.title());
-    try std.testing.expectEqualStrings("/opds?page=2", feed.nextHref().?);
-    try std.testing.expectEqualStrings("/opds/search?q={searchTerms}", feed.searchHref().?);
+    try std.testing.expectEqualStrings("/opds?page=2", feed.nextHref() orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqualStrings("/opds/search?q={searchTerms}", feed.searchHref() orelse return error.TestUnexpectedResult);
     try std.testing.expectEqual(@as(usize, 1), feed.entry_count);
     try std.testing.expectEqualStrings("Left Hand & Darkness", feed.entries[0].title());
     try std.testing.expectEqual(@as(u64, 512000), feed.entries[0].length_bytes);
@@ -734,4 +735,22 @@ test "LAN drop 6-digit PIN receiver enforces auth lockout, path safety, chunk bo
     _ = try rx.feedChunk(0, payload);
     try std.testing.expectError(error.DigestMismatch, rx.finish());
     try std.testing.expectEqual(ReceiverState.failed, rx.state);
+}
+
+test "sync_protocol subtraction-safe JSON/XML escape bounds and encode buffer guard" {
+    var dst2: [2]u8 = undefined;
+    try std.testing.expectError(error.InvalidJson, copyJsonUnescapedUtf8(&dst2, "x\\"));
+    try std.testing.expectError(error.InvalidJson, copyJsonUnescapedUtf8(&dst2, "\\u12"));
+    const n2 = try copyJsonUnescapedUtf8(&dst2, "\\u00E9");
+    try std.testing.expectEqualStrings("\xC3\xA9", dst2[0..n2]);
+    var dst1: [1]u8 = undefined;
+    const n1 = try copyJsonUnescapedUtf8(&dst1, "\\u00E9");
+    try std.testing.expectEqual(@as(u8, 0), n1);
+
+    try std.testing.expect(extractXmlAttr("<link href", "href") == null);
+    try std.testing.expect(extractXmlAttr("<link href=", "href") == null);
+
+    const snap = sync_mod.ProgressSnapshot.make(1, "doc", 1, 500, 100, "dev");
+    var tiny: [12]u8 = undefined;
+    try std.testing.expectError(error.BufferTooSmall, encodeKosyncJson(snap, &tiny));
 }

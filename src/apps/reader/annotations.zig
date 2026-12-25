@@ -288,6 +288,10 @@ pub const AnnotationManager = struct {
 
     /// Serializes all bookmarks and highlights into a deterministic CRC-32-protected binary blob.
     pub fn serialize(self: *const AnnotationManager, out: []u8) AnnotationError!usize {
+        if (self.bookmark_count > MAX_BOOKMARKS or self.highlight_count > MAX_HIGHLIGHTS) return error.StoreFull;
+        const bm_count_u16 = std.math.cast(u16, self.bookmark_count) orelse return error.StoreFull;
+        const hl_count_u16 = std.math.cast(u16, self.highlight_count) orelse return error.StoreFull;
+
         var pos: usize = 0;
         try ensureRoom(out, pos, 14);
         @memcpy(out[pos .. pos + 4], &WIRE_MAGIC);
@@ -296,9 +300,9 @@ pub const AnnotationManager = struct {
         pos += 2;
         std.mem.writeInt(u32, out[pos..][0..4], self.next_id, .little);
         pos += 4;
-        std.mem.writeInt(u16, out[pos..][0..2], @intCast(self.bookmark_count), .little);
+        std.mem.writeInt(u16, out[pos..][0..2], bm_count_u16, .little);
         pos += 2;
-        std.mem.writeInt(u16, out[pos..][0..2], @intCast(self.highlight_count), .little);
+        std.mem.writeInt(u16, out[pos..][0..2], hl_count_u16, .little);
         pos += 2;
 
         for (self.bookmarks[0..self.bookmark_count]) |bm| {
@@ -380,7 +384,7 @@ pub const AnnotationManager = struct {
         if (bm_count > MAX_BOOKMARKS or hl_count > MAX_HIGHLIGHTS) return error.StoreFull;
 
         for (0..bm_count) |i| {
-            if (pos + 23 > payload_end) return error.CorruptPayload;
+            if (payload_end - pos < 23) return error.CorruptPayload;
             var bm = Bookmark{
                 .id = std.mem.readInt(u32, data[pos..][0..4], .little),
                 .book_id = std.mem.readInt(u32, data[pos + 4 ..][0..4], .little),
@@ -390,7 +394,7 @@ pub const AnnotationManager = struct {
             };
             const llen = data[pos + 22];
             pos += 23;
-            if (llen > MAX_LABEL_LEN or pos + llen > payload_end) return error.CorruptPayload;
+            if (llen > MAX_LABEL_LEN or llen > payload_end - pos) return error.CorruptPayload;
             @memcpy(bm.label_buf[0..llen], data[pos .. pos + llen]);
             bm.label_len = llen;
             pos += llen;
@@ -402,7 +406,7 @@ pub const AnnotationManager = struct {
         mgr.bookmark_count = bm_count;
 
         for (0..hl_count) |i| {
-            if (pos + 43 > payload_end) return error.CorruptPayload;
+            if (payload_end - pos < 43) return error.CorruptPayload;
             var hl = Highlight{
                 .id = std.mem.readInt(u32, data[pos..][0..4], .little),
                 .locator = .{
@@ -420,7 +424,7 @@ pub const AnnotationManager = struct {
             const nlen = std.mem.readInt(u16, data[pos + 41 ..][0..2], .little);
             pos += 43;
             if (qlen > MAX_QUOTE_LEN or nlen > MAX_NOTE_LEN) return error.CorruptPayload;
-            if (pos + qlen + nlen > payload_end) return error.CorruptPayload;
+            if (@as(usize, qlen) + @as(usize, nlen) > payload_end - pos) return error.CorruptPayload;
             @memcpy(hl.quote_buf[0..qlen], data[pos .. pos + qlen]);
             hl.quote_len = qlen;
             pos += qlen;
@@ -545,7 +549,7 @@ pub const AnnotationManager = struct {
 };
 
 fn ensureRoom(buf: []const u8, pos: usize, needed: usize) AnnotationError!void {
-    if (pos + needed > buf.len) return error.BufferTooSmall;
+    if (pos > buf.len or needed > buf.len - pos) return error.BufferTooSmall;
 }
 
 fn utf8SafeLen(slice: []const u8) usize {
@@ -558,7 +562,7 @@ fn utf8SafeLen(slice: []const u8) usize {
     }
     if (end == 0) return 0;
     const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
+    if (expected <= slice.len - (end - 1)) return slice.len;
     return end - 1;
 }
 
@@ -720,4 +724,36 @@ test "annotations multi-book isolation, empty export, and error handling" {
     var tiny: [8]u8 = undefined;
     try std.testing.expectError(error.BufferTooSmall, mgr.serialize(&tiny));
     try std.testing.expectError(error.CorruptPayload, AnnotationManager.deserialize(&tiny));
+}
+
+test "annotations ensureRoom overflow safety and valid-CRC truncated record rejection" {
+    const buf: [16]u8 = @splat(0);
+    // Large needed or pos past len must reject via BufferTooSmall without wrapping pos + needed.
+    try std.testing.expectError(error.BufferTooSmall, ensureRoom(&buf, 8, std.math.maxInt(usize)));
+    try std.testing.expectError(error.BufferTooSmall, ensureRoom(&buf, 20, 1));
+    try ensureRoom(&buf, 16, 0);
+
+    // Corrupted counts > MAX rejected before u16 cast in serialize.
+    var bad_mgr = AnnotationManager.init();
+    bad_mgr.bookmark_count = MAX_BOOKMARKS + 1;
+    var out: [64]u8 = undefined;
+    try std.testing.expectError(error.StoreFull, bad_mgr.serialize(&out));
+
+    // Valid-CRC frame claiming 1 bookmark with truncated payload rejected as CorruptPayload.
+    var trunc_bm: [22]u8 = @splat(0);
+    @memcpy(trunc_bm[0..4], &WIRE_MAGIC);
+    std.mem.writeInt(u16, trunc_bm[4..6], WIRE_VERSION, .little);
+    std.mem.writeInt(u32, trunc_bm[6..10], 1, .little);
+    std.mem.writeInt(u16, trunc_bm[10..12], 1, .little);
+    std.mem.writeInt(u32, trunc_bm[18..22], ieeeCrc32(trunc_bm[0..18]), .little);
+    try std.testing.expectError(error.CorruptPayload, AnnotationManager.deserialize(&trunc_bm));
+
+    // Valid-CRC frame claiming 1 highlight with truncated payload rejected as CorruptPayload.
+    var trunc_hl: [22]u8 = @splat(0);
+    @memcpy(trunc_hl[0..4], &WIRE_MAGIC);
+    std.mem.writeInt(u16, trunc_hl[4..6], WIRE_VERSION, .little);
+    std.mem.writeInt(u32, trunc_hl[6..10], 1, .little);
+    std.mem.writeInt(u16, trunc_hl[12..14], 1, .little);
+    std.mem.writeInt(u32, trunc_hl[18..22], ieeeCrc32(trunc_hl[0..18]), .little);
+    try std.testing.expectError(error.CorruptPayload, AnnotationManager.deserialize(&trunc_hl));
 }

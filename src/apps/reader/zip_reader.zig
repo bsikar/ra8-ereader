@@ -344,7 +344,7 @@ fn locateEocd(data: []const u8) ZipError!usize {
     while (true) {
         if (readU32Le(data, pos) == EOCD_SIG) {
             const comment_len = readU16Le(data, pos + 20);
-            if (pos + 22 + @as(usize, comment_len) == data.len) return pos;
+            if (data.len - pos - 22 == comment_len) return pos;
         }
         if (pos == search_start) break;
         pos -= 1;
@@ -401,8 +401,8 @@ pub fn inflateRaw(src: []const u8, out: []u8) ZipError!usize {
                 const len = try br.readU16Le();
                 const nlen = try br.readU16Le();
                 if (len != ~nlen) return error.InvalidDeflateStream;
-                if (len > src.len - br.byte_pos) return error.InvalidDeflateStream;
-                if (len > out.len - out_pos) return error.OutputBufferTooSmall;
+                if (br.byte_pos > src.len or len > src.len - br.byte_pos) return error.InvalidDeflateStream;
+                if (out_pos > out.len or len > out.len - out_pos) return error.OutputBufferTooSmall;
                 @memcpy(out[out_pos .. out_pos + len], src[br.byte_pos .. br.byte_pos + len]);
                 br.byte_pos += len;
                 out_pos += len;
@@ -446,18 +446,18 @@ pub fn inflateRaw(src: []const u8, out: []u8) ZipError!usize {
                     } else if (sym == 16) {
                         if (idx == 0) return error.InvalidHuffmanTree;
                         const rep: usize = 3 + (try br.readBits(2));
-                        if (idx + rep > total) return error.InvalidHuffmanTree;
+                        if (rep > total - idx) return error.InvalidHuffmanTree;
                         const prev = lengths[idx - 1];
                         @memset(lengths[idx .. idx + rep], prev);
                         idx += rep;
                     } else if (sym == 17) {
                         const rep: usize = 3 + (try br.readBits(3));
-                        if (idx + rep > total) return error.InvalidHuffmanTree;
+                        if (rep > total - idx) return error.InvalidHuffmanTree;
                         @memset(lengths[idx .. idx + rep], 0);
                         idx += rep;
                     } else if (sym == 18) {
                         const rep: usize = 11 + (try br.readBits(7));
-                        if (idx + rep > total) return error.InvalidHuffmanTree;
+                        if (rep > total - idx) return error.InvalidHuffmanTree;
                         @memset(lengths[idx .. idx + rep], 0);
                         idx += rep;
                     } else {
@@ -510,7 +510,7 @@ const BitReader = struct {
         }
         // Rewind any whole buffered bytes back into byte_pos.
         while (self.bit_count >= 8) {
-            self.byte_pos -= 1;
+            self.byte_pos -|= 1;
             self.bit_count -= 8;
         }
         self.bit_buf = 0;
@@ -518,7 +518,7 @@ const BitReader = struct {
     }
 
     fn readU16Le(self: *BitReader) ZipError!u16 {
-        if (self.byte_pos + 2 > self.src.len) return error.InvalidDeflateStream;
+        if (self.byte_pos > self.src.len or self.src.len - self.byte_pos < 2) return error.InvalidDeflateStream;
         const v = std.mem.readInt(u16, self.src[self.byte_pos..][0..2], .little);
         self.byte_pos += 2;
         return v;
@@ -628,7 +628,7 @@ fn decodeHuffmanBlock(
             if (dsym >= 30) return error.InvalidDeflateStream;
             const dist: usize = @as(usize, dist_base[dsym]) + @as(usize, @intCast(try br.readBits(dist_extra[dsym])));
             if (dist == 0 or dist > out_pos) return error.InvalidBackReference;
-            if (out_pos + match_len > out.len) return error.OutputBufferTooSmall;
+            if (out_pos > out.len or match_len > out.len - out_pos) return error.OutputBufferTooSmall;
 
             for (0..match_len) |_| {
                 out[out_pos] = out[out_pos - dist];
@@ -834,4 +834,42 @@ test "zip_reader fault injection: corrupt archives, traversal paths, crc/size mi
     try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&.{0b0000_0111}, &out_buf));
     try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&.{ 0x01, 0x04, 0x00, 0x00, 0x00 }, &out_buf));
     try std.testing.expectError(error.InvalidDeflateStream, inflateRaw(&.{}, &out_buf));
+}
+
+test "zip_reader BitReader alignToByte underflow guard, readU16Le bounds, and match_len overflow check" {
+    // Direct alignToByte with byte_pos == 0 and buffered bits must saturate cleanly without underflow.
+    var br_under = BitReader{ .src = "ab", .byte_pos = 0, .bit_buf = 0xABCD, .bit_count = 16 };
+    br_under.alignToByte();
+    try std.testing.expectEqual(@as(usize, 0), br_under.byte_pos);
+    try std.testing.expectEqual(@as(u6, 0), br_under.bit_count);
+    try std.testing.expectEqual(@as(u64, 0), br_under.bit_buf);
+
+    // readU16Le rejects byte_pos at EOF, 1 byte before EOF, and past EOF without overflow.
+    var br_eof = BitReader{ .src = "x", .byte_pos = 0 };
+    try std.testing.expectError(error.InvalidDeflateStream, br_eof.readU16Le());
+    var br_past = BitReader{ .src = "xy", .byte_pos = 5 };
+    try std.testing.expectError(error.InvalidDeflateStream, br_past.readU16Le());
+
+    // Fixed-Huffman DEFLATE stream: literal 'A' followed by (len=4, dist=1) -> "AAAAA" (5 bytes).
+    // Verify exact 5-byte output succeeds and 4-byte output rejects via OutputBufferTooSmall.
+    // BFINAL=1 (1b), BTYPE=01 (2b), lit 'A'=65 (8b rev 0x71->0b01110001 => 0b10001110),
+    // len=4 sym=258 (7b code 0000010 rev => 0100000), dist=1 sym=0 (5b 00000), EOB=256 (7b 0000000).
+    // Bit stream LSB-first:
+    // bits 0..2:   1, 1, 0
+    // bits 3..10:  'A' (65 + 48 = 113 = 0b01110001, MSB-first -> LSB-first: 0,1,1,1,0,0,0,1)
+    // bits 11..17: sym 258 (code 2 = 0b0000010, MSB-first -> LSB-first: 0,0,0,0,0,1,0)
+    // bits 18..22: dist 0 (0,0,0,0,0)
+    // bits 23..29: EOB 256 (0,0,0,0,0,0,0)
+    const fixed_rle = [_]u8{
+        0b0111_0011, // bits 0..7:  1,1,0, 0,1,1,1,0
+        0b0000_0100, // bits 8..15: 0,0,1, 0,0,0,0,0
+        0b0000_0001, // bits 16..23: 1,0, 0,0,0,0,0, 0
+        0b0000_0000, // bits 24..31: 0,0,0,0,0,0,0,0
+    };
+    var exact_out: [5]u8 = undefined;
+    const inflated_n = try inflateRaw(&fixed_rle, &exact_out);
+    try std.testing.expectEqualStrings("AAAAA", exact_out[0..inflated_n]);
+
+    var short_out: [4]u8 = undefined;
+    try std.testing.expectError(error.OutputBufferTooSmall, inflateRaw(&fixed_rle, &short_out));
 }

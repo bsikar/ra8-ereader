@@ -120,15 +120,16 @@ pub const OpdsBrowser = struct {
     }
 
     pub fn currentUrl(self: *const OpdsBrowser) ?[]const u8 {
-        if (self.nav_depth == 0) return null;
+        if (self.nav_depth == 0 or self.nav_depth > MAX_NAV_DEPTH) return null;
         const top = self.nav_depth - 1;
-        return self.nav_stack[top][0..self.nav_lens[top]];
+        const len = @min(@as(usize, self.nav_lens[top]), MAX_URL_LEN);
+        return self.nav_stack[top][0..len];
     }
 
     pub fn goBack(self: *OpdsBrowser) SyncError![]const u8 {
-        if (self.nav_depth <= 1) return error.HistoryEmpty;
+        if (self.nav_depth <= 1 or self.nav_depth > MAX_NAV_DEPTH) return error.HistoryEmpty;
         self.nav_depth -= 1;
-        return self.currentUrl().?;
+        return self.currentUrl() orelse return error.HistoryEmpty;
     }
 
     pub fn feedTitle(self: *const OpdsBrowser) []const u8 {
@@ -549,7 +550,7 @@ fn extractAttr(tag: []const u8, comptime attr_name: []const u8) ?[]const u8 {
             const pos = cur + rel;
             const before_ok = pos > 0 and (tag[pos - 1] == ' ' or tag[pos - 1] == '\t' or tag[pos - 1] == '\r' or tag[pos - 1] == '\n');
             const after = pos + attr_name.len;
-            if (before_ok and after + 2 <= tag.len and tag[after] == '=' and tag[after + 1] == q) {
+            if (before_ok and tag.len - after >= 2 and tag[after] == '=' and tag[after + 1] == q) {
                 const val_start = after + 2;
                 const end_rel = std.mem.indexOfScalar(u8, tag[val_start..], q) orelse return null;
                 return tag[val_start .. val_start + end_rel];
@@ -570,7 +571,7 @@ fn utf8SafeLen(slice: []const u8) usize {
     }
     if (end == 0) return 0;
     const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
+    if (expected <= slice.len - (end - 1)) return slice.len;
     return end - 1;
 }
 
@@ -758,4 +759,20 @@ test "sync error paths, prefer_local/remote policies, and USB disconnect" {
     sync.usb_msc.onHostMount();
     sync.usb_msc.onUsbDisconnect();
     try std.testing.expectEqual(UsbMscState.unmounted_needs_rescan, sync.usb_msc.state);
+}
+
+test "sync OpdsBrowser goBack/currentUrl bounds and extractAttr EOF safety" {
+    var opds = OpdsBrowser.init();
+    try opds.pushUrl("https://opds.example.com/a");
+    try std.testing.expectError(error.HistoryEmpty, opds.goBack());
+
+    // Corrupted nav_depth exceeding MAX_NAV_DEPTH fails closed without panic/OOB.
+    opds.nav_depth = MAX_NAV_DEPTH + 3;
+    try std.testing.expect(opds.currentUrl() == null);
+    try std.testing.expectError(error.HistoryEmpty, opds.goBack());
+
+    // Truncated XML attribute right at end of tag returns null cleanly.
+    try std.testing.expect(extractAttr("<link href", "href") == null);
+    try std.testing.expect(extractAttr("<link href=", "href") == null);
+    try std.testing.expectEqualStrings("/ok", extractAttr("<link href=\"/ok\"/>", "href") orelse return error.TestUnexpectedResult);
 }
