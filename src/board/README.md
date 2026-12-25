@@ -83,6 +83,9 @@ from `bsikar/ra8-hardware`:
   preservation), and crash-loop safe-mode orchestrator tying together
   startup, clocks, SDRAM/OSPI, DMA, low-power wake, MPU/IPC, bringup,
   selftest, and `bsp_bindings` handles for `main.zig` and `cpu1_main.zig`.
+- `deep_hardening.zig` -- Deep register-sequence, power-tree rail-ordering,
+  DMA/OSPI/SDRAM timing, clock-tree PLL bounds, and dual-core handoff
+  fault-injection property test suite.
 - `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
   with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero

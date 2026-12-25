@@ -478,7 +478,11 @@ const HardwareBringupCtx = struct {
             self.skipped.cpu1_m33 = true;
             return .ok;
         }
-        if ((self.cfg.cpu1_vtor_addr & 0x7F) != 0) {
+        const cpu1_mram = linker_contract.mram_cpu1_audio_dsp;
+        if ((self.cfg.cpu1_vtor_addr & 0x7F) != 0 or
+            self.cfg.cpu1_vtor_addr < cpu1_mram.base or
+            self.cfg.cpu1_vtor_addr >= cpu1_mram.base + cpu1_mram.size)
+        {
             return .{ .fault = .cpu1_boot_timeout };
         }
         if (self.boot_mode != .warm_wake_standby) {
@@ -566,6 +570,7 @@ fn classifyBootAndUpdateControl(
 
 /// Unified Cortex-M85 (CPU0) board initialization entrypoint ready for `src/main.zig`.
 pub fn initCpu0Board(mmio: hal_mmio.MmioBus, cfg: Cpu0InitConfig) BoardInitError!Cpu0BoardHandles {
+    if (cfg.core_config.core != .cpu0_m85) return error.StartupFailed;
     startup.initCoreRegisters(mmio, cfg.core_config) catch return error.StartupFailed;
     dma_channels.validateAll() catch return error.DmaContractFailed;
 
@@ -650,6 +655,12 @@ pub fn initCpu0Board(mmio: hal_mmio.MmioBus, cfg: Cpu0InitConfig) BoardInitError
 
 /// Unified Cortex-M33 (CPU1) audio daemon board initialization ready for `src/cpu1_main.zig`.
 pub fn initCpu1Board(mmio: hal_mmio.MmioBus, cfg: Cpu1InitConfig) BoardInitError!Cpu1BoardHandles {
+    comptime {
+        if (@offsetOf(ipc_layout.MailboxHeader, "cpu1_fault_code") != @offsetOf(ipc_layout.MailboxHeader, "cpu1_ready") + 2) {
+            @compileError("MailboxHeader cpu1_ready/cpu1_fault_code word packing changed");
+        }
+    }
+    if (cfg.core_config.core != .cpu1_m33) return error.StartupFailed;
     startup.initCoreRegisters(mmio, cfg.core_config) catch return error.StartupFailed;
     dma_channels.validateAll() catch return error.DmaContractFailed;
 

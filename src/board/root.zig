@@ -28,6 +28,7 @@ pub const bsp_bindings = @import("bsp_bindings.zig");
 pub const board_selftest = @import("board_selftest.zig");
 pub const bringup = @import("bringup.zig");
 pub const board_init = @import("board_init.zig");
+pub const deep_hardening = @import("deep_hardening.zig");
 
 // Compile-time guarantee that every BSP table, IPC layout, partition contract,
 // generated linker script, and DMA channel assignment is consistent on import.
@@ -64,4 +65,5 @@ test {
     _ = board_selftest;
     _ = bringup;
     _ = board_init;
+    _ = deep_hardening;
 }

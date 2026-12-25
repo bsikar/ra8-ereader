@@ -100,6 +100,99 @@ pub const rails: [25]RailSpec = .{
     .{ .name = "-12V0_HP", .regulator = "LT8582EDKD#TRPBF", .enable_gpio = "AUDIO_DESK_EN" },
 };
 
+pub const RailDependency = struct {
+    parent: []const u8,
+    child: []const u8,
+};
+
+/// Canonical Rev 1.1 parent-before-child power-on ordering rules.
+pub const rail_dependencies = [_]RailDependency{
+    .{ .parent = "VSYS", .child = "+3V3_AON" },
+    .{ .parent = "VSYS", .child = "+3V3_SYS" },
+    .{ .parent = "+3V3_SYS", .child = "+3V3_MCU" },
+    .{ .parent = "+3V3_SYS", .child = "+3V3_USB" },
+    .{ .parent = "+3V3_SYS", .child = "+3V3_SD" },
+    .{ .parent = "+3V3_SYS", .child = "+3V3_RADIO" },
+    .{ .parent = "+3V3_SYS", .child = "+3V3_TP" },
+    .{ .parent = "+3V3_SYS", .child = "+3V3_AUDIO_DIG" },
+    .{ .parent = "VSYS", .child = "+5V0_PERIPH" },
+    .{ .parent = "+5V0_PERIPH", .child = "+3V3_EPD" },
+    .{ .parent = "+3V3_EPD", .child = "EPD_HV_RAILS" },
+    .{ .parent = "+3V3_SYS", .child = "+1V8_SYS" },
+    .{ .parent = "+1V8_SYS", .child = "+1V8_MIPI_HOST" },
+    .{ .parent = "+1V8_MIPI_HOST", .child = "CAM_3V3" },
+    .{ .parent = "+3V3_AUDIO_DIG", .child = "+5V5_AUDIO_PRE" },
+    .{ .parent = "+3V3_AUDIO_DIG", .child = "-5V5_AUDIO_PRE" },
+    .{ .parent = "+5V5_AUDIO_PRE", .child = "+5V0_AUDIO" },
+    .{ .parent = "-5V5_AUDIO_PRE", .child = "-5V0_AUDIO" },
+    .{ .parent = "+5V0_AUDIO", .child = "+12V0_HP" },
+    .{ .parent = "-5V0_AUDIO", .child = "-12V0_HP" },
+};
+
+comptime {
+    @setEvalBranchQuota(20_000);
+    for (rail_dependencies) |dep| {
+        if (findRail(dep.parent) == null) @compileError("unknown parent rail in rail_dependencies");
+        if (findRail(dep.child) == null) @compileError("unknown child rail in rail_dependencies");
+    }
+}
+
+pub const RailSequenceError = error{
+    UnknownRail,
+    DuplicateRail,
+    ParentRailNotEnabled,
+    ChildRailStillEnabled,
+};
+
+pub fn findRail(name: []const u8) ?RailSpec {
+    for (rails) |r| {
+        if (std.mem.eql(u8, r.name, name)) return r;
+    }
+    return null;
+}
+
+fn railIndex(name: []const u8) ?usize {
+    for (rails, 0..) |r, idx| {
+        if (std.mem.eql(u8, r.name, name)) return idx;
+    }
+    return null;
+}
+
+/// Verify that a rail power-on sequence satisfies every parent-before-child edge.
+pub fn validateRailPowerOnOrder(sequence: []const []const u8) RailSequenceError!void {
+    var enabled: [rails.len]bool = @splat(false);
+    for (sequence) |name| {
+        const idx = railIndex(name) orelse return error.UnknownRail;
+        if (enabled[idx]) return error.DuplicateRail;
+        for (rail_dependencies) |dep| {
+            if (std.mem.eql(u8, dep.child, name)) {
+                const p_idx = railIndex(dep.parent) orelse return error.UnknownRail;
+                if (!enabled[p_idx]) return error.ParentRailNotEnabled;
+            }
+        }
+        enabled[idx] = true;
+    }
+}
+
+/// Verify that a rail power-off sequence disables every child before its parent.
+pub fn validateRailPowerOffOrder(initial_enabled: []const []const u8, off_sequence: []const []const u8) RailSequenceError!void {
+    var enabled: [rails.len]bool = @splat(false);
+    for (initial_enabled) |name| {
+        const idx = railIndex(name) orelse return error.UnknownRail;
+        enabled[idx] = true;
+    }
+    for (off_sequence) |name| {
+        const idx = railIndex(name) orelse return error.UnknownRail;
+        for (rail_dependencies) |dep| {
+            if (std.mem.eql(u8, dep.parent, name)) {
+                const c_idx = railIndex(dep.child) orelse return error.UnknownRail;
+                if (enabled[c_idx]) return error.ChildRailStillEnabled;
+            }
+        }
+        enabled[idx] = false;
+    }
+}
+
 test "battery, thermal, and display safety bounds are consistent" {
     try std.testing.expect(battery.min_cutoff_mv < battery.nominal_mv);
     try std.testing.expect(battery.nominal_mv < battery.longevity_charge_mv);

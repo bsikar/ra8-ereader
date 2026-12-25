@@ -380,6 +380,20 @@ pub const timers = struct {
         return true;
     }
 
+    /// Program a single GPT10 frontlight channel (`GTCCRA` for cool, `GTCCRB` for warm)
+    /// without overwriting the sibling channel's compare register.
+    pub fn setFrontlightChannelPwm(mmio: MmioBus, is_warm: bool, period: u32, duty: u32) bool {
+        if (period == 0 or duty > period) return false;
+        const b = gptBase(gpt_frontlight_channel) orelse return false;
+        mmio.write32(b + off_gtwp, gtwp_unlock);
+        mmio.write32(b + off_gtpr, period);
+        mmio.write32(b + off_gtpbr, period);
+        mmio.write32(b + (if (is_warm) off_gtccrb else off_gtccra), duty);
+        mmio.write32(b + off_gtstr, @as(u32, 1) << gpt_frontlight_channel);
+        mmio.write32(b + off_gtwp, gtwp_lock);
+        return true;
+    }
+
     /// Configure and start an AGT low-power periodic timer (`reload` counts).
     pub fn startAgtPeriodic(mmio: MmioBus, channel: u8, reload: u16, mr1: u8, mr2: u8) bool {
         const b = agtBase(channel) orelse return false;

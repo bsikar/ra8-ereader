@@ -70,8 +70,49 @@ pub const MemInitError = error{
     SdramInitTimeout,
     SdramWalkingOnesFailed,
     SdramAddressAliasFailed,
+    InvalidSdramTestWindow,
     InvalidOspiAddrBytes,
     UnexpectedJedecId,
+    InvalidSdramTiming,
+    InvalidOspiTiming,
+};
+
+/// `IS42S16320F-6BLI` (64 MiB, 8192 rows / 64 ms) SDRAMC timing envelope.
+pub const SdramTimingSpec = struct {
+    sdclk_hz: u32,
+    cas_latency: u8 = 3,
+    trcd_cycles: u8 = 3,
+    trp_cycles: u8 = 3,
+    tras_cycles: u8 = 6,
+    trc_cycles: u8 = 9,
+    refresh_interval_ns: u32 = 7_800,
+
+    pub fn validate(self: SdramTimingSpec) MemInitError!void {
+        // IS42S16320F-6BLI max 166 MHz, RA8P1 SDRAMC SDCLK <= 120 MHz, tREFI <= 7812 ns.
+        if (self.sdclk_hz == 0 or self.sdclk_hz > 120_000_000) return error.InvalidSdramTiming;
+        if (self.cas_latency != 2 and self.cas_latency != 3) return error.InvalidSdramTiming;
+        if (self.trcd_cycles < 2 or self.trcd_cycles > 4) return error.InvalidSdramTiming;
+        if (self.trp_cycles < 2 or self.trp_cycles > 4) return error.InvalidSdramTiming;
+        if (self.tras_cycles < 4 or self.tras_cycles > 10) return error.InvalidSdramTiming;
+        if (self.trc_cycles < self.tras_cycles + self.trp_cycles) return error.InvalidSdramTiming;
+        if (self.refresh_interval_ns == 0 or self.refresh_interval_ns > 7_812) return error.InvalidSdramTiming;
+    }
+};
+
+/// `IS25LX512M-JHLE` Octal SPI NOR (OSPI0 CS1) timing envelope.
+pub const OspiTimingSpec = struct {
+    sclk_hz: u32,
+    dtr_mode: bool = false,
+    addr_bytes: u8 = 4,
+    dummy_cycles: u8 = 8,
+
+    pub fn validate(self: OspiTimingSpec) MemInitError!void {
+        const max_hz: u32 = if (self.dtr_mode) 100_000_000 else 133_000_000;
+        if (self.sclk_hz == 0 or self.sclk_hz > max_hz) return error.InvalidOspiTiming;
+        if (self.addr_bytes != 3 and self.addr_bytes != 4) return error.InvalidOspiAddrBytes;
+        const min_dummy: u8 = if (self.dtr_mode) 16 else 8;
+        if (self.dummy_cycles < min_dummy or self.dummy_cycles > 31) return error.InvalidOspiTiming;
+    }
 };
 
 pub const SdramConfig = struct {
@@ -119,6 +160,12 @@ pub fn initSdram16Bit(mmio: hal_mmio.MmioBus, cfg: SdramConfig) MemInitError!voi
 /// Non-destructive walking-ones data test + power-of-two address-line alias test
 /// across a caller-selected base inside the 64 MiB SDRAM window.
 pub fn runSdramWalkingOnes(mmio: hal_mmio.MmioBus, test_base: usize, span_bytes: usize) MemInitError!void {
+    const sdram_end = memory_map.sdram.base + memory_map.sdram.size_bytes;
+    const effective_span = @max(span_bytes, 4);
+    const end_addr = std.math.add(usize, test_base, effective_span) catch return error.InvalidSdramTestWindow;
+    if (test_base < memory_map.sdram.base or (test_base & 3) != 0 or end_addr > sdram_end) {
+        return error.InvalidSdramTestWindow;
+    }
     // 1. Walking-ones across all 32 data bits (exercises both 16-bit beats on DQ0..15).
     for (0..32) |bit| {
         const pattern: u32 = @as(u32, 1) << @intCast(bit);
