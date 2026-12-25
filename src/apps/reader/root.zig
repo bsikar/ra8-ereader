@@ -24,6 +24,7 @@ pub const app = @import("app.zig");
 pub const os_wiring = @import("os_wiring.zig");
 pub const comms_sensors_bridge = @import("comms_sensors_bridge.zig");
 pub const storage_sync_bridge = @import("storage_sync_bridge.zig");
+pub const sync_security_bridge = @import("sync_security_bridge.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
 pub const FontFamily = settings.FontFamily;
@@ -70,6 +71,11 @@ pub const SensorsBridge = comms_sensors_bridge.SensorsBridge;
 pub const Fat32CatalogBridge = storage_sync_bridge.Fat32CatalogBridge;
 pub const DisplayAaBridge = storage_sync_bridge.DisplayAaBridge;
 pub const RtcCalendarBridge = storage_sync_bridge.RtcCalendarBridge;
+pub const SyncOsBridge = sync_security_bridge.SyncOsBridge;
+pub const SecurityBridge = sync_security_bridge.SecurityBridge;
+pub const DiagnosticsBridge = sync_security_bridge.DiagnosticsBridge;
+pub const encodeFbk1Backup = sync_security_bridge.encodeFbk1Backup;
+pub const decodeFbk1Backup = sync_security_bridge.decodeFbk1Backup;
 
 test {
     _ = settings;
@@ -93,4 +99,5 @@ test {
     _ = os_wiring;
     _ = comms_sensors_bridge;
     _ = storage_sync_bridge;
+    _ = sync_security_bridge;
 }

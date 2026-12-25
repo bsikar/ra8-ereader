@@ -27,6 +27,7 @@ First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs
 | `os_wiring.zig` | Comptime `fw_os.ui.*` (`ListView`/`GridView`/`ModalDialog`/`ToastQueue`/`VirtualKeyboard` search + 6-digit PIN) shell and `fw_os.StateStore` persistence (namespace `0x50`) for theme, typography, margins, RTL default, position, and `ReadingStats`. |
 | `comms_sensors_bridge.zig` | Comptime bridges for `fw_drv_comms` (`HttpClient` OPDS/KOSync + `SdhiBlockDevice` hot-eject) and `fw_drv_sensors` (`TT21100` gestures + `LIS2DTW12` 0/90/180/270 deg orientation). |
 | `storage_sync_bridge.zig` | Comptime bridges for `fw_drv_comms.fat32` (`/books/` directory walk -> `catalog_scanner` -> `LibraryShelf`), `fw_drv_display.{bitmap_font,transitions}` (4-bpp AA typography, icons, `DU` strip page turns, `GC16` anti-ghost clear), and `fw_drv_rtc.calendar` (UTC/local DST timestamps for bookmarks & reading stats). |
+| `sync_security_bridge.zig` | Comptime bridges for `fw_os_sync` (`SyncQueue` offline turn coalescing, `LamportClock` + `mergeAnnotations` union, `SyncScheduler` battery/thermal/DSD512 gate, `CatalogBrowser`/`DownloadQueue`, and `BundleWriter`/`BundleReader` `'FBK1'` secret-excluding backup/restore), `fw_os_security` (`EncryptedSecretStore` at-rest KOSync/OPDS credentials + fail-closed `TlsPinTable` SPKI pinning), and `fw_os_diagnostics` (`FlightRecorder` structured telemetry). |
 | `root.zig` | Package facade re-exporting all sub-modules and `ReaderApp`. |
 
 ## Testing
