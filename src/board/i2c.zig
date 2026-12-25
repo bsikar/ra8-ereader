@@ -191,11 +191,20 @@ pub fn isValid7BitAddress(address: u7) bool {
     return address >= 0x08 and address <= 0x77;
 }
 
-pub fn busSpec(id: BusId) BusSpec {
-    for (buses) |b| {
-        if (b.id == id) return b;
+comptime {
+    for (buses, 0..) |b, idx| {
+        if (@backingInt(b.id) != idx) @compileError("i2c.buses order must match BusId enum");
     }
-    unreachable;
+}
+
+pub fn busSpec(id: BusId) BusSpec {
+    return switch (id) {
+        .i2c_pd_local => buses[0],
+        .i2c_pwr => buses[1],
+        .i2c_sens => buses[2],
+        .iic1_cam => buses[3],
+        .i2c_pdb_local => buses[4],
+    };
 }
 
 pub fn findDevice(bus: BusId, address_7bit: u7) ?DeviceSpec {
@@ -220,15 +229,21 @@ test "i2c registry lookups match hardware buses and addresses" {
     try std.testing.expectEqual(@as(usize, 2), countDevicesOnBus(.iic1_cam));
     try std.testing.expectEqual(@as(usize, 1), countDevicesOnBus(.i2c_pdb_local));
 
-    const pmic = findDevice(.i2c_pwr, addr.tps651851).?;
+    const pmic = findDevice(.i2c_pwr, addr.tps651851) orelse return error.TestUnexpectedResult;
     try std.testing.expect(pmic.power_gated);
-    try std.testing.expectEqualStrings("PERIPH_5V_EN", pmic.enable_signal.?);
+    const pmic_en = pmic.enable_signal orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("PERIPH_5V_EN", pmic_en);
 
-    const chg = findDevice(.i2c_pd_local, addr.bq25798).?;
+    const chg = findDevice(.i2c_pd_local, addr.bq25798) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(?BusId, .i2c_pwr), chg.proxy_via_bus);
     try std.testing.expectEqual(@as(?u7, addr.tps25751_port_a), chg.proxy_via_addr);
 
-    const cam = findDevice(.iic1_cam, addr.imx708).?;
-    try std.testing.expectEqualStrings("CAM_PWR_EN", cam.enable_signal.?);
+    const cam = findDevice(.iic1_cam, addr.imx708) orelse return error.TestUnexpectedResult;
+    const cam_en = cam.enable_signal orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("CAM_PWR_EN", cam_en);
     try std.testing.expectEqual(@as(?DeviceSpec, null), findDevice(.iic1_cam, addr.legacy_ov5640_unpopulated));
+
+    for ([_]BusId{ .i2c_pd_local, .i2c_pwr, .i2c_sens, .iic1_cam, .i2c_pdb_local }) |bid| {
+        try std.testing.expectEqual(bid, busSpec(bid).id);
+    }
 }

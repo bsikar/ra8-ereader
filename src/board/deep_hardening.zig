@@ -60,7 +60,7 @@ test "register sequence property: PRCR, PWPR, GTWP, RIIC, MPU, and exhaustive Po
     var fl_warm = bsp_bindings.HardwareFrontlightPwm.init(pwm_trace.bus(), .warm);
     try std.testing.expect(fl_cool.setDutyBps(4000));
     try std.testing.expect(fl_warm.setDutyBps(7500));
-    const gpt10 = hal_mmio.timers.gptBase(10).?;
+    const gpt10 = hal_mmio.timers.gptBase(10) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 4000), pwm_trace.gtccra);
     try std.testing.expectEqual(@as(u32, 7500), pwm_trace.gtccrb);
     // Changing cool channel again must leave GTCCRB (warm) completely untouched!
@@ -92,7 +92,7 @@ test "register sequence property: PRCR, PWPR, GTWP, RIIC, MPU, and exhaustive Po
     // 4. RIIC HUM Ch 39.3.2 reset/config ordering + read-address NACK detection & STOP.
     var riic_trace: TraceMmio = .{};
     try std.testing.expect(hal_mmio.riic.configureController(riic_trace.bus(), 2, 1, 0x10, 0x0F, true));
-    const riic2 = hal_mmio.riic.base(2).?;
+    const riic2 = hal_mmio.riic.base(2) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(riic2 + hal_mmio.riic.off_iccr1, riic_trace.ops[0].addr);
     try std.testing.expectEqual(@as(u32, 0), riic_trace.ops[0].val);
     try std.testing.expectEqual(@as(u32, hal_mmio.riic.iccr1_iicrst), riic_trace.ops[1].val);
@@ -100,7 +100,7 @@ test "register sequence property: PRCR, PWPR, GTWP, RIIC, MPU, and exhaustive Po
     try std.testing.expectEqual(@as(u32, hal_mmio.riic.iccr1_ice), riic_trace.ops[riic_trace.len - 1].val);
 
     var nack_read_trace: TraceMmio = .{ .riic_icsr2_after_tx = hal_mmio.riic.icsr2_nackf };
-    var pwr_bus = bsp_bindings.HardwareRiicBus.init(nack_read_trace.bus(), .i2c_pwr).?;
+    var pwr_bus = bsp_bindings.HardwareRiicBus.init(nack_read_trace.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     var rx_buf: [2]u8 = undefined;
     try std.testing.expectError(error.Nack, pwr_bus.read(i2c.addr.tps25751_port_a, &rx_buf));
     try std.testing.expectEqual(hal_mmio.riic.iccr2_sp, @as(u8, @truncate(nack_read_trace.ops[nack_read_trace.len - 1].val)));
@@ -285,7 +285,8 @@ test "dual-core handoff fault injection and HUM DPSIER2/DPSIER3 wake-bit verific
         var bhw: TraceMmio = .{ .auto_board_ready = true };
         const res = try board_init.initCpu0Board(bhw.bus(), .{ .cpu1_vtor_addr = bad_vtor, .run_selftest = false });
         try std.testing.expectEqual(bringup.Phase.safe_halted, res.bringup_phase);
-        try std.testing.expectEqual(bringup.FaultCode.cpu1_boot_timeout, res.fault_report.?.fault_code);
+        const fr = res.fault_report orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(bringup.FaultCode.cpu1_boot_timeout, fr.fault_code);
         try std.testing.expectEqual(board_init.cpu_ctrl.waitcr_cpuwait, bhw.cpu1_waitcr);
     }
 
@@ -305,8 +306,9 @@ test "dual-core handoff fault injection and HUM DPSIER2/DPSIER3 wake-bit verific
         if (mute_idx == null and op.addr == mute_addr) mute_idx = idx;
         if (clk_idx == null and op.addr == clk_addr) clk_idx = idx;
     }
-    try std.testing.expect(mute_idx != null and clk_idx != null);
-    try std.testing.expect(mute_idx.? < clk_idx.?);
+    const m_idx = mute_idx orelse return error.TestUnexpectedResult;
+    const c_idx = clk_idx orelse return error.TestUnexpectedResult;
+    try std.testing.expect(m_idx < c_idx);
 }
 
 const TraceOp = struct {
@@ -349,7 +351,7 @@ const TraceMmio = struct {
         if (addr == clock_tree_hw.system_base + clock_tree_hw.off_oscsf) return s.oscsf;
         if (addr == board_init.cpu_ctrl.base + board_init.cpu_ctrl.off_cpu1_waitcr) return s.cpu1_waitcr;
         for (0..3) |ch| {
-            const rb = hal_mmio.riic.base(@intCast(ch)).?;
+            const rb = hal_mmio.riic.base(@intCast(ch)) orelse continue;
             if (addr == rb + hal_mmio.riic.off_icsr2) {
                 return if (s.riic_tx_seen) s.riic_icsr2_after_tx else hal_mmio.riic.icsr2_tdre;
             }
@@ -372,7 +374,7 @@ const TraceMmio = struct {
             s.cpu1_waitcr = val & board_init.cpu_ctrl.waitcr_cpuwait;
         }
         for (0..3) |ch| {
-            const rb = hal_mmio.riic.base(@intCast(ch)).?;
+            const rb = hal_mmio.riic.base(@intCast(ch)) orelse continue;
             if (addr == rb + hal_mmio.riic.off_icdrt) s.riic_tx_seen = true;
         }
     }
@@ -406,7 +408,7 @@ const TraceMmio = struct {
     fn w32(ptr: *anyopaque, addr: usize, val: u32) void {
         const s: *TraceMmio = @ptrCast(@alignCast(ptr));
         s.record(addr, val, 4);
-        const gpt10 = hal_mmio.timers.gptBase(10).?;
+        const gpt10 = hal_mmio.timers.gptBase(10) orelse return;
         if (addr == gpt10 + hal_mmio.timers.off_gtccra) s.gtccra = val;
         if (addr == gpt10 + hal_mmio.timers.off_gtccrb) s.gtccrb = val;
         if (addr >= ipc_layout.mailbox_header.base and addr < ipc_layout.mailbox_header.base + 256) {

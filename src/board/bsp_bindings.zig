@@ -81,7 +81,7 @@ pub const HardwareGpioPin = struct {
 
         const VTable = @typeInfo(@FieldType(TargetGpio, "vtable")).pointer.child;
         const ReadFn = @typeInfo(@FieldType(VTable, "read")).pointer.child;
-        const ReadRet = @typeInfo(ReadFn).@"fn".return_type.?;
+        const ReadRet = @typeInfo(ReadFn).@"fn".return_type orelse @compileError("missing read return type");
         const ReadPayload = @typeInfo(ReadRet).error_union.payload;
 
         const Glue = struct {
@@ -91,7 +91,8 @@ pub const HardwareGpioPin = struct {
                 if (ReadPayload == bool) return high;
                 return if (high) .high else .low;
             }
-            fn write(raw: *anyopaque, level: ReadPayload) @typeInfo(@typeInfo(@FieldType(VTable, "write")).pointer.child).@"fn".return_type.? {
+            const WriteRet = @typeInfo(@typeInfo(@FieldType(VTable, "write")).pointer.child).@"fn".return_type orelse @compileError("missing write return type");
+            fn write(raw: *anyopaque, level: ReadPayload) WriteRet {
                 const p: *HardwareGpioPin = @ptrCast(@alignCast(raw));
                 const high = if (ReadPayload == bool) level else (level == .high);
                 p.writeHigh(high);
@@ -331,7 +332,7 @@ fn mapI2cErr(comptime ErrSet: type, err: TransferError) ErrSet {
 fn bindGenericI2c(comptime Impl: type, self: *Impl, comptime TargetI2c: type) TargetI2c {
     const VTable = @typeInfo(@FieldType(TargetI2c, "vtable")).pointer.child;
     const WriteFn = @typeInfo(@FieldType(VTable, "write")).pointer.child;
-    const WriteRet = @typeInfo(WriteFn).@"fn".return_type.?;
+    const WriteRet = @typeInfo(WriteFn).@"fn".return_type orelse @compileError("missing write return type");
     const ErrSet = @typeInfo(WriteRet).error_union.error_set;
 
     const Glue = struct {
@@ -367,35 +368,39 @@ pub const HardwareRegBus = struct {
 
     pub fn bind(self: *HardwareRegBus, comptime TargetRegBus: type) TargetRegBus {
         const VTable = @typeInfo(@FieldType(TargetRegBus, "vtable")).pointer.child;
-        const R8Ret = @typeInfo(@typeInfo(@FieldType(VTable, "read8")).pointer.child).@"fn".return_type.?;
+        const R8Ret = @typeInfo(@typeInfo(@FieldType(VTable, "read8")).pointer.child).@"fn".return_type orelse @compileError("missing read8 return type");
         const ErrSet = @typeInfo(R8Ret).error_union.error_set;
         const Glue = struct {
-            fn checkedAddr(base_addr: usize, off: usize) ErrSet!usize {
-                return std.math.add(usize, base_addr, off) catch errOrFallback(ErrSet, "IoError", "BusError");
+            fn checkedAlignedAddr(base_addr: usize, off: usize, comptime align_bytes: usize) ErrSet!usize {
+                const addr = std.math.add(usize, base_addr, off) catch return errOrFallback(ErrSet, "IoError", "BusError");
+                if (addr == 0 or (addr & (align_bytes - 1)) != 0) {
+                    return errOrFallback(ErrSet, "IoError", "BusError");
+                }
+                return addr;
             }
             fn r8(raw: *anyopaque, off: usize) ErrSet!u8 {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                return p.mmio.read8(try checkedAddr(p.base_addr, off));
+                return p.mmio.read8(try checkedAlignedAddr(p.base_addr, off, 1));
             }
             fn w8(raw: *anyopaque, off: usize, v: u8) ErrSet!void {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                p.mmio.write8(try checkedAddr(p.base_addr, off), v);
+                p.mmio.write8(try checkedAlignedAddr(p.base_addr, off, 1), v);
             }
             fn r16(raw: *anyopaque, off: usize) ErrSet!u16 {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                return p.mmio.read16(try checkedAddr(p.base_addr, off));
+                return p.mmio.read16(try checkedAlignedAddr(p.base_addr, off, 2));
             }
             fn w16(raw: *anyopaque, off: usize, v: u16) ErrSet!void {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                p.mmio.write16(try checkedAddr(p.base_addr, off), v);
+                p.mmio.write16(try checkedAlignedAddr(p.base_addr, off, 2), v);
             }
             fn r32(raw: *anyopaque, off: usize) ErrSet!u32 {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                return p.mmio.read32(try checkedAddr(p.base_addr, off));
+                return p.mmio.read32(try checkedAlignedAddr(p.base_addr, off, 4));
             }
             fn w32(raw: *anyopaque, off: usize, v: u32) ErrSet!void {
                 const p: *const HardwareRegBus = @ptrCast(@alignCast(raw));
-                p.mmio.write32(try checkedAddr(p.base_addr, off), v);
+                p.mmio.write32(try checkedAlignedAddr(p.base_addr, off, 4), v);
             }
             const vt: VTable = .{
                 .read8 = r8,
@@ -442,7 +447,7 @@ pub const HardwareFrontlightPwm = struct {
 
     pub fn bind(self: *HardwareFrontlightPwm, comptime TargetPwm: type) TargetPwm {
         const VTable = @typeInfo(@FieldType(TargetPwm, "vtable")).pointer.child;
-        const DutyRet = @typeInfo(@typeInfo(@FieldType(VTable, "setDutyBps")).pointer.child).@"fn".return_type.?;
+        const DutyRet = @typeInfo(@typeInfo(@FieldType(VTable, "setDutyBps")).pointer.child).@"fn".return_type orelse @compileError("missing setDutyBps return type");
         const ErrSet = @typeInfo(DutyRet).error_union.error_set;
         const Glue = struct {
             fn setFreq(raw: *anyopaque, freq_hz: u32) ErrSet!void {
@@ -474,7 +479,7 @@ pub const HardwareSciUart = struct {
 
     pub fn bind(self: *HardwareSciUart, comptime TargetUart: type) TargetUart {
         const VTable = @typeInfo(@FieldType(TargetUart, "vtable")).pointer.child;
-        const WRet = @typeInfo(@typeInfo(@FieldType(VTable, "write")).pointer.child).@"fn".return_type.?;
+        const WRet = @typeInfo(@typeInfo(@FieldType(VTable, "write")).pointer.child).@"fn".return_type orelse @compileError("missing write return type");
         const ErrSet = @typeInfo(WRet).error_union.error_set;
         const Glue = struct {
             fn w(raw: *anyopaque, data: []const u8) ErrSet!usize {
@@ -576,7 +581,7 @@ const TestMmio = struct {
 
 test "PCA9306 camera isolation blocks IMX708 while CAM_PWR_EN=0 and allows when CAM_PWR_EN=1" {
     var hw: TestMmio = .{};
-    var cam_i2c = HardwareRiicBus.init(hw.bus(), .iic1_cam).?;
+    var cam_i2c = HardwareRiicBus.init(hw.bus(), .iic1_cam) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(?HardwareRiicBus, null), HardwareRiicBus.init(hw.bus(), .i2c_pd_local));
 
     // CAM_PWR_EN is LOW -> transfer to IMX708 (0x1A) must fail closed with IsolatorDisabled.
@@ -592,7 +597,7 @@ test "PCA9306 camera isolation blocks IMX708 while CAM_PWR_EN=0 and allows when 
 
 test "BQ25798 direct I2C_PWR access is rejected and routed through TPS25751S 4CC proxy" {
     var hw: TestMmio = .{};
-    var pwr_i2c = HardwareRiicBus.init(hw.bus(), .i2c_pwr).?;
+    var pwr_i2c = HardwareRiicBus.init(hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.ProxyRequired, pwr_i2c.write(i2c.addr.bq25798, &.{ 0x00, 0x10 }));
 
     var proxy = Tps25751ProxyI2cBus.init(&pwr_i2c);
@@ -634,7 +639,7 @@ test "comptime trait binders adapt cleanly to all fw_drv_* GpioPin, Clock, I2cBu
     };
 
     var hw: TestMmio = .{};
-    var pwr_bus = HardwareRiicBus.init(hw.bus(), .i2c_pwr).?;
+    var pwr_bus = HardwareRiicBus.init(hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     const bound_i2c = pwr_bus.bind(PowerI2c);
     try bound_i2c.vtable.write(bound_i2c.ctx, i2c.addr.tmp1075, &.{0x00});
 
@@ -660,14 +665,14 @@ test "bsp_bindings fault injection: invalid I2C/SCI IDs, isolator gates, bus err
     try std.testing.expectEqual(@as(?HardwareSciUart, null), HardwareSciUart.init(hw.bus(), hal_mmio.sci.channel_count));
 
     // Reserved 7-bit I2C addresses rejected before touching hardware; direct BQ25798 blocked with ProxyRequired.
-    var pwr_bus = HardwareRiicBus.init(hw.bus(), .i2c_pwr).?;
+    var pwr_bus = HardwareRiicBus.init(hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.Nack, pwr_bus.write(0x00, &.{0x01}));
     try std.testing.expectError(error.Nack, pwr_bus.write(0x78, &.{0x01}));
     try std.testing.expectError(error.ProxyRequired, pwr_bus.write(i2c.addr.bq25798, &.{0x00}));
     try std.testing.expectError(error.IsolatorDisabled, pwr_bus.write(i2c.addr.tps651851, &.{0x01}));
 
     // Sensor bus power-gated ICs fail closed while TP_PWR_EN / AUDIO_DIG_EN are LOW.
-    var sens_bus = HardwareRiicBus.init(hw.bus(), .i2c_sens).?;
+    var sens_bus = HardwareRiicBus.init(hw.bus(), .i2c_sens) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.IsolatorDisabled, sens_bus.write(i2c.addr.tt21100, &.{0x00}));
     try std.testing.expectError(error.IsolatorDisabled, sens_bus.write(i2c.addr.es9039q2m, &.{0x00}));
 
@@ -710,21 +715,21 @@ test "bsp_bindings fault injection: invalid I2C/SCI IDs, isolator gates, bus err
     };
 
     var busy_hw: FaultRiicHw = .{ .iccr2_val = hal_mmio.riic.iccr2_bbsy };
-    var busy_bus = HardwareRiicBus.init(busy_hw.bus(), .i2c_pwr).?;
+    var busy_bus = HardwareRiicBus.init(busy_hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.BusBusy, busy_bus.write(i2c.addr.tmp1075, &.{0x00}));
 
     var nack_hw: FaultRiicHw = .{ .icsr2_val = hal_mmio.riic.icsr2_nackf };
-    var nack_bus = HardwareRiicBus.init(nack_hw.bus(), .i2c_pwr).?;
+    var nack_bus = HardwareRiicBus.init(nack_hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.Nack, nack_bus.write(i2c.addr.tmp1075, &.{0x00}));
     try std.testing.expect(nack_hw.stop_issued);
 
     var al_hw: FaultRiicHw = .{ .icsr2_val = hal_mmio.riic.icsr2_al };
-    var al_bus = HardwareRiicBus.init(al_hw.bus(), .i2c_pwr).?;
+    var al_bus = HardwareRiicBus.init(al_hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.ArbitrationLost, al_bus.read(i2c.addr.tmp1075, big[0..1]));
     try std.testing.expect(al_hw.stop_issued);
 
     var to_hw: FaultRiicHw = .{ .icsr2_val = 0 };
-    var to_bus = HardwareRiicBus.init(to_hw.bus(), .i2c_pwr).?;
+    var to_bus = HardwareRiicBus.init(to_hw.bus(), .i2c_pwr) orelse return error.TestUnexpectedResult;
     to_bus.poll_limit = 4;
     try std.testing.expectError(error.Timeout, to_bus.write(i2c.addr.tmp1075, &.{0x00}));
     try std.testing.expect(to_hw.stop_issued);
@@ -734,4 +739,86 @@ test "bsp_bindings fault injection: invalid I2C/SCI IDs, isolator gates, bus err
     try std.testing.expect(!pwm.setDutyBps(10_001));
     pwm.period_counts = 0;
     try std.testing.expect(!pwm.setDutyBps(5_000));
+}
+
+test "HardwareRegBus rejects null, overflow, and misaligned 16/32-bit offsets cleanly" {
+    const TestErr = error{IoError};
+    const TestRegBus = struct {
+        ptr: *anyopaque,
+        vtable: *const VTable,
+        pub const VTable = struct {
+            read8: *const fn (*anyopaque, usize) TestErr!u8,
+            write8: *const fn (*anyopaque, usize, u8) TestErr!void,
+            read16: *const fn (*anyopaque, usize) TestErr!u16,
+            write16: *const fn (*anyopaque, usize, u16) TestErr!void,
+            read32: *const fn (*anyopaque, usize) TestErr!u32,
+            write32: *const fn (*anyopaque, usize, u32) TestErr!void,
+        };
+    };
+    const CountingMmio = struct {
+        reads: usize = 0,
+        writes: usize = 0,
+        last_addr: usize = 0,
+        fn bus(self: *@This()) hal_mmio.MmioBus {
+            return .{ .ptr = self, .read8Fn = r8, .write8Fn = w8, .read16Fn = r16, .write16Fn = w16, .read32Fn = r32, .write32Fn = w32, .barrierFn = noop };
+        }
+        fn r8(ptr: *anyopaque, addr: usize) u8 {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.reads += 1;
+            s.last_addr = addr;
+            return 0xAA;
+        }
+        fn w8(ptr: *anyopaque, addr: usize, _: u8) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.writes += 1;
+            s.last_addr = addr;
+        }
+        fn r16(ptr: *anyopaque, addr: usize) u16 {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.reads += 1;
+            s.last_addr = addr;
+            return 0xBEEF;
+        }
+        fn w16(ptr: *anyopaque, addr: usize, _: u16) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.writes += 1;
+            s.last_addr = addr;
+        }
+        fn r32(ptr: *anyopaque, addr: usize) u32 {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.reads += 1;
+            s.last_addr = addr;
+            return 0x1234_5678;
+        }
+        fn w32(ptr: *anyopaque, addr: usize, _: u32) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.writes += 1;
+            s.last_addr = addr;
+        }
+        fn noop(_: *anyopaque) void {}
+    };
+
+    var hw: CountingMmio = .{};
+    var reg_bus = HardwareRegBus.init(hw.bus(), 0x4008_0000);
+    const bound = reg_bus.bind(TestRegBus);
+    try std.testing.expectError(error.IoError, bound.vtable.read16(bound.ptr, 1));
+    try std.testing.expectError(error.IoError, bound.vtable.write16(bound.ptr, 3, 0x1234));
+    try std.testing.expectError(error.IoError, bound.vtable.read32(bound.ptr, 2));
+    try std.testing.expectError(error.IoError, bound.vtable.write32(bound.ptr, 1, 0xCAFE_BABE));
+    try std.testing.expectError(error.IoError, bound.vtable.read32(bound.ptr, std.math.maxInt(usize)));
+    try std.testing.expectEqual(@as(usize, 0), hw.reads);
+    try std.testing.expectEqual(@as(usize, 0), hw.writes);
+
+    var zero_bus = HardwareRegBus.init(hw.bus(), 0);
+    const zbound = zero_bus.bind(TestRegBus);
+    try std.testing.expectError(error.IoError, zbound.vtable.read8(zbound.ptr, 0));
+    try std.testing.expectError(error.IoError, zbound.vtable.write8(zbound.ptr, 0, 1));
+    try std.testing.expectEqual(@as(usize, 0), hw.reads);
+    try std.testing.expectEqual(@as(usize, 0), hw.writes);
+
+    try bound.vtable.write32(bound.ptr, 4, 0x1234_5678);
+    try std.testing.expectEqual(@as(usize, 1), hw.writes);
+    try std.testing.expectEqual(@as(usize, 0x4008_0004), hw.last_addr);
+    try std.testing.expectEqual(@as(u32, 0x1234_5678), try bound.vtable.read32(bound.ptr, 8));
+    try std.testing.expectEqual(@as(usize, 1), hw.reads);
 }

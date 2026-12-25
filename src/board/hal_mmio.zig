@@ -71,21 +71,27 @@ pub const HardwareMmio = struct {
     }
 
     fn hwRead8(_: *anyopaque, addr: usize) u8 {
+        if (addr == 0) return 0;
         return @as(*const volatile u8, @ptrFromInt(addr)).*;
     }
     fn hwWrite8(_: *anyopaque, addr: usize, val: u8) void {
+        if (addr == 0) return;
         @as(*volatile u8, @ptrFromInt(addr)).* = val;
     }
     fn hwRead16(_: *anyopaque, addr: usize) u16 {
+        if (addr == 0 or (addr & 1) != 0) return 0;
         return @as(*const volatile u16, @ptrFromInt(addr)).*;
     }
     fn hwWrite16(_: *anyopaque, addr: usize, val: u16) void {
+        if (addr == 0 or (addr & 1) != 0) return;
         @as(*volatile u16, @ptrFromInt(addr)).* = val;
     }
     fn hwRead32(_: *anyopaque, addr: usize) u32 {
+        if (addr == 0 or (addr & 3) != 0) return 0;
         return @as(*const volatile u32, @ptrFromInt(addr)).*;
     }
     fn hwWrite32(_: *anyopaque, addr: usize, val: u32) void {
+        if (addr == 0 or (addr & 3) != 0) return;
         @as(*volatile u32, @ptrFromInt(addr)).* = val;
     }
     fn hwBarrier(_: *anyopaque) void {
@@ -536,9 +542,12 @@ test "Port 9 atomic PCNTR3 encoder maps EPD_D0..D7 + SPH and never disturbs P905
 }
 
 test "RIIC, SCI5, OSPI0, GPT10 frontlight, AGT0, and PMSAv8 MPU register glue emit exact RA8P1 sequences" {
-    try std.testing.expectEqual(@as(?usize, 0x4025_E000), riic.base(riic.channelForBus(.i2c_sens).?));
-    try std.testing.expectEqual(@as(?usize, 0x4025_E100), riic.base(riic.channelForBus(.iic1_cam).?));
-    try std.testing.expectEqual(@as(?usize, 0x4025_E200), riic.base(riic.channelForBus(.i2c_pwr).?));
+    const sens_ch = riic.channelForBus(.i2c_sens) orelse return error.TestUnexpectedResult;
+    const cam_ch = riic.channelForBus(.iic1_cam) orelse return error.TestUnexpectedResult;
+    const pwr_ch = riic.channelForBus(.i2c_pwr) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(?usize, 0x4025_E000), riic.base(sens_ch));
+    try std.testing.expectEqual(@as(?usize, 0x4025_E100), riic.base(cam_ch));
+    try std.testing.expectEqual(@as(?usize, 0x4025_E200), riic.base(pwr_ch));
     try std.testing.expectEqual(@as(?u8, null), riic.channelForBus(.i2c_pd_local));
     try std.testing.expectEqual(@as(?usize, 0x4035_8500), sci.base(sci.bt_channel));
     try std.testing.expectEqual(@as(?usize, 0x4032_2A00), timers.gptBase(timers.gpt_frontlight_channel));
@@ -580,4 +589,20 @@ test "RIIC, SCI5, OSPI0, GPT10 frontlight, AGT0, and PMSAv8 MPU register glue em
     }};
     try std.testing.expect(!pmsav8_mpu.loadRegions(bad_mock.bus(), &bad, pmsav8_mpu.default_mair0, 0));
     try std.testing.expectEqual(@as(usize, 0), bad_mock.op_count);
+}
+
+test "HardwareMmio rejects null and misaligned 16/32-bit addresses without trapping" {
+    const mmio = HardwareMmio.bus();
+    try std.testing.expectEqual(@as(u8, 0), mmio.read8(0));
+    mmio.write8(0, 0x5A);
+    try std.testing.expectEqual(@as(u16, 0), mmio.read16(0));
+    try std.testing.expectEqual(@as(u16, 0), mmio.read16(0x4000_0001));
+    mmio.write16(0, 0x1234);
+    mmio.write16(0x4000_0003, 0x1234);
+    try std.testing.expectEqual(@as(u32, 0), mmio.read32(0));
+    try std.testing.expectEqual(@as(u32, 0), mmio.read32(0x4000_0001));
+    try std.testing.expectEqual(@as(u32, 0), mmio.read32(0x4000_0002));
+    try std.testing.expectEqual(@as(u32, 0), mmio.read32(0x4000_0003));
+    mmio.write32(0, 0xDEAD_BEEF);
+    mmio.write32(0x4000_0002, 0xDEAD_BEEF);
 }

@@ -135,11 +135,18 @@ pub const voltage_domains: [3]VoltageSpec = .{
     },
 };
 
-pub fn voltageSpec(domain: IoDomain) VoltageSpec {
-    for (voltage_domains) |spec| {
-        if (spec.domain == domain) return spec;
+comptime {
+    for (voltage_domains, 0..) |spec, idx| {
+        if (@backingInt(spec.domain) != idx) @compileError("mcu.voltage_domains order must match IoDomain enum");
     }
-    unreachable;
+}
+
+pub fn voltageSpec(domain: IoDomain) VoltageSpec {
+    return switch (domain) {
+        .v3v3_mcu => voltage_domains[0],
+        .v1v8_mipi_host => voltage_domains[1],
+        .v3v3_aon => voltage_domains[2],
+    };
 }
 
 /// External signal voltage / isolation class on the board side of a port ball.
@@ -171,7 +178,7 @@ test "bga289 ball grid covers 17x17 = 289 unique coordinates" {
         while (c <= bga_cols) : (c += 1) {
             const b = Ball.init(r, c);
             try std.testing.expect(b.isValid());
-            const idx = b.denseIndex().?;
+            const idx = b.denseIndex() orelse return error.TestUnexpectedResult;
             try std.testing.expect(!seen[idx]);
             seen[idx] = true;
         }
@@ -191,5 +198,9 @@ test "voltage domains satisfy min <= nominal <= max and SDRAM >= 3.0V rule" {
         try std.testing.expect(v.nominal_mv <= v.max_mv);
     }
     const mcu_rail = voltageSpec(.v3v3_mcu);
-    try std.testing.expect(mcu_rail.min_mv >= mcu_rail.sdram_min_mv.?);
+    const sdram_min = mcu_rail.sdram_min_mv orelse return error.TestUnexpectedResult;
+    try std.testing.expect(mcu_rail.min_mv >= sdram_min);
+    for ([_]IoDomain{ .v3v3_mcu, .v1v8_mipi_host, .v3v3_aon }) |dom| {
+        try std.testing.expectEqual(dom, voltageSpec(dom).domain);
+    }
 }
