@@ -746,7 +746,7 @@ test "cold boot orchestrates CPU0 + CPU1 end-to-end with selftest, MPU, mailbox,
     try std.testing.expectEqual(ipc_layout.mailbox_magic, hw.mailbox_words[0]);
 
     // 7/7 non-destructive selftest passes and restores SDRAM scratch verbatim.
-    const st = cpu0.selftest.?;
+    const st = cpu0.selftest orelse return error.TestUnexpectedResult;
     try std.testing.expect(st.allPassed());
     try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), hw.sdram_scratch);
 
@@ -765,7 +765,7 @@ test "cold boot orchestrates CPU0 + CPU1 end-to-end with selftest, MPU, mailbox,
 
     // Confirm healthy boot clears crash counter cleanly in VBTBKR.
     cpu0.confirmHealthy();
-    const persisted = readBootControl(hw.bus()).?;
+    const persisted = readBootControl(hw.bus()) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u16, 0), persisted.consecutive_crash_boots);
     try std.testing.expectEqual(@as(u32, 1), persisted.total_boots);
 }
@@ -842,9 +842,10 @@ test "crash-loop safe mode preserves NOINIT_CRASHLOG + VBTBKR and skips EPD HV, 
     try std.testing.expectEqual(@as(u8, 1), cpu0.boot_control.safe_mode_latched);
     try std.testing.expectEqual(@as(u32, 11), cpu0.boot_control.total_boots);
 
-    const recovered = cpu0.prior_crash.?;
+    const recovered = cpu0.prior_crash orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u32, 0x0201_2344), recovered.pc);
-    try std.testing.expectEqual(@as(u32, 0x0201_2344), startup.readCrashRecord(hw.bus()).?.pc);
+    const rec_bus = startup.readCrashRecord(hw.bus()) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 0x0201_2344), rec_bus.pc);
 
     try std.testing.expect(hw.pinHigh(gpio.power.kill_n));
     try std.testing.expect(cpu0.skipped_in_safe_mode.epd_hv);
@@ -874,7 +875,7 @@ test "fatal thermal fault triggers reverse rollback and releases LTC2954 POWER_K
     });
     try std.testing.expect(!res_therm.isReady());
     try std.testing.expectEqual(bringup.Phase.safe_halted, res_therm.bringup_phase);
-    const fr = res_therm.fault_report.?;
+    const fr = res_therm.fault_report orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(bringup.Step.thermal_gate, fr.failed_step);
     try std.testing.expectEqual(bringup.FaultCode.over_temperature_abort, fr.fault_code);
     try std.testing.expect(fr.power_kill_released);
@@ -887,7 +888,8 @@ test "fatal thermal fault triggers reverse rollback and releases LTC2954 POWER_K
         .probes = .{ .probeI2cAndIsolators = FaultProbes.busStuck },
     });
     try std.testing.expectEqual(bringup.Phase.safe_halted, res_i2c.bringup_phase);
-    try std.testing.expect(!res_i2c.fault_report.?.power_kill_released);
+    const fr_i2c = res_i2c.fault_report orelse return error.TestUnexpectedResult;
+    try std.testing.expect(!fr_i2c.power_kill_released);
     try std.testing.expect(hw_i2c.pinHigh(gpio.power.kill_n));
 
     var hw_no_mb: FakeBoardHw = .{};
@@ -905,7 +907,8 @@ test "fatal thermal fault triggers reverse rollback and releases LTC2954 POWER_K
         .cpu1_vtor_addr = linker_contract.mram_cpu1_audio_dsp.base + 4, // misaligned -> cpu1_boot_timeout
     });
     try std.testing.expectEqual(bringup.Phase.safe_halted, res_cpu1_to.bringup_phase);
-    try std.testing.expectEqual(bringup.FaultCode.cpu1_boot_timeout, res_cpu1_to.fault_report.?.fault_code);
+    const fr_cpu1 = res_cpu1_to.fault_report orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(bringup.FaultCode.cpu1_boot_timeout, fr_cpu1.fault_code);
     try std.testing.expectEqual(cpu_ctrl.waitcr_cpuwait, hw_cpu1_to.cpu1_waitcr);
     try std.testing.expect(!hw_cpu1_to.pinHigh(gpio.epd.pwrup));
     try std.testing.expect(!hw_cpu1_to.pinHigh(gpio.power.periph_5v_en));
@@ -987,7 +990,7 @@ const FakeBoardHw = struct {
             cpu_ctrl.base + cpu_ctrl.off_cpu1_waitcr => s.cpu1_waitcr,
             else => blk: {
                 for (0..3) |ch| {
-                    const rb = hal_mmio.riic.base(@intCast(ch)).?;
+                    const rb = hal_mmio.riic.base(@intCast(ch)) orelse continue;
                     if (addr == rb + hal_mmio.riic.off_iccr1) break :blk s.riic_iccr1[ch];
                     if (addr == rb + hal_mmio.riic.off_iccr2) break :blk s.riic_iccr2[ch];
                 }
@@ -1029,7 +1032,7 @@ const FakeBoardHw = struct {
             },
             cpu_ctrl.base + cpu_ctrl.off_cpu1_waitcr => s.cpu1_waitcr = val & cpu_ctrl.waitcr_cpuwait,
             else => for (0..3) |ch| {
-                const rb = hal_mmio.riic.base(@intCast(ch)).?;
+                const rb = hal_mmio.riic.base(@intCast(ch)) orelse continue;
                 if (addr == rb + hal_mmio.riic.off_iccr1) s.riic_iccr1[ch] = val;
                 if (addr == rb + hal_mmio.riic.off_iccr2) s.riic_iccr2[ch] = val;
             },

@@ -247,16 +247,16 @@ test "static DMAC0 and DTC0 tables have zero conflicts and clean M85/M33 ownersh
     try std.testing.expectEqual(@as(usize, 6), countDmacByOwner(.cpu0_m85));
     try std.testing.expectEqual(@as(usize, 2), countDmacByOwner(.cpu1_m33));
 
-    const epd = findDmacByName("EPD_PORT9_STROBE").?;
+    const epd = findDmacByName("EPD_PORT9_STROBE") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u8, 0), epd.channel);
     try std.testing.expectEqual(hal_mmio.port_io.port9_pcntr3_addr, epd.periph_reg_addr);
     try std.testing.expectEqual(@as(usize, 0x4000_A000), epd.channelRegBase());
 
-    const ssi_tx = findDmacByName("AUDIO_SSI1_TX").?;
+    const ssi_tx = findDmacByName("AUDIO_SSI1_TX") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(CoreOwner.cpu1_m33, ssi_tx.owner);
     try std.testing.expectEqual(@as(usize, 0x4000_A040), ssi_tx.channelRegBase());
 
-    const pwr_i2c_tx = findDtcByName("RIIC2_PWR_TX").?;
+    const pwr_i2c_tx = findDtcByName("RIIC2_PWR_TX") orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(usize, 0x4025_E212), pwr_i2c_tx.periph_reg_addr);
 }
 

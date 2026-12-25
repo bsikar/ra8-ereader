@@ -254,7 +254,8 @@ test "boot selftest passes all 7 checks non-destructively and recovers valid NOI
     try std.testing.expectEqual(@as(u8, CheckId.count), report.passedCount());
     // Original SDRAM scratch word must be restored verbatim.
     try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), hw.sdram_word);
-    try std.testing.expectEqual(@as(u32, 7), report.prior_crash.?.boot_count);
+    const prior = report.prior_crash orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 7), prior.boot_count);
 }
 
 test "boot selftest isolates individual hardware faults cleanly" {

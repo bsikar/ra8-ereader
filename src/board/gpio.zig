@@ -24,8 +24,24 @@ pub const Signal = struct {
     active: ActiveLevel,
     irq_channel: ?u8 = null,
 
+    pub fn tryPinmuxEntry(self: Signal) ?pinmux.PinMuxEntry {
+        return pinmux.findBySignal(self.name);
+    }
+
     pub fn pinmuxEntry(self: Signal) pinmux.PinMuxEntry {
-        return pinmux.findBySignal(self.name) orelse unreachable;
+        return pinmux.findBySignal(self.name) orelse .{
+            .ball = self.ball,
+            .port = self.port,
+            .signal = self.name,
+            .subsystem = .spare,
+            .function = "GPIO",
+            .direction = .input,
+            .pull = .none,
+            .drive = .low,
+            .irq = if (self.irq_channel) |ch| .{ .channel = ch, .deep_standby_wake = false } else null,
+            .io_domain = .v3v3_mcu,
+            .external_domain = .v3v3,
+        };
     }
 };
 
@@ -183,4 +199,25 @@ test "EPD D0..D7 and SPH share Port 9 for atomic DMAC PCNTR3 updates" {
         try std.testing.expectEqual(@as(u4, 0x9), sig.port.bank);
     }
     try std.testing.expectEqual(@as(u5, 9), @popCount(epd.port9_data_and_sph_mask));
+}
+
+test "Signal.pinmuxEntry resolves canonical signals and falls back safely for synthetic signals" {
+    const pwr = buttons.power_button_n.pinmuxEntry();
+    try std.testing.expectEqualStrings("POWER_BUTTON_N", pwr.signal);
+    try std.testing.expect(buttons.power_button_n.tryPinmuxEntry() != null);
+
+    const synth: Signal = .{
+        .name = "SYNTH_UNMAPPED_PIN",
+        .port = PortId.init(0x2, 4),
+        .ball = Ball.init('B', 4),
+        .active = .active_high,
+        .irq_channel = 7,
+    };
+    try std.testing.expectEqual(@as(?pinmux.PinMuxEntry, null), synth.tryPinmuxEntry());
+    const fb = synth.pinmuxEntry();
+    try std.testing.expectEqualStrings("SYNTH_UNMAPPED_PIN", fb.signal);
+    try std.testing.expect(fb.port.eql(synth.port));
+    try std.testing.expect(fb.ball.eql(synth.ball));
+    const fb_irq = fb.irq orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 7), fb_irq.channel);
 }

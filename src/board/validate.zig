@@ -317,10 +317,13 @@ test "critical board signals resolve cleanly across pinmux, gpio, and irq tables
     };
     for (key_signals) |name| {
         const entry = pinmux.findBySignal(name) orelse return error.GpioSignalMismatch;
-        try std.testing.expect(pinmux.findByBall(entry.ball).?.port.eql(entry.port));
-        try std.testing.expect(pinmux.findByPort(entry.port).?.ball.eql(entry.ball));
+        const by_ball = pinmux.findByBall(entry.ball) orelse return error.TestUnexpectedResult;
+        const by_port = pinmux.findByPort(entry.port) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(by_ball.port.eql(entry.port));
+        try std.testing.expect(by_port.ball.eql(entry.ball));
         if (entry.irq) |irq| {
-            try std.testing.expectEqualStrings(name, pinmux.findByIrq(irq.channel).?.signal);
+            const by_irq = pinmux.findByIrq(irq.channel) orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqualStrings(name, by_irq.signal);
         }
     }
 }

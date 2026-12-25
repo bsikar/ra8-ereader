@@ -95,22 +95,38 @@ pub const WakeRouting = struct {
     dpsier: [6]u8 = @splat(0),
     dpswcr: u8 = dpswcr_default_wait,
 
+    comptime {
+        const canonical_wake_signals = [_]gpio.Signal{
+            gpio.buttons.power_button_n,
+            gpio.buttons.cover_int_n,
+            gpio.power.pd_int_n,
+            gpio.power.pd_b_int_n,
+            gpio.buttons.page_prev_n,
+            gpio.buttons.page_next_n,
+            gpio.touch.int_n,
+        };
+        for (canonical_wake_signals) |sig| {
+            const ch = sig.irq_channel orelse @compileError("canonical wake signal missing irq_channel");
+            if (ch >= 32) @compileError("canonical wake signal irq_channel out of WUPEN0/DPSIER range");
+        }
+    }
+
     /// Translate an OS `PolicyWakeMask` into exact RA8P1 `WUPEN0/1` and `DPSIER0..5` masks
     /// using the canonical IRQ assignments from `gpio.zig`.
     pub fn fromPolicyMask(mask: PolicyWakeMask, mode: HardwareSleepMode) WakeRouting {
         var r: WakeRouting = .{};
         if (mask.power_button) {
             // POWER_BUTTON_N = P303 / IRQ29-DS (DPSIER5 bit 5)
-            r.enableIrqDs(gpio.buttons.power_button_n.irq_channel.?);
+            r.enableSignalIrqDs(gpio.buttons.power_button_n);
         }
         if (mask.hall_cover) {
             // COVER_INT_N = P412 / IRQ20-DS (DPSIER4 bit 4)
-            r.enableIrqDs(gpio.buttons.cover_int_n.irq_channel.?);
+            r.enableSignalIrqDs(gpio.buttons.cover_int_n);
         }
         if (mask.usb_vbus) {
             // Port A PD_INT_N (IRQ8-DS) + Port B PD_B_INT_N (IRQ22-DS) + USBHS VBUS wake
-            r.enableIrqDs(gpio.power.pd_int_n.irq_channel.?);
-            r.enableIrqDs(gpio.power.pd_b_int_n.irq_channel.?);
+            r.enableSignalIrqDs(gpio.power.pd_int_n);
+            r.enableSignalIrqDs(gpio.power.pd_b_int_n);
             r.wupen1 |= wupen1_usbhs_vbus;
             r.dpsier[3] |= dpsier3_usbhs_vbus;
         }
@@ -122,14 +138,18 @@ pub const WakeRouting = struct {
         // and explicitly suppressed in Deep Software Standby to prevent pocket wakes.
         if (mode != .deep_software_standby) {
             if (mask.page_buttons) {
-                r.enableIrqDs(gpio.buttons.page_prev_n.irq_channel.?);
-                r.enableIrqDs(gpio.buttons.page_next_n.irq_channel.?);
+                r.enableSignalIrqDs(gpio.buttons.page_prev_n);
+                r.enableSignalIrqDs(gpio.buttons.page_next_n);
             }
             if (mask.touch) {
-                r.enableIrqDs(gpio.touch.int_n.irq_channel.?);
+                r.enableSignalIrqDs(gpio.touch.int_n);
             }
         }
         return r;
+    }
+
+    pub fn enableSignalIrqDs(self: *WakeRouting, sig: gpio.Signal) void {
+        if (sig.irq_channel) |ch| self.enableIrqDs(ch);
     }
 
     fn enableIrqDs(self: *WakeRouting, irq_ch: u8) void {
@@ -496,4 +516,30 @@ test "power_modes fault injection: SDRAM self-refresh timeouts, pocket-only deep
     // restoreMstp always guarantees ECC SRAM0..3 bits (0..3) remain 0 (running).
     restoreMstp(hw_sleep.bus(), .{ .regs = .{ 0xFFFF_FFFF, 0, 0, 0, 0 } });
     try std.testing.expectEqual(@as(u32, 0), hw_sleep.mstp[0] & mstpcra_sram_running_mask);
+}
+
+test "WakeRouting.enableSignalIrqDs ignores null or out-of-range irq_channel safely" {
+    var r: WakeRouting = .{};
+    const no_irq: gpio.Signal = .{
+        .name = "SYNTH_NO_IRQ",
+        .port = gpio.PortId.init(0, 0),
+        .ball = gpio.Ball.init('A', 1),
+        .active = .active_low,
+        .irq_channel = null,
+    };
+    const oob_irq: gpio.Signal = .{
+        .name = "SYNTH_OOB_IRQ",
+        .port = gpio.PortId.init(0, 1),
+        .ball = gpio.Ball.init('A', 2),
+        .active = .active_low,
+        .irq_channel = 32,
+    };
+    r.enableSignalIrqDs(no_irq);
+    r.enableSignalIrqDs(oob_irq);
+    try std.testing.expectEqual(@as(u32, 0), r.wupen0);
+    for (r.dpsier) |b| try std.testing.expectEqual(@as(u8, 0), b);
+
+    r.enableSignalIrqDs(gpio.buttons.power_button_n);
+    try std.testing.expectEqual(@as(u32, 1) << 29, r.wupen0);
+    try std.testing.expectEqual(@as(u8, 1) << 5, r.dpsier[5]);
 }

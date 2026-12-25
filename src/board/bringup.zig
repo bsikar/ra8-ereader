@@ -381,7 +381,7 @@ test "fault injection at CPU1 release executes full reverse-order rollback and s
     var seq = Sequencer.init(mock.ops(), .{});
     try std.testing.expectEqual(Phase.safe_halted, seq.runToCompletion());
 
-    const report = seq.last_fault.?;
+    const report = seq.last_fault orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(Step.cpu1_m33_release, report.failed_step);
     try std.testing.expectEqual(FaultCode.cpu1_boot_timeout, report.fault_code);
     try std.testing.expect(!report.power_kill_released);
@@ -409,7 +409,7 @@ test "over-temperature and battery undervoltage release LTC2954 KILL latch durin
         var mock: MockHarness = .{ .fail_at = tc.step, .fail_code = tc.code };
         var seq = Sequencer.init(mock.ops(), .{});
         try std.testing.expectEqual(Phase.safe_halted, seq.runToCompletion());
-        const report = seq.last_fault.?;
+        const report = seq.last_fault orelse return error.TestUnexpectedResult;
         try std.testing.expect(report.power_kill_released);
         try std.testing.expectEqualSlices(RollbackAction, &.{
             .isolate_gated_rails,
@@ -438,11 +438,14 @@ test "exhaustive fault injection across all 10 boot steps always terminates in s
         var seq = Sequencer.init(mock.ops(), .{});
         try std.testing.expectEqual(Phase.safe_halted, seq.runToCompletion());
         try std.testing.expectEqual(i + 1, mock.step_call_count);
-        try std.testing.expectEqual(s, mock.halted_step.?);
-        try std.testing.expectEqual(fault_codes[i], mock.halted_code.?);
+        const halted_step = mock.halted_step orelse return error.TestUnexpectedResult;
+        const halted_code = mock.halted_code orelse return error.TestUnexpectedResult;
+        const fault = seq.last_fault orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(s, halted_step);
+        try std.testing.expectEqual(fault_codes[i], halted_code);
         try std.testing.expect(!seq.isCompleted(s));
         // EPD HV rollback only happens if EPD init was reached.
-        const saw_epd_rb = std.mem.indexOfScalar(RollbackAction, seq.last_fault.?.traceSlice(), .disable_epd_hv) != null;
+        const saw_epd_rb = std.mem.indexOfScalar(RollbackAction, fault.traceSlice(), .disable_epd_hv) != null;
         try std.testing.expectEqual(i >= @backingInt(Step.epd_hv_init), saw_epd_rb);
     }
 }
@@ -452,8 +455,9 @@ test "sequencer reset idempotency, early fault isolation, and release_kill polic
     var early_mock: MockHarness = .{ .fail_at = .clocks_init, .fail_code = .vcc_below_sdram_min };
     var seq = Sequencer.init(early_mock.ops(), .{});
     try std.testing.expectEqual(Phase.safe_halted, seq.runToCompletion());
-    try std.testing.expectEqualSlices(RollbackAction, &.{.enter_safe_halt}, seq.last_fault.?.traceSlice());
-    try std.testing.expect(!seq.last_fault.?.power_kill_released);
+    const early_fault = seq.last_fault orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualSlices(RollbackAction, &.{.enter_safe_halt}, early_fault.traceSlice());
+    try std.testing.expect(!early_fault.power_kill_released);
 
     // 2. Resetting the sequencer clears all latched fault state and allows a clean full boot.
     early_mock = .{};
@@ -468,9 +472,10 @@ test "sequencer reset idempotency, early fault isolation, and release_kill polic
     var no_kill_mock: MockHarness = .{ .fail_at = .thermal_gate, .fail_code = .over_temperature_abort };
     var seq_nk = Sequencer.init(no_kill_mock.ops(), .{ .release_kill_on_power_or_thermal_fault = false });
     try std.testing.expectEqual(Phase.safe_halted, seq_nk.runToCompletion());
-    try std.testing.expect(!seq_nk.last_fault.?.power_kill_released);
+    const nk_fault = seq_nk.last_fault orelse return error.TestUnexpectedResult;
+    try std.testing.expect(!nk_fault.power_kill_released);
     try std.testing.expectEqualSlices(RollbackAction, &.{
         .isolate_gated_rails,
         .enter_safe_halt,
-    }, seq_nk.last_fault.?.traceSlice());
+    }, nk_fault.traceSlice());
 }

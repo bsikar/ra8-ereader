@@ -454,7 +454,8 @@ test "linker contract accounts for 100% of MRAM, TCM, SRAM, 64 MiB SDRAM, and 64
     try std.testing.expectEqual(@as(u64, 64 * 1024 * 1024), totalBytesForSpace(.octal_nor));
     try std.testing.expectEqual(@as(u32, 0x020C_0000), mram_cpu1_audio_dsp.base);
     try std.testing.expectEqual(@as(u32, 0x2219_0000), sram_cpu1_audio.base);
-    try std.testing.expectEqualStrings("NOR_STATE_STORE", findByName("NOR_STATE_STORE").?.name);
+    const nor_region = findByName("NOR_STATE_STORE") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("NOR_STATE_STORE", nor_region.name);
     try std.testing.expectEqual(@as(u32, 256), nor_state_store.size / nor_sector_bytes);
 }
 

@@ -359,7 +359,7 @@ test "fault handler populates CRC-32 NOINIT_CRASHLOG and rejects corrupt records
 
     const written = faultTrap(fake.bus(), .cpu0_m85, .mem_manage, 3, 0x0201_1234, 0x0201_0081, 0x2000_FC00);
     try std.testing.expect(written.isValid());
-    const read_back = readCrashRecord(fake.bus()).?;
+    const read_back = readCrashRecord(fake.bus()) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(written.crc32, read_back.crc32);
     try std.testing.expectEqual(@as(u8, @backingInt(FaultKind.mem_manage)), read_back.fault_kind);
     try std.testing.expectEqual(@as(u32, 0x2218_0000), read_back.mmfar);

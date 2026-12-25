@@ -154,7 +154,9 @@ test "physical memory map is strictly ordered, non-overlapping, and hosts 64 MiB
     try std.testing.expectEqual(@as(u32, 64 * 1024 * 1024), sdram.region.size);
     try std.testing.expectEqual(@as(u32, 0x9000_0000), octal_nor.region.base);
     try std.testing.expectEqual(@as(u32, 64 * 1024 * 1024), octal_nor.region.size);
-    try std.testing.expectEqualStrings("SDRAM_IS42S16320F", findPhysicalRegion(0x6800_1234).?.name);
-    try std.testing.expectEqualStrings("OSPI0_CS1_NOR_IS25LX512M", findPhysicalRegion(0x93FF_FFFF).?.name);
+    const sdram_reg = findPhysicalRegion(0x6800_1234) orelse return error.TestUnexpectedResult;
+    const nor_reg = findPhysicalRegion(0x93FF_FFFF) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("SDRAM_IS42S16320F", sdram_reg.name);
+    try std.testing.expectEqualStrings("OSPI0_CS1_NOR_IS25LX512M", nor_reg.name);
     try std.testing.expectEqual(@as(?Region, null), findPhysicalRegion(0x9400_0000));
 }
