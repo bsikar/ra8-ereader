@@ -210,6 +210,7 @@ pub const HardwareRiicBus = struct {
             return error.BusBusy;
         }
         self.mmio.write8(base + hal_mmio.riic.off_iccr2, hal_mmio.riic.iccr2_st);
+        errdefer self.mmio.write8(base + hal_mmio.riic.off_iccr2, hal_mmio.riic.iccr2_sp);
         try self.waitIcsr2(base, hal_mmio.riic.icsr2_tdre);
         self.mmio.write8(base + hal_mmio.riic.off_icdrt, (@as(u8, addr) << 1) | 0);
         for (data) |byte| {
@@ -226,6 +227,7 @@ pub const HardwareRiicBus = struct {
             return error.BusBusy;
         }
         self.mmio.write8(base + hal_mmio.riic.off_iccr2, hal_mmio.riic.iccr2_st);
+        errdefer self.mmio.write8(base + hal_mmio.riic.off_iccr2, hal_mmio.riic.iccr2_sp);
         try self.waitIcsr2(base, hal_mmio.riic.icsr2_tdre);
         self.mmio.write8(base + hal_mmio.riic.off_icdrt, (@as(u8, addr) << 1) | 1);
         for (out) |*slot| {
@@ -266,9 +268,10 @@ pub const Tps25751ProxyI2cBus = struct {
 
     pub fn write(self: *Tps25751ProxyI2cBus, addr: u7, data: []const u8) TransferError!void {
         try verifyTargetAllowed(addr);
-        if (data.len == 0 or data.len > self.max_payload) return error.InvalidLength;
-        // Write DATA1 payload: [reg_data1, len, target_addr, tx_bytes...]
         var frame: [20]u8 = undefined;
+        const cap = @min(self.max_payload, frame.len - 3);
+        if (data.len == 0 or data.len > cap) return error.InvalidLength;
+        // Write DATA1 payload: [reg_data1, len, target_addr, tx_bytes...]
         frame[0] = reg_data1;
         frame[1] = @intCast(data.len + 1);
         frame[2] = addr;
@@ -280,7 +283,8 @@ pub const Tps25751ProxyI2cBus = struct {
 
     pub fn read(self: *Tps25751ProxyI2cBus, addr: u7, out: []u8) TransferError!void {
         try verifyTargetAllowed(addr);
-        if (out.len == 0 or out.len > self.max_payload) return error.InvalidLength;
+        const cap = @min(self.max_payload, 17);
+        if (out.len == 0 or out.len > cap) return error.InvalidLength;
         try self.upstream.write(pd_port_a_addr, &.{ reg_data1, 2, addr, @intCast(out.len) });
         try self.upstream.write(pd_port_a_addr, &.{ reg_cmd1, 4, 'I', '2', 'C', 'r' });
         try self.upstream.writeRead(pd_port_a_addr, &.{reg_data1}, out);
@@ -634,4 +638,87 @@ test "comptime trait binders adapt cleanly to all fw_drv_* GpioPin, Clock, I2cBu
     try std.testing.expectEqual(@as(u64, 1234), bound_clk.nowMs(bound_clk.ptr));
     bound_clk.sleepMs(bound_clk.ptr, 50);
     try std.testing.expectEqual(@as(u64, 1284), bound_clk.nowMs(bound_clk.ptr));
+}
+
+test "bsp_bindings fault injection: invalid I2C/SCI IDs, isolator gates, bus errors with STOP, and proxy bounds" {
+    var hw: TestMmio = .{};
+    // Private PD local buses and invalid SCI channels return null cleanly.
+    try std.testing.expectEqual(@as(?HardwareRiicBus, null), HardwareRiicBus.init(hw.bus(), .i2c_pdb_local));
+    try std.testing.expectEqual(@as(?HardwareSciUart, null), HardwareSciUart.init(hw.bus(), hal_mmio.sci.channel_count));
+
+    // Reserved 7-bit I2C addresses rejected before touching hardware; direct BQ25798 blocked with ProxyRequired.
+    var pwr_bus = HardwareRiicBus.init(hw.bus(), .i2c_pwr).?;
+    try std.testing.expectError(error.Nack, pwr_bus.write(0x00, &.{0x01}));
+    try std.testing.expectError(error.Nack, pwr_bus.write(0x78, &.{0x01}));
+    try std.testing.expectError(error.ProxyRequired, pwr_bus.write(i2c.addr.bq25798, &.{0x00}));
+    try std.testing.expectError(error.IsolatorDisabled, pwr_bus.write(i2c.addr.tps651851, &.{0x01}));
+
+    // Sensor bus power-gated ICs fail closed while TP_PWR_EN / AUDIO_DIG_EN are LOW.
+    var sens_bus = HardwareRiicBus.init(hw.bus(), .i2c_sens).?;
+    try std.testing.expectError(error.IsolatorDisabled, sens_bus.write(i2c.addr.tt21100, &.{0x00}));
+    try std.testing.expectError(error.IsolatorDisabled, sens_bus.write(i2c.addr.es9039q2m, &.{0x00}));
+
+    // Proxy rejects disallowed targets, empty slices, and payloads past stack frame cap even if max_payload is raised.
+    var proxy = Tps25751ProxyI2cBus.init(&pwr_bus);
+    proxy.max_payload = 64;
+    var big: [24]u8 = @splat(0xAA);
+    try std.testing.expectError(error.Nack, proxy.write(i2c.addr.tmp1075, &.{0x00}));
+    try std.testing.expectError(error.InvalidLength, proxy.write(i2c.addr.bq25798, &.{}));
+    try std.testing.expectError(error.InvalidLength, proxy.write(i2c.addr.bq25798, &big));
+    try std.testing.expectError(error.InvalidLength, proxy.read(i2c.addr.bq25798, &big));
+
+    // NACK/AL/Timeout mid-transfer issues STOP via errdefer so RIIC never hangs in BBSY=1.
+    const FaultRiicHw = struct {
+        iccr2_val: u8 = 0,
+        icsr2_val: u8 = 0,
+        stop_issued: bool = false,
+        fn bus(self: *@This()) hal_mmio.MmioBus {
+            return .{ .ptr = self, .read8Fn = r8, .write8Fn = w8, .read16Fn = r16, .write16Fn = w16, .read32Fn = r32, .write32Fn = w32, .barrierFn = bar };
+        }
+        fn r8(ptr: *anyopaque, addr: usize) u8 {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            if ((addr & 0xFF) == hal_mmio.riic.off_iccr2) return s.iccr2_val;
+            if ((addr & 0xFF) == hal_mmio.riic.off_icsr2) return s.icsr2_val;
+            return 0;
+        }
+        fn w8(ptr: *anyopaque, addr: usize, val: u8) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            if ((addr & 0xFF) == hal_mmio.riic.off_iccr2 and (val & hal_mmio.riic.iccr2_sp) != 0) s.stop_issued = true;
+        }
+        fn r16(_: *anyopaque, _: usize) u16 {
+            return 0;
+        }
+        fn w16(_: *anyopaque, _: usize, _: u16) void {}
+        fn r32(_: *anyopaque, _: usize) u32 {
+            return 0;
+        }
+        fn w32(_: *anyopaque, _: usize, _: u32) void {}
+        fn bar(_: *anyopaque) void {}
+    };
+
+    var busy_hw: FaultRiicHw = .{ .iccr2_val = hal_mmio.riic.iccr2_bbsy };
+    var busy_bus = HardwareRiicBus.init(busy_hw.bus(), .i2c_pwr).?;
+    try std.testing.expectError(error.BusBusy, busy_bus.write(i2c.addr.tmp1075, &.{0x00}));
+
+    var nack_hw: FaultRiicHw = .{ .icsr2_val = hal_mmio.riic.icsr2_nackf };
+    var nack_bus = HardwareRiicBus.init(nack_hw.bus(), .i2c_pwr).?;
+    try std.testing.expectError(error.Nack, nack_bus.write(i2c.addr.tmp1075, &.{0x00}));
+    try std.testing.expect(nack_hw.stop_issued);
+
+    var al_hw: FaultRiicHw = .{ .icsr2_val = hal_mmio.riic.icsr2_al };
+    var al_bus = HardwareRiicBus.init(al_hw.bus(), .i2c_pwr).?;
+    try std.testing.expectError(error.ArbitrationLost, al_bus.read(i2c.addr.tmp1075, big[0..1]));
+    try std.testing.expect(al_hw.stop_issued);
+
+    var to_hw: FaultRiicHw = .{ .icsr2_val = 0 };
+    var to_bus = HardwareRiicBus.init(to_hw.bus(), .i2c_pwr).?;
+    to_bus.poll_limit = 4;
+    try std.testing.expectError(error.Timeout, to_bus.write(i2c.addr.tmp1075, &.{0x00}));
+    try std.testing.expect(to_hw.stop_issued);
+
+    // Frontlight PWM rejects duty > 10_000 bps and zero period_counts.
+    var pwm = HardwareFrontlightPwm.init(hw.bus(), .cool);
+    try std.testing.expect(!pwm.setDutyBps(10_001));
+    pwm.period_counts = 0;
+    try std.testing.expect(!pwm.setDutyBps(5_000));
 }

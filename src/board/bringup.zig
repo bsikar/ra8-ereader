@@ -446,3 +446,31 @@ test "exhaustive fault injection across all 10 boot steps always terminates in s
         try std.testing.expectEqual(i >= @backingInt(Step.epd_hv_init), saw_epd_rb);
     }
 }
+
+test "sequencer reset idempotency, early fault isolation, and release_kill policy toggle" {
+    // 1. Fault on step 0 (before power latch or I2C) performs only enter_safe_halt.
+    var early_mock: MockHarness = .{ .fail_at = .clocks_init, .fail_code = .vcc_below_sdram_min };
+    var seq = Sequencer.init(early_mock.ops(), .{});
+    try std.testing.expectEqual(Phase.safe_halted, seq.runToCompletion());
+    try std.testing.expectEqualSlices(RollbackAction, &.{.enter_safe_halt}, seq.last_fault.?.traceSlice());
+    try std.testing.expect(!seq.last_fault.?.power_kill_released);
+
+    // 2. Resetting the sequencer clears all latched fault state and allows a clean full boot.
+    early_mock = .{};
+    seq.reset();
+    try std.testing.expectEqual(Phase.reset, seq.phase);
+    try std.testing.expectEqual(@as(u16, 0), seq.completed_mask);
+    try std.testing.expectEqual(@as(?FaultReport, null), seq.last_fault);
+    try std.testing.expectEqual(Phase.running, seq.runToCompletion());
+    try std.testing.expectEqual(@as(usize, Step.count), early_mock.step_call_count);
+
+    // 3. Policy release_kill_on_power_or_thermal_fault=false keeps KILL latch held even on thermal abort.
+    var no_kill_mock: MockHarness = .{ .fail_at = .thermal_gate, .fail_code = .over_temperature_abort };
+    var seq_nk = Sequencer.init(no_kill_mock.ops(), .{ .release_kill_on_power_or_thermal_fault = false });
+    try std.testing.expectEqual(Phase.safe_halted, seq_nk.runToCompletion());
+    try std.testing.expect(!seq_nk.last_fault.?.power_kill_released);
+    try std.testing.expectEqualSlices(RollbackAction, &.{
+        .isolate_gated_rails,
+        .enter_safe_halt,
+    }, seq_nk.last_fault.?.traceSlice());
+}

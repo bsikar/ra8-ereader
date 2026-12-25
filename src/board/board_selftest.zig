@@ -72,15 +72,21 @@ fn checkClocks(mmio: hal_mmio.MmioBus) bool {
 }
 
 fn checkSdramNonDestructive(mmio: hal_mmio.MmioBus, scratch_addr: usize) bool {
+    const sdram_end = memory_map.sdram.base + memory_map.sdram.size_bytes;
+    if (scratch_addr < memory_map.sdram.base or scratch_addr > sdram_end - 4 or (scratch_addr & 3) != 0) {
+        return false;
+    }
     const sdccr = mmio.read8(sdram_ospi_init.sdramc.base + sdram_ospi_init.sdramc.off_sdccr);
     const sdrfen = mmio.read8(sdram_ospi_init.sdramc.base + sdram_ospi_init.sdramc.off_sdrfen);
     if (sdccr != sdram_ospi_init.sdramc.sdccr_enable_16bit or sdrfen != sdram_ospi_init.sdramc.kick) {
         return false;
     }
-    // Non-destructive save -> walking-ones bit check -> exact restore.
+    // Non-destructive save -> zero + walking-ones bit check -> exact restore.
     const saved = mmio.read32(scratch_addr);
     defer mmio.write32(scratch_addr, saved);
 
+    mmio.write32(scratch_addr, 0);
+    if (mmio.read32(scratch_addr) != 0) return false;
     for (0..32) |bit| {
         const pat: u32 = @as(u32, 1) << @intCast(bit);
         mmio.write32(scratch_addr, pat);
@@ -266,4 +272,35 @@ test "boot selftest isolates individual hardware faults cleanly" {
 
     var hw_i2c: FakeSelftestHw = .{ .riic_iccr2 = .{ 0, hal_mmio.riic.iccr2_bbsy, 0 } };
     try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_i2c.bus(), memory_map.sdram.base).get(.i2c_buses_ok));
+}
+
+test "boot selftest fault matrix covers degraded clocks, OOB/unaligned SDRAM, RIIC ICE=0, and corrupt crashlog" {
+    // Degraded sub-oscillator drive strength or stopped sub-osc fails clocks_locked.
+    var hw_somcr: FakeSelftestHw = .{ .somcr = 0x00 };
+    try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_somcr.bus(), memory_map.sdram.base).get(.clocks_locked));
+    var hw_sosc: FakeSelftestHw = .{ .sosccr = 1 };
+    try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_sosc.bus(), memory_map.sdram.base).get(.clocks_locked));
+
+    // OOB or misaligned SDRAM scratch address rejected cleanly without corrupting SDRAM word.
+    var hw_oob: FakeSelftestHw = .{};
+    try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_oob.bus(), memory_map.sdram.base - 4).get(.sdram_ok));
+    try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_oob.bus(), memory_map.sdram.base + 2).get(.sdram_ok));
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), hw_oob.sdram_word);
+
+    // Even when SDRAM fails mid-walk on a stuck bit, defer restores the original word verbatim.
+    var hw_stuck: FakeSelftestHw = .{ .sdram_stuck_mask = 1 << 1 };
+    try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_stuck.bus(), memory_map.sdram.base).get(.sdram_ok));
+    try std.testing.expectEqual(@as(u32, 0xCAFE_BABE), hw_stuck.sdram_word);
+
+    // Any RIIC channel with ICE=0 fails i2c_buses_ok.
+    var hw_ice: FakeSelftestHw = .{ .riic_iccr1 = .{ hal_mmio.riic.iccr1_ice, hal_mmio.riic.iccr1_ice, 0 } };
+    try std.testing.expectEqual(CheckStatus.fail, runBootSelftest(hw_ice.bus(), memory_map.sdram.base).get(.i2c_buses_ok));
+
+    // Corrupt NOINIT_CRASHLOG yields prior_crash=null while crashlog_readable remains pass.
+    var hw_corrupt: FakeSelftestHw = .{};
+    hw_corrupt.noinit_words[0] = startup.crash_magic;
+    hw_corrupt.noinit_words[1] = 0xDEAD_BEEF;
+    const rep = runBootSelftest(hw_corrupt.bus(), memory_map.sdram.base);
+    try std.testing.expect(rep.allPassed());
+    try std.testing.expectEqual(@as(?startup.CrashRecord, null), rep.prior_crash);
 }

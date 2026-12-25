@@ -133,12 +133,15 @@ pub fn runSdramWalkingOnes(mmio: hal_mmio.MmioBus, test_base: usize, span_bytes:
     // 2. Power-of-two address line alias test (catches shorted/open A0..A12/BA0..1).
     const sentinel: u32 = 0xA55A_5AA5;
     mmio.write32(test_base, sentinel);
+    if (span_bytes < 8) return;
     var offset: usize = 4;
-    while (offset < span_bytes) : (offset <<= 1) {
+    while (offset <= span_bytes - 4) {
         const tag: u32 = 0x5A00_0000 | @as(u32, @truncate(offset));
         mmio.write32(test_base + offset, tag);
         if (mmio.read32(test_base) != sentinel) return error.SdramAddressAliasFailed;
         if (mmio.read32(test_base + offset) != tag) return error.SdramAddressAliasFailed;
+        if (offset > (std.math.maxInt(usize) >> 1)) break;
+        offset <<= 1;
     }
 }
 
@@ -308,4 +311,23 @@ test "IS25LX512M OSPI0 CS1 JEDEC ID probe and XIP enable reject bad IDs and addr
         error.UnexpectedJedecId,
         initOspi0Cs1NorXip(fake.bus(), nor_xip.cmd_octal_dtr_read_4b, 4, true),
     );
+}
+
+test "sdram_ospi_init fault injection: VCC boundary 2999 vs 3000 mV, zero poll_limit, short span, and SDR/DTR toggle" {
+    var fake: FakeExtMem = .{};
+    try std.testing.expectError(error.VccBelowSdramMin, initSdram16Bit(fake.bus(), .{ .vcc_mv = 2999 }));
+    try std.testing.expectError(error.SdramInitTimeout, initSdram16Bit(fake.bus(), .{ .vcc_mv = 3000, .poll_limit = 0 }));
+
+    // Exact 3000 mV minimum passes and short span (< 8B) completes walking-ones without OOB alias loop.
+    try initSdram16Bit(fake.bus(), .{ .vcc_mv = 3000, .poll_limit = 4 });
+    try runSdramWalkingOnes(fake.bus(), memory_map.sdram.base, 0);
+    try runSdramWalkingOnes(fake.bus(), memory_map.sdram.base, 4);
+
+    // OSPI rejects addr_bytes=0 and 5, and toggling DTR -> SDR clears DDREN bit cleanly.
+    try std.testing.expectError(error.InvalidOspiAddrBytes, initOspi0Cs1NorXip(fake.bus(), nor_xip.cmd_fast_read_4b, 0, false));
+    try std.testing.expectError(error.InvalidOspiAddrBytes, initOspi0Cs1NorXip(fake.bus(), nor_xip.cmd_fast_read_4b, 5, false));
+    try initOspi0Cs1NorXip(fake.bus(), nor_xip.cmd_octal_dtr_read_4b, 4, true);
+    try std.testing.expect((fake.ospi_liocfg1 & nor_xip.liocfg_ddren) != 0);
+    try initOspi0Cs1NorXip(fake.bus(), nor_xip.cmd_fast_read_4b, 3, false);
+    try std.testing.expectEqual(@as(u32, 0), fake.ospi_liocfg1 & nor_xip.liocfg_ddren);
 }

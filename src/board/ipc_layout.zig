@@ -192,7 +192,8 @@ pub const Pmsav8Region = struct {
 
     /// Encode Armv8-M `MPU_RLAR` (`LIMIT[31:5] | AttrIndx[3:1] | EN[0]`).
     pub fn rlar(self: Pmsav8Region) u32 {
-        const limit_inclusive: u32 = @intCast((@as(u64, self.base) + @as(u64, self.size)) - 1);
+        const end: u64 = @as(u64, self.base) + @as(u64, self.size);
+        const limit_inclusive: u32 = if (end == 0) 0 else @intCast(@min(end - 1, std.math.maxInt(u32)));
         return (limit_inclusive & 0xFFFF_FFE0) |
             (@as(u32, self.mair_attr_index) << 1) |
             @as(u32, @intFromBool(self.enabled));
@@ -248,10 +249,12 @@ pub const LayoutError = error{
 };
 
 pub fn validateSubRegions(parent_base: u32, parent_size: u32, list: []const SubRegion) LayoutError!void {
+    if (parent_size == 0) return error.ZeroSize;
     if (parent_base % pmsav8_granularity_bytes != 0 or parent_size % pmsav8_granularity_bytes != 0) {
         return error.NotCachelineAligned;
     }
     const parent_end: u64 = @as(u64, parent_base) + @as(u64, parent_size);
+    if (parent_end > (@as(u64, 1) << 32)) return error.OutOfParentBounds;
     var total: u64 = 0;
     for (list, 0..) |r, i| {
         if (r.size == 0) return error.ZeroSize;
@@ -351,4 +354,42 @@ test "ipc negative checks reject unaligned, non-power-of-two, overlapping, and O
         .mair_attr_index = 1,
     };
     try std.testing.expect(!bad_mpu.isValid());
+}
+
+test "ipc_layout fault injection: zero size, parent mismatch, 4GiB wraparound, and safe rlar bounds" {
+    const empty: [0]SubRegion = .{};
+    try std.testing.expectError(error.ZeroSize, validateSubRegions(region_base, 0, &empty));
+    try std.testing.expectError(error.OutOfParentBounds, validateSubRegions(0xFFFF_FFE0, 64, &empty));
+    try std.testing.expectError(error.ParentSizeMismatch, validateSubRegions(region_base, 64, &empty));
+
+    const zero_sub = [_]SubRegion{.{ .name = "Z", .base = region_base, .size = 0 }};
+    try std.testing.expectError(error.ZeroSize, validateSubRegions(region_base, 64, &zero_sub));
+
+    const underfilled = [_]SubRegion{.{ .name = "HALF", .base = region_base, .size = 32 }};
+    try std.testing.expectError(error.ParentSizeMismatch, validateSubRegions(region_base, 64, &underfilled));
+
+    // Invalid Pmsav8Region descriptors (zero size, 4 GiB wrap) are rejected by isValid and never panic in rlar().
+    const zero_mpu: Pmsav8Region = .{
+        .region_index = 4,
+        .base = 0,
+        .size = 0,
+        .shareability = .outer_shareable,
+        .access = .rw_priv_only,
+        .execute_never = true,
+        .mair_attr_index = 1,
+    };
+    try std.testing.expect(!zero_mpu.isValid());
+    try std.testing.expectEqual(@as(u32, 0x0000_0003), zero_mpu.rlar());
+
+    const wrap_mpu: Pmsav8Region = .{
+        .region_index = 4,
+        .base = 0xFFFF_FFE0,
+        .size = 64,
+        .shareability = .outer_shareable,
+        .access = .rw_priv_only,
+        .execute_never = true,
+        .mair_attr_index = 1,
+    };
+    try std.testing.expect(!wrap_mpu.isValid());
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFE3), wrap_mpu.rlar());
 }

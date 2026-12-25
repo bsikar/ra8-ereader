@@ -260,8 +260,11 @@ pub fn enterLowPower(
             mmio.barrier();
             opts.wait_fn();
 
-            // Wake sequence: clear SLEEPDEEP, restore MSTPCR, exit SDRAM self-refresh.
+            // Wake sequence: clear SLEEPDEEP and SBYCR.SSBY, restore MSTPCR, exit SDRAM self-refresh.
             mmio.write32(scb_scr_addr, scr & ~scr_sleepdeep);
+            mmio.write16(sysc_base + off_prcr, prcr_unlock_lpm);
+            mmio.write8(sysc_base + off_sbycr, 0x00);
+            mmio.write16(sysc_base + off_prcr, prcr_lock_all);
             restoreMstp(mmio, saved_mstp);
             try exitSdramSelfRefresh(mmio, opts.poll_limit);
             return routing;
@@ -443,4 +446,54 @@ test "deep software standby blocks pocket wakes, arms DPSIER/DPSWCR, and rejects
         error.NoWakeSourceEnabled,
         enterLowPower(hw.bus(), .software_standby, empty_mask, .{ .wait_fn = testWfiHook }),
     );
+}
+
+test "power_modes fault injection: SDRAM self-refresh timeouts, pocket-only deep sleep rejection, and SBYCR cleanup" {
+    var hw: FakeLpmHw = .{ .fail_srf_enter = true };
+    test_hw_ptr = &hw;
+    defer test_hw_ptr = null;
+
+    // SDRAM self-refresh entry failure aborts before touching SBYCR/WFI.
+    try std.testing.expectError(
+        error.SdramSelfRefreshEnterTimeout,
+        enterLowPower(hw.bus(), .software_standby, PolicyWakeMask.sleep_default, .{ .poll_limit = 4, .wait_fn = testWfiHook }),
+    );
+    try std.testing.expectEqual(@as(usize, 0), hw.wfi_count);
+    try std.testing.expectEqual(@as(u8, 0), hw.sbycr);
+
+    // SDRAM self-refresh exit timeout propagates cleanly after wake with SBYCR cleared.
+    var hw_exit: FakeLpmHw = .{ .fail_srf_exit = true };
+    test_hw_ptr = &hw_exit;
+    try std.testing.expectError(
+        error.SdramSelfRefreshExitTimeout,
+        enterLowPower(hw_exit.bus(), .software_standby, PolicyWakeMask.sleep_default, .{ .poll_limit = 4, .wait_fn = testWfiHook }),
+    );
+    try std.testing.expectEqual(@as(u8, 0), hw_exit.sbycr);
+    try std.testing.expectEqual(prcr_lock_all, hw_exit.prcr);
+
+    // Deep Software Standby with ONLY touch + page buttons suppressed -> NoWakeSourceEnabled.
+    const pocket_only: PolicyWakeMask = .{
+        .power_button = false,
+        .home_button = false,
+        .page_buttons = true,
+        .touch = true,
+        .usb_vbus = false,
+        .rtc_alarm = false,
+        .hall_cover = false,
+    };
+    try std.testing.expectError(
+        error.NoWakeSourceEnabled,
+        enterLowPower(hw.bus(), .deep_software_standby, pocket_only, .{ .poll_limit = 4, .wait_fn = testWfiHook }),
+    );
+
+    // Light .sleep mode succeeds even with empty wake mask and forces SLEEPDEEP=0.
+    var hw_sleep: FakeLpmHw = .{ .scr = scr_sleepdeep };
+    test_hw_ptr = &hw_sleep;
+    _ = try enterLowPower(hw_sleep.bus(), .sleep, .{ .power_button = false, .usb_vbus = false, .rtc_alarm = false, .hall_cover = false }, .{ .wait_fn = testWfiHook });
+    try std.testing.expectEqual(@as(usize, 1), hw_sleep.wfi_count);
+    try std.testing.expect(!hw_sleep.wfi_seen_sleepdeep);
+
+    // restoreMstp always guarantees ECC SRAM0..3 bits (0..3) remain 0 (running).
+    restoreMstp(hw_sleep.bus(), .{ .regs = .{ 0xFFFF_FFFF, 0, 0, 0, 0 } });
+    try std.testing.expectEqual(@as(u32, 0), hw_sleep.mstp[0] & mstpcra_sram_running_mask);
 }
