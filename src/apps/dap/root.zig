@@ -1,0 +1,38 @@
+//! SPDX-License-Identifier: MIT
+//! Copyright (c) 2026 Brighton Sikarskie
+//!
+//! Public entry point for the first-party Audiophile DAP app module.
+
+pub const library = @import("library.zig");
+pub const dsp = @import("dsp.zig");
+pub const output = @import("output.zig");
+pub const app = @import("app.zig");
+pub const os_adapter = @import("os_adapter.zig");
+
+pub const Adapter = os_adapter.Adapter;
+
+pub const DapApp = app.DapApp;
+pub const Screen = app.Screen;
+pub const Action = app.Action;
+pub const BrowseTab = library.BrowseTab;
+pub const Codec = library.Codec;
+pub const TrackMeta = library.TrackMeta;
+pub const TrackSpec = library.TrackSpec;
+pub const MusicLibrary = library.MusicLibrary;
+pub const EqPreset = dsp.EqPreset;
+pub const CrossfeedMode = dsp.CrossfeedMode;
+pub const LoudnessNorm = dsp.LoudnessNorm;
+pub const VolumeControl = dsp.VolumeControl;
+pub const DspState = dsp.DspState;
+pub const OutputRoute = output.OutputRoute;
+pub const AmpMode = output.AmpMode;
+pub const ThermalTier = output.ThermalTier;
+pub const LockoutReason = output.LockoutReason;
+pub const EnvironmentTelemetry = output.EnvironmentTelemetry;
+pub const OutputController = output.OutputController;
+pub const MicSource = output.MicSource;
+pub const MicRecorderStub = output.MicRecorderStub;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}

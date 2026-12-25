@@ -1,0 +1,31 @@
+//! SPDX-License-Identifier: MIT
+//! Copyright (c) 2026 Brighton Sikarskie
+//!
+//! Public entry point for the first-party Home Launcher & `.fwapp` app module.
+
+pub const registry = @import("registry.zig");
+pub const recent = @import("recent.zig");
+pub const quick_shade = @import("quick_shade.zig");
+pub const app = @import("app.zig");
+pub const os_adapter = @import("os_adapter.zig");
+
+pub const Adapter = os_adapter.Adapter;
+
+pub const LauncherApp = app.LauncherApp;
+pub const Action = app.Action;
+pub const AppRegistry = registry.AppRegistry;
+pub const AppEntry = registry.AppEntry;
+pub const AppKind = registry.AppKind;
+pub const TileIcon = registry.TileIcon;
+pub const FwappDescriptor = registry.FwappDescriptor;
+pub const RecentActivity = recent.RecentActivity;
+pub const RecentItem = recent.RecentItem;
+pub const ActivityKind = recent.ActivityKind;
+pub const QuickShade = quick_shade.QuickShade;
+pub const AudioRoute = quick_shade.AudioRoute;
+pub const RefreshMode = quick_shade.RefreshMode;
+pub const FrontlightPreset = quick_shade.FrontlightPreset;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}
