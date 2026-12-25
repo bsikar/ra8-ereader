@@ -122,7 +122,7 @@ pub const CbzAdapter = struct {
             .width_px = width_px,
             .height_px = height_px,
         };
-        const n = @min(filename.len, MAX_PAGE_NAME_LEN);
+        const n = utf8SafeLen(filename[0..@min(filename.len, MAX_PAGE_NAME_LEN)]);
         @memcpy(entry.name_buf[0..n], filename[0..n]);
         entry.name_len = @intCast(n);
         self.pages[self.page_count] = entry;
@@ -341,6 +341,20 @@ fn compareDigitRuns(a: []const u8, b: []const u8) std.math.Order {
     const tb = std.mem.trimStart(u8, b, "0");
     if (ta.len != tb.len) return std.math.order(ta.len, tb.len);
     return std.mem.order(u8, ta, tb);
+}
+
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
 }
 
 test "CBZ natural sorting, RTL dual-page spread pairing, and landscape solo handling" {

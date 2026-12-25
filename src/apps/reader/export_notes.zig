@@ -224,15 +224,18 @@ const ChPage = struct { ch: u16, page: u32 };
 
 fn parseChPage(s: []const u8) ?ChPage {
     const p_pos = std.mem.indexOf(u8, s, " p.") orelse return null;
-    const ch_1 = std.fmt.parseInt(u16, s[0..p_pos], 10) catch return null;
+    const ch_1 = std.fmt.parseInt(u32, s[0..p_pos], 10) catch return null;
     const rest = s[p_pos + 3 ..];
     var end: usize = 0;
     while (end < rest.len and std.ascii.isDigit(rest[end])) : (end += 1) {}
     if (end == 0) return null;
-    const pg_1 = std.fmt.parseInt(u32, rest[0..end], 10) catch return null;
+    const pg_1 = std.fmt.parseInt(u64, rest[0..end], 10) catch return null;
+    const ch_0 = ch_1 -| 1;
+    const pg_0 = pg_1 -| 1;
+    if (ch_0 > std.math.maxInt(u16) or pg_0 > std.math.maxInt(u32)) return null;
     return .{
-        .ch = ch_1 -| 1,
-        .page = pg_1 -| 1,
+        .ch = @intCast(ch_0),
+        .page = @intCast(pg_0),
     };
 }
 
@@ -272,38 +275,64 @@ fn appendJsonEscaped(out: []u8, start_pos: usize, s: []const u8) ExportError!usi
 fn unescapeJsonString(raw: []const u8, out: []u8) ExportError![]const u8 {
     var out_i: usize = 0;
     var i: usize = 0;
-    while (i < raw.len and out_i < out.len) {
+    while (i < raw.len) {
         if (raw[i] == '\\') {
             if (i + 1 >= raw.len) return error.InvalidJson;
             switch (raw[i + 1]) {
                 '"' => {
-                    out[out_i] = '"';
-                    out_i += 1;
+                    if (out_i < out.len) {
+                        out[out_i] = '"';
+                        out_i += 1;
+                    }
                     i += 2;
                 },
                 '\\' => {
-                    out[out_i] = '\\';
-                    out_i += 1;
+                    if (out_i < out.len) {
+                        out[out_i] = '\\';
+                        out_i += 1;
+                    }
                     i += 2;
                 },
                 '/' => {
-                    out[out_i] = '/';
-                    out_i += 1;
+                    if (out_i < out.len) {
+                        out[out_i] = '/';
+                        out_i += 1;
+                    }
+                    i += 2;
+                },
+                'b' => {
+                    if (out_i < out.len) {
+                        out[out_i] = 0x08;
+                        out_i += 1;
+                    }
+                    i += 2;
+                },
+                'f' => {
+                    if (out_i < out.len) {
+                        out[out_i] = 0x0C;
+                        out_i += 1;
+                    }
                     i += 2;
                 },
                 'n' => {
-                    out[out_i] = '\n';
-                    out_i += 1;
+                    if (out_i < out.len) {
+                        out[out_i] = '\n';
+                        out_i += 1;
+                    }
                     i += 2;
                 },
                 'r' => {
-                    out[out_i] = '\r';
-                    out_i += 1;
+                    if (out_i < out.len) {
+                        out[out_i] = '\r';
+                        out_i += 1;
+                    }
                     i += 2;
                 },
                 't' => {
-                    out[out_i] = '\t';
-                    out_i += 1;
+                    if (out_i < out.len) {
+                        out[out_i] = '\t';
+                        out_i += 1;
+                    }
                     i += 2;
                 },
                 'u' => {
@@ -311,16 +340,19 @@ fn unescapeJsonString(raw: []const u8, out: []u8) ExportError![]const u8 {
                     const cp = std.fmt.parseInt(u21, raw[i + 2 .. i + 6], 16) catch return error.InvalidJson;
                     if (!std.unicode.utf8ValidCodepoint(cp)) return error.InvalidJson;
                     const need = std.unicode.utf8CodepointSequenceLength(cp) catch return error.InvalidJson;
-                    if (out_i + need > out.len) break;
-                    out_i += std.unicode.utf8Encode(cp, out[out_i..]) catch return error.InvalidJson;
+                    if (out_i + need <= out.len) {
+                        out_i += std.unicode.utf8Encode(cp, out[out_i..]) catch return error.InvalidJson;
+                    }
                     i += 6;
                 },
                 else => return error.InvalidJson,
             }
             continue;
         }
-        out[out_i] = raw[i];
-        out_i += 1;
+        if (out_i < out.len) {
+            out[out_i] = raw[i];
+            out_i += 1;
+        }
         i += 1;
     }
     return out[0..utf8SafeLen(out[0..out_i])];
@@ -390,11 +422,25 @@ fn nextJsonObject(arr: []const u8, cursor: *usize) ?[]const u8 {
     return null;
 }
 
-fn extractJsonStringRaw(obj: []const u8, comptime key: []const u8) ?[]const u8 {
+fn findKeyValueStart(obj: []const u8, comptime key: []const u8) ?usize {
     const pat = "\"" ++ key ++ "\"";
-    var pos = std.mem.indexOf(u8, obj, pat) orelse return null;
-    pos += pat.len;
-    while (pos < obj.len and (obj[pos] == ' ' or obj[pos] == '\t' or obj[pos] == ':')) : (pos += 1) {}
+    var cur: usize = 0;
+    while (cur < obj.len) {
+        const rel = std.mem.indexOf(u8, obj[cur..], pat) orelse return null;
+        var pos = cur + rel + pat.len;
+        while (pos < obj.len and (obj[pos] == ' ' or obj[pos] == '\t' or obj[pos] == '\r' or obj[pos] == '\n')) : (pos += 1) {}
+        if (pos < obj.len and obj[pos] == ':') {
+            pos += 1;
+            while (pos < obj.len and (obj[pos] == ' ' or obj[pos] == '\t' or obj[pos] == '\r' or obj[pos] == '\n')) : (pos += 1) {}
+            return pos;
+        }
+        cur = cur + rel + pat.len;
+    }
+    return null;
+}
+
+fn extractJsonStringRaw(obj: []const u8, comptime key: []const u8) ?[]const u8 {
+    var pos = findKeyValueStart(obj, key) orelse return null;
     if (pos >= obj.len or obj[pos] != '"') return null;
     pos += 1;
     const start = pos;
@@ -415,10 +461,7 @@ fn parseJsonU32(obj: []const u8, comptime key: []const u8) ?u32 {
 }
 
 fn parseJsonU64(obj: []const u8, comptime key: []const u8) ?u64 {
-    const pat = "\"" ++ key ++ "\"";
-    var pos = std.mem.indexOf(u8, obj, pat) orelse return null;
-    pos += pat.len;
-    while (pos < obj.len and (obj[pos] == ' ' or obj[pos] == '\t' or obj[pos] == ':')) : (pos += 1) {}
+    var pos = findKeyValueStart(obj, key) orelse return null;
     const start = pos;
     while (pos < obj.len and std.ascii.isDigit(obj[pos])) : (pos += 1) {}
     if (pos == start) return null;

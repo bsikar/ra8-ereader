@@ -104,4 +104,5 @@ test {
     _ = storage_sync_bridge;
     _ = sync_security_bridge;
     _ = epub_fuzz;
+    _ = @import("deep_hardening.zig");
 }

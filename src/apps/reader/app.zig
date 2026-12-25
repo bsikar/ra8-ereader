@@ -155,6 +155,7 @@ pub const ReaderApp = struct {
         self.epub_pkg = pkg;
 
         var ch_path_buf: [160]u8 = undefined;
+        if (pkg.spine[0].href().len == 0) return error.InvalidOpf;
         const ch_path = zip_mod.resolveOpfHref(opf_path, pkg.spine[0].href(), &ch_path_buf) orelse return error.InvalidOpf;
         const ch_xhtml = try archive.readEntryByName(archive_bytes, ch_path, scratch_buf);
 
@@ -196,7 +197,7 @@ pub const ReaderApp = struct {
         if (found > 0) {
             if (self.book_search.currentHit()) |hit| {
                 _ = self.ctrl.engine.jumpToPage(
-                    @min(hit.page_index, self.ctrl.engine.total_pages - 1),
+                    @min(hit.page_index, self.ctrl.engine.total_pages -| 1),
                     true,
                     self.ctrl.settings,
                 ) catch {};

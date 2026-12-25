@@ -131,8 +131,7 @@ pub const AnnotationManager = struct {
         ts: u64,
     ) AnnotationError!u32 {
         if (self.bookmark_count >= MAX_BOOKMARKS) return error.StoreFull;
-        const id = self.next_id;
-        self.next_id += 1;
+        const id = self.allocNextId();
 
         var bm = Bookmark{
             .id = id,
@@ -200,8 +199,7 @@ pub const AnnotationManager = struct {
         ts: u64,
     ) AnnotationError!u32 {
         if (self.highlight_count >= MAX_HIGHLIGHTS) return error.StoreFull;
-        const id = self.next_id;
-        self.next_id += 1;
+        const id = self.allocNextId();
 
         var hl = Highlight{
             .id = id,
@@ -397,6 +395,9 @@ pub const AnnotationManager = struct {
             bm.label_len = llen;
             pos += llen;
             mgr.bookmarks[i] = bm;
+            if (bm.id >= mgr.next_id) {
+                mgr.next_id = if (bm.id == std.math.maxInt(u32)) 1 else bm.id + 1;
+            }
         }
         mgr.bookmark_count = bm_count;
 
@@ -427,6 +428,9 @@ pub const AnnotationManager = struct {
             hl.note_len = nlen;
             pos += nlen;
             mgr.highlights[i] = hl;
+            if (hl.id >= mgr.next_id) {
+                mgr.next_id = if (hl.id == std.math.maxInt(u32)) 1 else hl.id + 1;
+            }
         }
         mgr.highlight_count = hl_count;
 
@@ -449,8 +453,8 @@ pub const AnnotationManager = struct {
             if (bm.book_id != book_id) continue;
             bm_found = true;
             pos = try appendFmt(out, pos, "- Ch.{d} p.{d}: {s}\n", .{
-                bm.chapter_index + 1,
-                bm.page_index + 1,
+                @as(u32, bm.chapter_index) + 1,
+                @as(u64, bm.page_index) + 1,
                 bm.label(),
             });
         }
@@ -466,8 +470,8 @@ pub const AnnotationManager = struct {
             pos = try appendFmt(out, pos, "> {s}\n- [{s}] Ch.{d} p.{d}\n", .{
                 hl.quote(),
                 hl.color.name(),
-                hl.locator.chapter_index + 1,
-                hl.locator.page_index + 1,
+                @as(u32, hl.locator.chapter_index) + 1,
+                @as(u64, hl.locator.page_index) + 1,
             });
             if (hl.note_len > 0) {
                 pos = try appendFmt(out, pos, "- Note: {s}\n", .{hl.note()});
@@ -517,20 +521,55 @@ pub const AnnotationManager = struct {
         pos = try appendStr(out, pos, "]}");
         return out[0..pos];
     }
+
+    fn allocNextId(self: *AnnotationManager) u32 {
+        var candidate: u32 = if (self.next_id == 0) 1 else self.next_id;
+        var tries: usize = 0;
+        while (tries < MAX_BOOKMARKS + MAX_HIGHLIGHTS + 2) : (tries += 1) {
+            if (!self.idInUse(candidate)) break;
+            candidate = if (candidate == std.math.maxInt(u32)) 1 else candidate + 1;
+        }
+        self.next_id = if (candidate == std.math.maxInt(u32)) 1 else candidate + 1;
+        return candidate;
+    }
+
+    fn idInUse(self: *const AnnotationManager, id: u32) bool {
+        for (self.bookmarks[0..self.bookmark_count]) |bm| {
+            if (bm.id == id) return true;
+        }
+        for (self.highlights[0..self.highlight_count]) |hl| {
+            if (hl.id == id) return true;
+        }
+        return false;
+    }
 };
 
 fn ensureRoom(buf: []const u8, pos: usize, needed: usize) AnnotationError!void {
     if (pos + needed > buf.len) return error.BufferTooSmall;
 }
 
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
+
 fn copyTruncU8(dst: []u8, src: []const u8) u8 {
-    const n = @min(dst.len, src.len);
+    const n = utf8SafeLen(src[0..@min(dst.len, src.len)]);
     @memcpy(dst[0..n], src[0..n]);
     return @intCast(n);
 }
 
 fn copyTruncU16(dst: []u8, src: []const u8) u16 {
-    const n = @min(dst.len, src.len);
+    const n = utf8SafeLen(src[0..@min(dst.len, src.len)]);
     @memcpy(dst[0..n], src[0..n]);
     return @intCast(n);
 }
@@ -555,6 +594,9 @@ fn appendJsonEscaped(out: []u8, start_pos: usize, s: []const u8) AnnotationError
             '\n' => pos = try appendStr(out, pos, "\\n"),
             '\r' => pos = try appendStr(out, pos, "\\r"),
             '\t' => pos = try appendStr(out, pos, "\\t"),
+            0x00...0x08, 0x0B, 0x0C, 0x0E...0x1F => {
+                pos = try appendFmt(out, pos, "\\u00{x:0>2}", .{ch});
+            },
             else => {
                 try ensureRoom(out, pos, 1);
                 out[pos] = ch;

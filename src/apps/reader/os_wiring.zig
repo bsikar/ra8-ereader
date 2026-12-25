@@ -107,8 +107,8 @@ pub fn OsWiring(comptime fw_os: type) type {
             pub fn openKosyncConflictModal(self: *Shell, local_page: u32, remote_page: u32) void {
                 var body_buf: [128]u8 = undefined;
                 const body = std.fmt.bufPrint(&body_buf, "Local p.{d} vs Remote p.{d}", .{
-                    local_page + 1,
-                    remote_page + 1,
+                    @as(u64, local_page) + 1,
+                    @as(u64, remote_page) + 1,
                 }) catch "Progress differs across devices";
                 const opts = [_][]const u8{ "Keep Local", "Use Remote" };
                 self.modal.openChoice("KOSync Conflict", body, &opts);
@@ -286,12 +286,23 @@ pub fn OsWiring(comptime fw_os: type) type {
             }
             if (store.getBytes(KEY_POSITION_BLOB)) |raw| {
                 if (raw.len == POSITION_BLOB_LEN) {
-                    const pos = decodePosition(raw);
-                    if (app.ctrl.saved_position_count == 0) {
-                        app.ctrl.saved_positions[0] = pos;
-                        app.ctrl.saved_position_count = 1;
-                    } else {
-                        app.ctrl.saved_positions[0] = pos;
+                    var pos = decodePosition(raw);
+                    pos.progress_permille = @min(pos.progress_permille, 1000);
+                    var updated = false;
+                    for (app.ctrl.saved_positions[0..app.ctrl.saved_position_count]) |*slot| {
+                        if (slot.book_id == pos.book_id) {
+                            slot.* = pos;
+                            updated = true;
+                            break;
+                        }
+                    }
+                    if (!updated) {
+                        if (app.ctrl.saved_position_count < app.ctrl.saved_positions.len) {
+                            app.ctrl.saved_positions[app.ctrl.saved_position_count] = pos;
+                            app.ctrl.saved_position_count += 1;
+                        } else {
+                            app.ctrl.saved_positions[0] = pos;
+                        }
                     }
                 }
             }

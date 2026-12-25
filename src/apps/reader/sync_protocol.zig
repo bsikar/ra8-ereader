@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const sync_mod = @import("sync.zig");
+const epub_mod = @import("epub_adapter.zig");
 
 pub const MAX_FEED_ENTRIES: usize = 32;
 pub const MAX_TEXT_LEN: usize = 96;
@@ -101,7 +102,7 @@ pub fn parseOpdsAtomFeed(xml: []const u8) ProtocolError!OpdsFeed {
     const body = xml[feed_start .. feed_start + feed_end];
 
     var feed = OpdsFeed{};
-    const first_entry = std.mem.indexOf(u8, body, "<entry") orelse body.len;
+    const first_entry = findXmlTagOpen(body, "entry", 0) orelse body.len;
     const header = body[0..first_entry];
 
     if (extractXmlTag(header, "title")) |t| {
@@ -110,9 +111,7 @@ pub fn parseOpdsAtomFeed(xml: []const u8) ProtocolError!OpdsFeed {
 
     // Extract top-level rel="next" and rel="search" links.
     var hcur: usize = 0;
-    while (hcur < header.len) {
-        const lrel = std.mem.indexOf(u8, header[hcur..], "<link") orelse break;
-        const lstart = hcur + lrel;
+    while (findXmlTagOpen(header, "link", hcur)) |lstart| {
         const lend_rel = std.mem.indexOfScalar(u8, header[lstart..], '>') orelse return error.MalformedTag;
         const ltag = header[lstart .. lstart + lend_rel + 1];
         hcur = lstart + lend_rel + 1;
@@ -129,8 +128,7 @@ pub fn parseOpdsAtomFeed(xml: []const u8) ProtocolError!OpdsFeed {
     // Parse <entry> blocks.
     var cursor = first_entry;
     while (cursor < body.len and feed.entry_count < MAX_FEED_ENTRIES) {
-        const open_rel = std.mem.indexOf(u8, body[cursor..], "<entry") orelse break;
-        const open_idx = cursor + open_rel;
+        const open_idx = findXmlTagOpen(body, "entry", cursor) orelse break;
         const close_rel = std.mem.indexOf(u8, body[open_idx..], "</entry>") orelse return error.InvalidAtomFeed;
         const block = body[open_idx .. open_idx + close_rel];
         cursor = open_idx + close_rel + "</entry>".len;
@@ -142,9 +140,7 @@ pub fn parseOpdsAtomFeed(xml: []const u8) ProtocolError!OpdsFeed {
 
         var lcur: usize = 0;
         var has_link = false;
-        while (lcur < block.len) {
-            const lrel = std.mem.indexOf(u8, block[lcur..], "<link") orelse break;
-            const ls = lcur + lrel;
+        while (findXmlTagOpen(block, "link", lcur)) |ls| {
             const le = std.mem.indexOfScalar(u8, block[ls..], '>') orelse return error.MalformedTag;
             const ltag = block[ls .. ls + le + 1];
             lcur = ls + le + 1;
@@ -380,10 +376,10 @@ pub const LanDropReceiver = struct {
 };
 
 fn isSafeFilename(name: []const u8) bool {
-    if (name.len == 0) return false;
+    if (name.len == 0 or std.mem.eql(u8, name, ".")) return false;
     if (std.mem.indexOf(u8, name, "..") != null) return false;
     for (name) |c| {
-        if (c == '/' or c == '\\' or c == 0 or c < 0x20) return false;
+        if (c == '/' or c == '\\' or c == 0 or c < 0x20 or c == 0x7F) return false;
     }
     return true;
 }
@@ -404,6 +400,7 @@ fn parseUnitIntervalPermille(raw: []const u8) ProtocolError!u16 {
         const int_part = std.fmt.parseInt(u32, raw[0..dot], 10) catch return error.InvalidJson;
         if (int_part > 1) return error.OutOfRange;
         const frac_s = raw[dot + 1 ..];
+        if (frac_s.len == 0) return error.InvalidJson;
         var frac_pm: u32 = 0;
         var mult: u32 = 100;
         for (frac_s) |c| {
@@ -422,11 +419,25 @@ fn parseUnitIntervalPermille(raw: []const u8) ProtocolError!u16 {
     return @intCast(val * 1000);
 }
 
-fn extractJsonString(json: []const u8, comptime key: []const u8) ?[]const u8 {
+fn findJsonValueStart(json: []const u8, comptime key: []const u8) ?usize {
     const pat = "\"" ++ key ++ "\"";
-    var pos = std.mem.indexOf(u8, json, pat) orelse return null;
-    pos += pat.len;
-    while (pos < json.len and (json[pos] == ' ' or json[pos] == '\t' or json[pos] == ':')) : (pos += 1) {}
+    var cur: usize = 0;
+    while (cur < json.len) {
+        const rel = std.mem.indexOf(u8, json[cur..], pat) orelse return null;
+        var pos = cur + rel + pat.len;
+        while (pos < json.len and (json[pos] == ' ' or json[pos] == '\t' or json[pos] == '\r' or json[pos] == '\n')) : (pos += 1) {}
+        if (pos < json.len and json[pos] == ':') {
+            pos += 1;
+            while (pos < json.len and (json[pos] == ' ' or json[pos] == '\t' or json[pos] == '\r' or json[pos] == '\n')) : (pos += 1) {}
+            return pos;
+        }
+        cur = cur + rel + pat.len;
+    }
+    return null;
+}
+
+fn extractJsonString(json: []const u8, comptime key: []const u8) ?[]const u8 {
+    var pos = findJsonValueStart(json, key) orelse return null;
     if (pos >= json.len or json[pos] != '"') return null;
     pos += 1;
     const start = pos;
@@ -441,10 +452,7 @@ fn extractJsonString(json: []const u8, comptime key: []const u8) ?[]const u8 {
 }
 
 fn extractJsonNumber(json: []const u8, comptime key: []const u8) ?[]const u8 {
-    const pat = "\"" ++ key ++ "\"";
-    var pos = std.mem.indexOf(u8, json, pat) orelse return null;
-    pos += pat.len;
-    while (pos < json.len and (json[pos] == ' ' or json[pos] == '\t' or json[pos] == ':')) : (pos += 1) {}
+    var pos = findJsonValueStart(json, key) orelse return null;
     const start = pos;
     while (pos < json.len) : (pos += 1) {
         const c = json[pos];
@@ -457,43 +465,76 @@ fn extractJsonNumber(json: []const u8, comptime key: []const u8) ?[]const u8 {
 fn copyJsonUnescapedUtf8(dst: []u8, src: []const u8) ProtocolError!u8 {
     var out_i: usize = 0;
     var i: usize = 0;
-    while (i < src.len and out_i < dst.len) {
+    while (i < src.len) {
         if (src[i] == '\\') {
             if (i + 1 >= src.len) return error.InvalidJson;
             const esc = src[i + 1];
+            if (esc == 'u') {
+                if (i + 6 > src.len) return error.InvalidJson;
+                const cp = std.fmt.parseInt(u21, src[i + 2 .. i + 6], 16) catch return error.InvalidJson;
+                if (!std.unicode.utf8ValidCodepoint(cp)) return error.InvalidJson;
+                const need = std.unicode.utf8CodepointSequenceLength(cp) catch return error.InvalidJson;
+                if (out_i + need <= dst.len) {
+                    out_i += std.unicode.utf8Encode(cp, dst[out_i..]) catch return error.InvalidJson;
+                }
+                i += 6;
+                continue;
+            }
             const ch: u8 = switch (esc) {
                 '"' => '"',
                 '\\' => '\\',
                 '/' => '/',
+                'b' => 0x08,
+                'f' => 0x0C,
                 'n' => '\n',
                 'r' => '\r',
                 't' => '\t',
                 else => return error.InvalidJson,
             };
-            dst[out_i] = ch;
-            out_i += 1;
+            if (out_i < dst.len) {
+                dst[out_i] = ch;
+                out_i += 1;
+            }
             i += 2;
             continue;
         }
-        dst[out_i] = src[i];
-        out_i += 1;
+        if (out_i < dst.len) {
+            dst[out_i] = src[i];
+            out_i += 1;
+        }
         i += 1;
     }
     return @intCast(utf8SafeLen(dst[0..out_i]));
 }
 
-fn extractXmlTag(xml: []const u8, comptime tag: []const u8) ?[]const u8 {
+fn isXmlTagDelim(c: u8) bool {
+    return c == '>' or c == '/' or c == ' ' or c == '\t' or c == '\r' or c == '\n';
+}
+
+fn findXmlTagOpen(xml: []const u8, comptime tag: []const u8, from: usize) ?usize {
     const open = "<" ++ tag;
-    const close = "</" ++ tag ++ ">";
-    var cur: usize = 0;
+    var cur = from;
     while (cur < xml.len) {
-        const rel = std.mem.indexOf(u8, xml[cur..], open) orelse return null;
-        const start = cur + rel;
-        const after = start + open.len;
-        if (after >= xml.len or (xml[after] != '>' and xml[after] != '/' and xml[after] != ' ' and xml[after] != '\t' and xml[after] != '\r' and xml[after] != '\n')) {
-            cur = after;
+        const lt_rel = std.mem.indexOfScalar(u8, xml[cur..], '<') orelse return null;
+        const pos = cur + lt_rel;
+        if (std.mem.startsWith(u8, xml[pos..], "<!--")) {
+            const close_rel = std.mem.indexOf(u8, xml[pos + 4 ..], "-->") orelse return null;
+            cur = pos + 4 + close_rel + 3;
             continue;
         }
+        if (std.mem.startsWith(u8, xml[pos..], open)) {
+            const after = pos + open.len;
+            if (after < xml.len and isXmlTagDelim(xml[after])) return pos;
+        }
+        cur = pos + 1;
+    }
+    return null;
+}
+
+fn extractXmlTag(xml: []const u8, comptime tag: []const u8) ?[]const u8 {
+    const close = "</" ++ tag ++ ">";
+    var cur: usize = 0;
+    while (findXmlTagOpen(xml, tag, cur)) |start| {
         const gt = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return null;
         if (gt > 0 and xml[start + gt - 1] == '/') {
             cur = start + gt + 1;
@@ -507,17 +548,21 @@ fn extractXmlTag(xml: []const u8, comptime tag: []const u8) ?[]const u8 {
 }
 
 fn extractXmlAttr(tag: []const u8, comptime attr: []const u8) ?[]const u8 {
-    const dq = attr ++ "=\"";
-    if (std.mem.indexOf(u8, tag, dq)) |p| {
-        const s = p + dq.len;
-        const e = std.mem.indexOfScalar(u8, tag[s..], '"') orelse return null;
-        return tag[s .. s + e];
-    }
-    const sq = attr ++ "='";
-    if (std.mem.indexOf(u8, tag, sq)) |p| {
-        const s = p + sq.len;
-        const e = std.mem.indexOfScalar(u8, tag[s..], '\'') orelse return null;
-        return tag[s .. s + e];
+    const quotes = [_]u8{ '"', '\'' };
+    for (quotes) |q| {
+        var cur: usize = 0;
+        while (cur < tag.len) {
+            const rel = std.mem.indexOf(u8, tag[cur..], attr) orelse break;
+            const pos = cur + rel;
+            const before_ok = pos > 0 and (tag[pos - 1] == ' ' or tag[pos - 1] == '\t' or tag[pos - 1] == '\r' or tag[pos - 1] == '\n');
+            const after = pos + attr.len;
+            if (before_ok and after + 2 <= tag.len and tag[after] == '=' and tag[after + 1] == q) {
+                const s = after + 2;
+                const e = std.mem.indexOfScalar(u8, tag[s..], q) orelse return null;
+                return tag[s .. s + e];
+            }
+            cur = after;
+        }
     }
     return null;
 }
@@ -527,31 +572,16 @@ fn copyUnescapedUtf8(dst: []u8, src: []const u8) u8 {
     var i: usize = 0;
     while (i < src.len and out_i < dst.len) {
         if (src[i] == '&') {
-            if (std.mem.startsWith(u8, src[i..], "&amp;")) {
-                dst[out_i] = '&';
-                out_i += 1;
-                i += 5;
-                continue;
-            } else if (std.mem.startsWith(u8, src[i..], "&lt;")) {
-                dst[out_i] = '<';
-                out_i += 1;
-                i += 4;
-                continue;
-            } else if (std.mem.startsWith(u8, src[i..], "&gt;")) {
-                dst[out_i] = '>';
-                out_i += 1;
-                i += 4;
-                continue;
-            } else if (std.mem.startsWith(u8, src[i..], "&quot;")) {
-                dst[out_i] = '"';
-                out_i += 1;
-                i += 6;
-                continue;
-            } else if (std.mem.startsWith(u8, src[i..], "&apos;")) {
-                dst[out_i] = '\'';
-                out_i += 1;
-                i += 6;
-                continue;
+            if (std.mem.indexOfScalar(u8, src[i..@min(i + 12, src.len)], ';')) |semi| {
+                var dec: [8]u8 = undefined;
+                const dlen = epub_mod.decodeEntity(src[i + 1 .. i + semi], &dec);
+                if (dlen > 0) {
+                    const copy_n = @min(dlen, dst.len - out_i);
+                    @memcpy(dst[out_i .. out_i + copy_n], dec[0..copy_n]);
+                    out_i += copy_n;
+                    i += semi + 1;
+                    continue;
+                }
             }
         }
         dst[out_i] = src[i];
@@ -600,6 +630,11 @@ fn appendJsonEsc(out: []u8, start_pos: usize, s: []const u8) ProtocolError!usize
             '"' => pos = try appendLit(out, pos, "\\\""),
             '\\' => pos = try appendLit(out, pos, "\\\\"),
             '\n' => pos = try appendLit(out, pos, "\\n"),
+            '\r' => pos = try appendLit(out, pos, "\\r"),
+            '\t' => pos = try appendLit(out, pos, "\\t"),
+            0x00...0x08, 0x0B, 0x0C, 0x0E...0x1F => {
+                pos = try appendFmt(out, pos, "\\u00{x:0>2}", .{c});
+            },
             else => {
                 if (pos >= out.len) return error.BufferTooSmall;
                 out[pos] = c;

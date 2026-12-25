@@ -135,39 +135,71 @@ pub fn decodeFbk1Backup(data: []const u8, app: *app_mod.ReaderApp) BackupError!R
     const ann_len: usize = std.mem.readInt(u16, data[10..12], .little);
     const st_len: usize = std.mem.readInt(u16, data[12..14], .little);
     const pos_len: usize = std.mem.readInt(u16, data[14..16], .little);
+    if (pos_len != 0 and pos_len != 24) return error.CorruptPayload;
     if (16 + set_len + ann_len + st_len + pos_len != payload_end) return error.CorruptPayload;
 
+    // Decode all sections into local temporaries first so corrupt blobs never leave partial state.
     var p: usize = 16;
     var summary = RestoreSummary{};
+    var next_settings: ?settings_mod.ReaderSettings = null;
+    var next_ann: ?annotations_mod.AnnotationManager = null;
+    var next_stats: ?stats_mod.ReadingStats = null;
+    var next_pos: ?reader_mod.SavedPosition = null;
 
     if (set_len > 0) {
-        app.ctrl.settings = settings_mod.ReaderSettings.decode(data[p .. p + set_len]) catch return error.CorruptPayload;
-        app.ctrl.frontlight_dirty = true;
-        app.ctrl.cadence_dirty = true;
-        summary.settings_restored = true;
+        next_settings = settings_mod.ReaderSettings.decode(data[p .. p + set_len]) catch return error.CorruptPayload;
         p += set_len;
     }
     if (ann_len > 0) {
-        app.ctrl.annotations = annotations_mod.AnnotationManager.deserialize(data[p .. p + ann_len]) catch return error.CorruptPayload;
-        summary.annotations_restored = true;
+        next_ann = annotations_mod.AnnotationManager.deserialize(data[p .. p + ann_len]) catch return error.CorruptPayload;
         p += ann_len;
     }
     if (st_len > 0) {
-        app.stats = stats_mod.ReadingStats.deserialize(data[p .. p + st_len]) catch return error.CorruptPayload;
-        summary.stats_restored = true;
+        next_stats = stats_mod.ReadingStats.deserialize(data[p .. p + st_len]) catch return error.CorruptPayload;
         p += st_len;
     }
     if (pos_len == 24) {
-        const pos = reader_mod.SavedPosition{
+        next_pos = reader_mod.SavedPosition{
             .book_id = std.mem.readInt(u32, data[p..][0..4], .little),
             .chapter_index = std.mem.readInt(u16, data[p + 4 ..][0..2], .little),
-            .progress_permille = std.mem.readInt(u16, data[p + 6 ..][0..2], .little),
+            .progress_permille = @min(std.mem.readInt(u16, data[p + 6 ..][0..2], .little), 1000),
             .page_index = std.mem.readInt(u32, data[p + 8 ..][0..4], .little),
             .scroll_y_px = std.mem.readInt(u32, data[p + 12 ..][0..4], .little),
             .timestamp_s = std.mem.readInt(u64, data[p + 16 ..][0..8], .little),
         };
-        app.ctrl.saved_positions[0] = pos;
-        if (app.ctrl.saved_position_count == 0) app.ctrl.saved_position_count = 1;
+    }
+
+    if (next_settings) |s| {
+        app.ctrl.settings = s;
+        app.ctrl.frontlight_dirty = true;
+        app.ctrl.cadence_dirty = true;
+        summary.settings_restored = true;
+    }
+    if (next_ann) |a| {
+        app.ctrl.annotations = a;
+        summary.annotations_restored = true;
+    }
+    if (next_stats) |st| {
+        app.stats = st;
+        summary.stats_restored = true;
+    }
+    if (next_pos) |pos| {
+        var updated = false;
+        for (app.ctrl.saved_positions[0..app.ctrl.saved_position_count]) |*slot| {
+            if (slot.book_id == pos.book_id) {
+                slot.* = pos;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            if (app.ctrl.saved_position_count < app.ctrl.saved_positions.len) {
+                app.ctrl.saved_positions[app.ctrl.saved_position_count] = pos;
+                app.ctrl.saved_position_count += 1;
+            } else {
+                app.ctrl.saved_positions[0] = pos;
+            }
+        }
         summary.position_restored = true;
     }
     return summary;

@@ -402,7 +402,7 @@ pub fn parseNcx(xml: []const u8, out_toc: []TocNavPoint) EpubError!usize {
         if (std.mem.startsWith(u8, tag, "<navPoint") and (tag.len > 9 and isTagDelimiter(tag[9]))) {
             if (depth >= MAX_XML_NESTING_DEPTH) return error.MalformedTag;
             const cur_depth: u8 = @intCast(@min(depth, 3));
-            depth += 1;
+            if (!isSelfClosingTag(tag)) depth += 1;
             if (count >= out_toc.len) continue;
 
             // Search ahead within bounded window to prevent O(N^2) DoS on unclosed navPoints.
@@ -440,6 +440,11 @@ pub fn decodeEntity(body: []const u8, out: []u8) usize {
     if (std.mem.eql(u8, body, "quot")) return writeSlice(out, "\"");
     if (std.mem.eql(u8, body, "apos")) return writeSlice(out, "'");
     if (std.mem.eql(u8, body, "nbsp")) return writeSlice(out, " ");
+    if (std.mem.eql(u8, body, "ensp")) return writeSlice(out, " ");
+    if (std.mem.eql(u8, body, "emsp")) return writeSlice(out, " ");
+    if (std.mem.eql(u8, body, "shy")) return writeSlice(out, "\xC2\xAD");
+    if (std.mem.eql(u8, body, "lsquo") or std.mem.eql(u8, body, "rsquo")) return writeSlice(out, "'");
+    if (std.mem.eql(u8, body, "ldquo") or std.mem.eql(u8, body, "rdquo")) return writeSlice(out, "\"");
     if (std.mem.eql(u8, body, "mdash")) return writeSlice(out, "--");
     if (std.mem.eql(u8, body, "ndash")) return writeSlice(out, "-");
     if (std.mem.eql(u8, body, "hellip")) return writeSlice(out, "...");
@@ -525,6 +530,12 @@ pub fn streamReflowXhtml(
             i += 1;
             continue;
         }
+        // Ideographic space U+3000 (E3 80 80) breaks CJK words cleanly.
+        if (b == 0xE3 and i + 2 < xhtml.len and xhtml[i + 1] == 0x80 and xhtml[i + 2] == 0x80) {
+            flushWord(&line, &word_buf, &word_len, word_start_byte, @intCast(i), max_cols, sink, &emitted);
+            i += 3;
+            continue;
+        }
 
         if (word_len == 0) {
             word_start_byte = @intCast(i);
@@ -590,7 +601,7 @@ pub fn indexChapterPages(xhtml: []const u8, spine_index: u16, cfg: ReflowConfig)
             } else {
                 const slot = &self.index.pages[self.index.page_count - 1];
                 slot.end_byte = line.end_byte;
-                slot.line_count += 1;
+                slot.line_count +|= 1;
                 self.lines_in_cur_page += 1;
             }
             if (self.lines_in_cur_page >= self.lines_per_page) {
@@ -631,8 +642,8 @@ pub fn extractPageLines(
             const self: *@This() = @ptrCast(@alignCast(ctx));
             if (self.count >= self.out.len) return;
             var copy = line.*;
-            copy.start_byte += self.base_offset;
-            copy.end_byte += self.base_offset;
+            copy.start_byte +|= self.base_offset;
+            copy.end_byte +|= self.base_offset;
             self.out[self.count] = copy;
             self.count += 1;
         }
@@ -654,13 +665,55 @@ fn appendWordBytes(
     sink: LineSink,
     emitted: *u32,
 ) void {
-    if (word_len.* + bytes.len > max_cols) {
+    if (word_len.* + bytes.len > MAX_LINE_BYTES) {
         flushWord(line, word_buf, word_len, word_start_byte.*, cur_end_byte, max_cols, sink, emitted);
         word_start_byte.* = cur_end_byte -| @as(u32, @intCast(bytes.len));
     }
-    const n = @min(bytes.len, max_cols -| word_len.*);
+    const n = @min(bytes.len, MAX_LINE_BYTES -| word_len.*);
     @memcpy(word_buf[word_len.* .. word_len.* + n], bytes[0..n]);
     word_len.* += n;
+}
+
+const HyphenBreak = struct {
+    prefix_end: usize,
+    next_start: usize,
+    append_hyphen: bool,
+};
+
+fn stripSoftHyphens(src: []const u8, dst: []u8) usize {
+    var out_i: usize = 0;
+    var i: usize = 0;
+    while (i < src.len and out_i < dst.len) {
+        if (src[i] == 0xC2 and i + 1 < src.len and src[i + 1] == 0xAD) {
+            i += 2;
+            continue;
+        }
+        dst[out_i] = src[i];
+        out_i += 1;
+        i += 1;
+    }
+    return out_i;
+}
+
+fn findHyphenBreak(word: []const u8, avail: usize) ?HyphenBreak {
+    var best: ?HyphenBreak = null;
+    var vis: usize = 0;
+    var i: usize = 0;
+    while (i < word.len) {
+        if (word[i] == 0xC2 and i + 1 < word.len and word[i + 1] == 0xAD) {
+            if (vis > 0 and vis + 1 <= avail) {
+                best = .{ .prefix_end = i, .next_start = i + 2, .append_hyphen = true };
+            }
+            i += 2;
+            continue;
+        }
+        vis += 1;
+        if (word[i] == '-' and vis > 1 and i + 1 < word.len and vis <= avail) {
+            best = .{ .prefix_end = i + 1, .next_start = i + 1, .append_hyphen = false };
+        }
+        i += 1;
+    }
+    return best;
 }
 
 fn flushWord(
@@ -674,23 +727,86 @@ fn flushWord(
     emitted: *u32,
 ) void {
     if (word_len.* == 0) return;
-    const sep: usize = if (line.len > 0) 1 else 0;
-    if (line.len + sep + word_len.* > max_cols and line.len > 0) {
-        sink.emit(line);
-        emitted.* += 1;
-        line.* = .{};
-    }
-    if (line.len == 0) {
-        line.start_byte = word_start_byte;
-    } else {
-        line.buf[line.len] = ' ';
-        line.len += 1;
-    }
-    const copy_n = @min(word_len.*, max_cols -| line.len);
-    @memcpy(line.buf[line.len .. line.len + copy_n], word_buf[0..copy_n]);
-    line.len += @intCast(copy_n);
-    line.end_byte = word_end_byte;
+    var rem_buf: [MAX_LINE_BYTES]u8 = @splat(0);
+    @memcpy(rem_buf[0..word_len.*], word_buf[0..word_len.*]);
+    var rem: []const u8 = rem_buf[0..word_len.*];
     word_len.* = 0;
+
+    var clean_buf: [MAX_LINE_BYTES]u8 = @splat(0);
+    while (rem.len > 0) {
+        const clean_len = stripSoftHyphens(rem, &clean_buf);
+        if (clean_len == 0) break;
+
+        const sep: usize = if (line.len > 0) 1 else 0;
+        const avail: usize = max_cols -| (line.len + sep);
+
+        if (clean_len <= avail) {
+            if (line.len == 0) {
+                line.start_byte = word_start_byte;
+            } else {
+                line.buf[line.len] = ' ';
+                line.len += 1;
+            }
+            @memcpy(line.buf[line.len .. line.len + clean_len], clean_buf[0..clean_len]);
+            line.len += @intCast(clean_len);
+            line.end_byte = word_end_byte;
+            break;
+        }
+
+        if (avail >= 2) {
+            if (findHyphenBreak(rem, avail)) |brk| {
+                var part_buf: [MAX_LINE_BYTES]u8 = @splat(0);
+                var plen = stripSoftHyphens(rem[0..brk.prefix_end], &part_buf);
+                if (brk.append_hyphen and plen < part_buf.len) {
+                    part_buf[plen] = '-';
+                    plen += 1;
+                }
+                if (line.len == 0) {
+                    line.start_byte = word_start_byte;
+                } else {
+                    line.buf[line.len] = ' ';
+                    line.len += 1;
+                }
+                const copy_n = @min(plen, max_cols -| line.len);
+                @memcpy(line.buf[line.len .. line.len + copy_n], part_buf[0..copy_n]);
+                line.len += @intCast(copy_n);
+                line.end_byte = word_end_byte;
+                sink.emit(line);
+                emitted.* += 1;
+                line.* = .{};
+                rem = rem[brk.next_start..];
+                continue;
+            }
+        }
+
+        if (line.len > 0) {
+            sink.emit(line);
+            emitted.* += 1;
+            line.* = .{};
+            continue;
+        }
+
+        // Single unbreakable token longer than max_cols: split cleanly on UTF-8 boundary.
+        var cut = utf8SafeLen(clean_buf[0..@min(clean_len, max_cols)]);
+        if (cut == 0) {
+            const seq = std.unicode.utf8ByteSequenceLength(clean_buf[0]) catch 1;
+            cut = @min(seq, clean_len);
+        }
+        line.start_byte = word_start_byte;
+        @memcpy(line.buf[0..cut], clean_buf[0..cut]);
+        line.len = @intCast(cut);
+        line.end_byte = word_end_byte;
+        if (cut < clean_len) {
+            sink.emit(line);
+            emitted.* += 1;
+            line.* = .{};
+            const tail_len = clean_len - cut;
+            @memcpy(rem_buf[0..tail_len], clean_buf[cut..clean_len]);
+            rem = rem_buf[0..tail_len];
+        } else {
+            break;
+        }
+    }
 }
 
 fn isSkippedContainerOpen(tag: []const u8) bool {

@@ -172,8 +172,8 @@ pub const ZoomState = struct {
 
     pub fn pan(self: *ZoomState, dx: i32, dy: i32, viewport_w: u16, viewport_h: u16) void {
         if (!self.isZoomed()) return;
-        self.pan_x += dx;
-        self.pan_y += dy;
+        self.pan_x +|= dx;
+        self.pan_y +|= dy;
         self.clampPan(viewport_w, viewport_h);
     }
 
@@ -293,7 +293,7 @@ pub const ReaderEngine = struct {
             .page_index = @min(page_index, self.total_pages - 1),
             .depth = @min(depth, 3),
         };
-        const n = @min(title_text.len, MAX_TOC_TITLE_LEN);
+        const n = utf8SafeLen(title_text[0..@min(title_text.len, MAX_TOC_TITLE_LEN)]);
         @memcpy(entry.title_buf[0..n], title_text[0..n]);
         entry.title_len = @intCast(n);
         self.toc[self.toc_count] = entry;
@@ -439,7 +439,7 @@ pub const ReaderEngine = struct {
         }
 
         if (self.mode == .longstrip) {
-            const step: i32 = @intCast(@max(self.viewport_h * 3 / 4, 1));
+            const step: i32 = @intCast(@max((@as(u32, self.viewport_h) * 3) / 4, 1));
             return self.scrollVertical(if (zone == .right) step else -step, settings);
         }
 
@@ -471,8 +471,8 @@ pub const ReaderEngine = struct {
         return switch (dir) {
             .left => if (self.rtl_active) self.prevPage(settings) else self.nextPage(settings),
             .right => if (self.rtl_active) self.nextPage(settings) else self.prevPage(settings),
-            .up => self.scrollVertical(@intCast(@max(self.viewport_h * 3 / 4, 1)), settings),
-            .down => self.scrollVertical(-@as(i32, @intCast(@max(self.viewport_h * 3 / 4, 1))), settings),
+            .up => self.scrollVertical(@intCast(@max((@as(u32, self.viewport_h) * 3) / 4, 1)), settings),
+            .down => self.scrollVertical(-@as(i32, @intCast(@max((@as(u32, self.viewport_h) * 3) / 4, 1))), settings),
         };
     }
 
@@ -480,11 +480,11 @@ pub const ReaderEngine = struct {
         if (!self.book_open) return .none;
         return switch (btn) {
             .page_next => if (self.mode == .longstrip)
-                self.scrollVertical(@intCast(@max(self.viewport_h * 3 / 4, 1)), settings)
+                self.scrollVertical(@intCast(@max((@as(u32, self.viewport_h) * 3) / 4, 1)), settings)
             else
                 self.nextPage(settings),
             .page_prev => if (self.mode == .longstrip)
-                self.scrollVertical(-@as(i32, @intCast(@max(self.viewport_h * 3 / 4, 1))), settings)
+                self.scrollVertical(-@as(i32, @intCast(@max((@as(u32, self.viewport_h) * 3) / 4, 1))), settings)
             else
                 self.prevPage(settings),
             .menu => blk: {
@@ -522,7 +522,7 @@ pub const ReaderEngine = struct {
     pub fn progressPermille(self: *const ReaderEngine) u16 {
         if (!self.book_open or self.total_pages == 0) return 0;
         if (self.total_pages == 1) return 1000;
-        return @intCast(@min((@as(u64, self.current_page + 1) * 1000) / @as(u64, self.total_pages), 1000));
+        return @intCast(@min(((@as(u64, self.current_page) + 1) * 1000) / @as(u64, self.total_pages), 1000));
     }
 
     pub fn capturePosition(self: *const ReaderEngine, now_ts: u64) SavedPosition {
@@ -573,6 +573,20 @@ pub const ReaderEngine = struct {
         }
     }
 };
+
+fn utf8SafeLen(slice: []const u8) usize {
+    if (slice.len == 0) return 0;
+    var end = slice.len;
+    var cont: usize = 0;
+    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
+        end -= 1;
+        cont += 1;
+    }
+    if (end == 0) return 0;
+    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
+    if ((end - 1) + expected <= slice.len) return slice.len;
+    return end - 1;
+}
 
 test "reader LTR EPUB tap zones, swipe, hardware buttons, and GC16 cadence" {
     var settings = ReaderSettings.defaults();
