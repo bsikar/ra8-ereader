@@ -225,7 +225,7 @@ pub const CbzAdapter = struct {
 
     pub fn nextSpread(self: *CbzAdapter) bool {
         const total = self.spreadCount();
-        if (total == 0 or self.current_spread + 1 >= total) return false;
+        if (total == 0 or self.current_spread >= total - 1) return false;
         self.current_spread += 1;
         return true;
     }
@@ -243,7 +243,8 @@ pub const CbzAdapter = struct {
         const w = pg.width_px;
         const h = pg.height_px;
         if (w == 0 or h == 0) return .{ .x = 0, .y = 0, .w = 0, .h = 0 };
-        const crop_px: u16 = @intCast((@as(u32, w) * @as(u32, self.gutter_crop_pct)) / 100);
+        const pct: u32 = @min(self.gutter_crop_pct, MAX_GUTTER_CROP_PCT);
+        const crop_px: u16 = @intCast((@as(u32, w) * pct) / 100);
         const usable_w: u16 = @max(w -| crop_px, 1);
         // Inner gutter is the right edge of the left page, and left edge of the right page.
         return if (is_left_slot)
@@ -285,9 +286,11 @@ pub const CbzAdapter = struct {
             win.pushUnique(cur.primary_page);
             if (cur.secondary_page) |s| win.pushUnique(s);
         }
-        if (self.spreadAt(self.current_spread + 1)) |nxt| {
-            win.pushUnique(nxt.primary_page);
-            if (nxt.secondary_page) |s| win.pushUnique(s);
+        if (self.current_spread < std.math.maxInt(usize)) {
+            if (self.spreadAt(self.current_spread + 1)) |nxt| {
+                win.pushUnique(nxt.primary_page);
+                if (nxt.secondary_page) |s| win.pushUnique(s);
+            }
         }
         if (self.current_spread > 0) {
             if (self.spreadAt(self.current_spread - 1)) |prev| {
@@ -411,4 +414,45 @@ test "CBZ gutter crop rect, zoom minimap normalized math, and preload window" {
     try std.testing.expectEqual(@as(usize, 1), win.pages[0]);
     try std.testing.expectEqual(@as(usize, 2), win.pages[1]);
     try std.testing.expectEqual(@as(usize, 3), win.pages[2]);
+}
+
+test "cbz_adapter fault injection: empty archive, capacity full, crop pct overflow, and spread index wrap" {
+    var cbz = CbzAdapter.init(true);
+    try std.testing.expectEqual(@as(usize, 0), cbz.spreadCount());
+    try std.testing.expect(cbz.spreadAt(0) == null);
+    try std.testing.expect(!cbz.nextSpread());
+    try std.testing.expect(!cbz.prevSpread());
+    try std.testing.expectEqual(@as(usize, 0), cbz.computePreloadWindow().slice().len);
+    try std.testing.expectError(error.PageOutOfRange, cbz.computeGutterCropRect(0, true));
+
+    // Zero-dimension page crop returns 0x0 without underflow.
+    try cbz.addPage("zero.png", 0, 10, 0, 0);
+    const zrect = try cbz.computeGutterCropRect(0, false);
+    try std.testing.expectEqual(@as(u16, 0), zrect.w);
+
+    // Out-of-range gutter_crop_pct (>100) on max u16 width clamps safely without @intCast overflow.
+    try cbz.addPage("huge.png", 10, 100, std.math.maxInt(u16), 1000);
+    cbz.gutter_crop_pct = 255;
+    const hrect = try cbz.computeGutterCropRect(1, false);
+    try std.testing.expect(hrect.x < std.math.maxInt(u16));
+    try std.testing.expect(hrect.w >= 1);
+
+    // Extreme current_spread == maxInt(usize) does not overflow nextSpread or computePreloadWindow.
+    cbz.current_spread = std.math.maxInt(usize);
+    try std.testing.expect(!cbz.nextSpread());
+    try std.testing.expectEqual(@as(usize, 0), cbz.computePreloadWindow().slice().len);
+
+    // Minimap viewport clamps zero viewport and negative/huge pan cleanly.
+    const zero_vp = CbzAdapter.normalizedMinimapViewport(.{ .scale_pct = 200, .pan_x = -500, .pan_y = 999999 }, 0, 0);
+    try std.testing.expectEqual(@as(u16, 1000), zero_vp.w_pm);
+    const clamped_vp = CbzAdapter.normalizedMinimapViewport(.{ .scale_pct = 200, .pan_x = -500, .pan_y = 999999 }, 800, 1200);
+    try std.testing.expectEqual(@as(u16, 0), clamped_vp.x_pm);
+    try std.testing.expectEqual(@as(u16, 500), clamped_vp.y_pm);
+
+    // Fill to MAX_CBZ_PAGES and assert ArchiveFull on overflow.
+    cbz.reset();
+    for (0..MAX_CBZ_PAGES) |_| {
+        try cbz.addPage("p.jpg", 0, 1, 100, 200);
+    }
+    try std.testing.expectError(error.ArchiveFull, cbz.addPage("overflow.jpg", 0, 1, 100, 200));
 }

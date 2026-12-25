@@ -148,7 +148,7 @@ pub const TrackMeta = struct {
             .has_cover_art = spec.has_cover_art,
             .is_audiobook = spec.is_audiobook,
             .resume_position_ms = @min(spec.resume_position_ms, spec.duration_ms),
-            .chapter_index = spec.chapter_index,
+            .chapter_index = if (spec.chapter_count > 0) @min(spec.chapter_index, spec.chapter_count - 1) else spec.chapter_index,
             .chapter_count = spec.chapter_count,
         };
         meta.title_len = copyBounded(max_title_len, &meta.title_buf, spec.title);
@@ -313,10 +313,10 @@ pub const MusicLibrary = struct {
         path_str: []const u8,
         track_ids: []const u32,
     ) LibraryError!void {
-        if (self.cue_count >= max_cue_sheets) return error.CueSheetFull;
         for (self.cue_sheets[0..self.cue_count]) |*c| {
             if (c.id == id) return error.DuplicateId;
         }
+        if (self.cue_count >= max_cue_sheets) return error.CueSheetFull;
         var cue: CueSheet = .{ .id = id };
         cue.title_len = copyBounded(max_name_len, &cue.title_buf, title_str);
         cue.path_len = copyBounded(max_path_len, &cue.path_buf, path_str);
@@ -330,10 +330,10 @@ pub const MusicLibrary = struct {
     }
 
     pub fn createPlaylist(self: *MusicLibrary, id: u16, name_str: []const u8) LibraryError!*Playlist {
-        if (self.playlist_count >= max_playlists) return error.PlaylistFull;
         for (self.playlists[0..self.playlist_count]) |*pl| {
             if (pl.id == id) return error.DuplicateId;
         }
+        if (self.playlist_count >= max_playlists) return error.PlaylistFull;
         var pl: Playlist = .{ .id = id };
         pl.name_len = copyBounded(max_name_len, &pl.name_buf, name_str);
         self.playlists[self.playlist_count] = pl;
@@ -618,4 +618,63 @@ test "music library covers all browse tabs, capacity limits, fractional kHz badg
     try pl.appendTrack(100);
     pl.clear();
     try std.testing.expectEqual(@as(usize, 0), pl.tracks().len);
+}
+
+test "dap library fault injection: full capacities, duplicate IDs, chapter clamp, and tiny buffers" {
+    var lib = MusicLibrary.init();
+    // Chapter index clamped on init when exceeding chapter_count, zero duration gives 0% progress.
+    const long_title: [100]u8 = @splat('T');
+    const long_artist: [80]u8 = @splat('A');
+    const long_album: [80]u8 = @splat('B');
+    try lib.addTrack(.{
+        .id = 1,
+        .title = &long_title,
+        .artist = &long_artist,
+        .album = &long_album,
+        .duration_ms = 0,
+        .resume_position_ms = 500,
+        .is_audiobook = true,
+        .chapter_index = 99,
+        .chapter_count = 5,
+    });
+    const t1 = lib.findTrack(1).?;
+    try std.testing.expectEqual(@as(usize, max_title_len), t1.title().len);
+    try std.testing.expectEqual(@as(u16, 4), t1.chapter_index);
+    try std.testing.expectEqual(@as(u8, 0), t1.progressPercent());
+    var tiny: [3]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), t1.formatBadge(&tiny).len);
+
+    // Duplicate track and LibraryFull.
+    try std.testing.expectError(error.DuplicateId, lib.addTrack(.{ .id = 1, .title = "Dup", .artist = "A", .album = "B" }));
+    for (2..max_tracks + 1) |i| {
+        try lib.addTrack(.{ .id = @intCast(i), .title = "Track", .artist = "Art", .album = "Alb" });
+    }
+    try std.testing.expectError(error.LibraryFull, lib.addTrack(.{ .id = 999, .title = "Full", .artist = "A", .album = "B" }));
+    try std.testing.expectError(error.NotFound, lib.saveAudiobookBookmark(999, 10, 0));
+
+    // CUE sheet duplicate checked before CueSheetFull.
+    for (0..max_cue_sheets) |i| {
+        try lib.addCueSheet(@intCast(i + 1), "Cue", "/Music/c.cue", &.{1});
+    }
+    try std.testing.expectError(error.DuplicateId, lib.addCueSheet(1, "Dup", "/c.cue", &.{}));
+    try std.testing.expectError(error.CueSheetFull, lib.addCueSheet(99, "Over", "/c.cue", &.{}));
+
+    // Playlist capacity, removeAt OOB, and DuplicateId before PlaylistFull.
+    var pl = try lib.createPlaylist(1, "Fav");
+    for (0..max_playlist_entries) |i| {
+        try pl.appendTrack(@intCast(i + 1));
+    }
+    try std.testing.expectError(error.PlaylistFull, pl.appendTrack(999));
+    try std.testing.expectError(error.OutOfRange, pl.removeAt(max_playlist_entries));
+    for (2..max_playlists + 1) |i| {
+        _ = try lib.createPlaylist(@intCast(i), "P");
+    }
+    try std.testing.expectError(error.DuplicateId, lib.createPlaylist(1, "Dup"));
+    try std.testing.expectError(error.PlaylistFull, lib.createPlaylist(99, "Over"));
+
+    // Zero-length collector output buffers return 0 without OOB.
+    var empty_names: [0][]const u8 = .{};
+    var empty_ids: [0]u32 = .{};
+    try std.testing.expectEqual(@as(usize, 0), lib.collectUniqueArtists(&empty_names));
+    try std.testing.expectEqual(@as(usize, 0), lib.collectMusicTracks(&empty_ids));
 }

@@ -128,7 +128,7 @@ pub const WifiSettings = struct {
     }
 
     pub fn onConnected(self: *WifiSettings, ip_str: []const u8) void {
-        if (!self.enabled) return;
+        if (!self.enabled or self.state != .connecting) return;
         self.state = .connected;
         self.ipv4_len = copyBounded(max_ip_len, &self.ipv4_buf, ip_str);
         if (self.selected_index < self.ap_count) {
@@ -224,8 +224,10 @@ pub const BluetoothSettings = struct {
         if (!on) {
             self.discovering = false;
             for (self.devices[0..self.device_count]) |*dev| {
-                if (dev.state == .connected or dev.state == .pairing) {
+                if (dev.state == .connected) {
                     dev.state = .paired;
+                } else if (dev.state == .pairing) {
+                    dev.state = .discovered;
                 }
             }
         }
@@ -266,19 +268,25 @@ pub const BluetoothSettings = struct {
 
     pub fn completePairAndConnect(self: *BluetoothSettings, device_id: u32, negotiated_codec: BtCodec, battery_pct: ?u8) bool {
         if (!self.enabled) return false;
-        var found = false;
-        for (self.devices[0..self.device_count]) |*dev| {
+        var target_idx: ?usize = null;
+        for (self.devices[0..self.device_count], 0..) |*dev, idx| {
             if (dev.id == device_id) {
+                target_idx = idx;
+                break;
+            }
+        }
+        const idx = target_idx orelse return false;
+        for (self.devices[0..self.device_count], 0..) |*dev, i| {
+            if (i == idx) {
                 dev.state = .connected;
                 dev.preferred_codec = negotiated_codec;
                 dev.battery_pct = battery_pct;
                 self.active_codec = negotiated_codec;
-                found = true;
             } else if (dev.state == .connected) {
                 dev.state = .paired;
             }
         }
-        return found;
+        return true;
     }
 
     pub fn unpairSelected(self: *BluetoothSettings) bool {
@@ -357,4 +365,49 @@ test "bluetooth fsc-bt1058 pairing, single active connection, codec tracking, an
     try std.testing.expect(bt.unpairSelected());
     try std.testing.expectEqual(@as(usize, 1), bt.device_count);
     try std.testing.expect(bt.connectedDevice() == null);
+}
+
+test "connectivity fault injection: scan/device limits, stray wifi callbacks, unknown BT ID, and pairing abort" {
+    // Wi-Fi: stray onConnected ignored when not connecting, ScanListFull enforced, oversized SSID truncated.
+    var wifi = WifiSettings.init();
+    wifi.setEnabled(true);
+    const long_ssid: [60]u8 = @splat('S');
+    try wifi.addScanResult(&long_ssid, -95, 11, .open, false);
+    try std.testing.expectEqual(@as(usize, max_ssid_len), wifi.aps[0].ssid().len);
+    try std.testing.expectEqual(@as(u8, 0), wifi.aps[0].signalBars());
+    wifi.onConnected("198.51.100.10");
+    try std.testing.expectEqual(WifiState.disconnected, wifi.state);
+    try std.testing.expect(!wifi.aps[0].saved);
+    try std.testing.expect(wifi.connectSelected());
+    wifi.onAuthFailed();
+    try std.testing.expectEqual(WifiState.auth_failed, wifi.state);
+    try std.testing.expectEqual(@as(usize, 0), wifi.connectedSsid().len);
+    for (1..max_wifi_aps) |_| {
+        try wifi.addScanResult("AP", -60, 1, .wpa2, false);
+    }
+    try std.testing.expectError(error.ScanListFull, wifi.addScanResult("Over", -60, 1, .wpa2, false));
+
+    // Bluetooth: unknown completePairAndConnect preserves active headset; radio off reverts .pairing -> .discovered.
+    var bt = BluetoothSettings.init();
+    try std.testing.expect(!bt.setDiscovering(true));
+    bt.setEnabled(true);
+    try bt.addDevice(10, "Primary", .ldac, .paired);
+    try bt.addDevice(20, "Candidate", .aac, .discovered);
+    try std.testing.expectError(error.DuplicateId, bt.addDevice(10, "Dup", .sbc, .discovered));
+    try std.testing.expect(bt.completePairAndConnect(10, .ldac, 80));
+    try std.testing.expect(!bt.completePairAndConnect(999, .sbc, null));
+    try std.testing.expectEqual(BtPairState.connected, bt.devices[0].state);
+
+    bt.selected_index = 1;
+    try std.testing.expect(bt.beginPairSelected());
+    try std.testing.expectEqual(BtPairState.pairing, bt.devices[1].state);
+    bt.setEnabled(false);
+    try std.testing.expectEqual(BtPairState.paired, bt.devices[0].state);
+    try std.testing.expectEqual(BtPairState.discovered, bt.devices[1].state);
+
+    bt.setEnabled(true);
+    for (2..max_bt_devices) |i| {
+        try bt.addDevice(@intCast(100 + i), "Dev", .sbc, .discovered);
+    }
+    try std.testing.expectError(error.DeviceListFull, bt.addDevice(9999, "Over", .sbc, .discovered));
 }
