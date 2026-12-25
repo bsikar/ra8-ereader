@@ -29,36 +29,29 @@ const MinimalSystem = struct {
 
 fn initDefaultsInPlace(comptime T: type, ptr: *T) void {
     @memset(std.mem.asBytes(ptr), 0);
-    initNonZeroDefaults(T, ptr);
+    initStructFields(T, ptr);
 }
 
-fn initNonZeroDefaults(comptime T: type, ptr: *T) void {
+fn initStructFields(comptime T: type, ptr: *T) void {
+    @setEvalBranchQuota(2_000_000);
     const info = @typeInfo(T);
-    switch (info) {
-        .@"struct" => |st| {
-            inline for (st.field_names, st.field_types, st.field_attrs) |fname, FType, fattr| {
-                if (fattr.defaultValue(FType)) |val| {
-                    const bytes = std.mem.asBytes(&val);
-                    const all_zero = comptime blk: {
-                        @setEvalBranchQuota(500_000);
-                        for (bytes) |b| {
-                            if (b != 0) break :blk false;
-                        }
-                        break :blk true;
-                    };
-                    if (!all_zero) {
-                        if (@typeInfo(FType) == .@"struct" and @sizeOf(FType) > 128) {
-                            initNonZeroDefaults(FType, &@field(ptr.*, fname));
-                        } else {
-                            @field(ptr.*, fname) = val;
-                        }
-                    }
-                } else if (@typeInfo(FType) == .@"struct") {
-                    initNonZeroDefaults(FType, &@field(ptr.*, fname));
+    if (info != .@"struct") return;
+    const st = info.@"struct";
+    inline for (st.field_names, st.field_types, st.field_attrs) |fname, FType, fattr| {
+        const fi = @typeInfo(FType);
+        if (fi == .@"struct" and @sizeOf(FType) > 64) {
+            initStructFields(FType, &@field(ptr.*, fname));
+        } else if (fi == .array and @sizeOf(FType) > 64) {
+            if (@typeInfo(fi.array.child) == .@"struct") {
+                for (&@field(ptr.*, fname)) |*elem| {
+                    initStructFields(fi.array.child, elem);
                 }
             }
-        },
-        else => {},
+            // Large scalar/byte buffers remain zero-initialized from @memset.
+        } else if (fattr.default_value_ptr) |raw_ptr| {
+            const typed: *const FType = @ptrCast(@alignCast(raw_ptr));
+            @field(ptr.*, fname) = typed.*;
+        }
     }
 }
 

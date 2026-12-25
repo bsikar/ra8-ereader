@@ -83,7 +83,7 @@ const cpu1_vector_table = [16]*const anyopaque{
 comptime {
     if (builtin.os.tag == .freestanding) {
         @export(&bootCpu1, .{ .name = "_start" });
-        @export(&cpu1_vector_table, .{ .name = "g_cpu1_vectors", .section = ".vectors" });
+        @export(&cpu1_vector_table, .{ .name = "g_cpu1_vectors", .section = ".cpu1_vectors" });
     }
 }
 
