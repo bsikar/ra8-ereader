@@ -18,6 +18,9 @@ const sync_proto_mod = @import("sync_protocol.zig");
 const zip_mod = @import("zip_reader.zig");
 const search_mod = @import("search.zig");
 const dict_mod = @import("dict_popup.zig");
+const catalog_mod = @import("catalog_scanner.zig");
+const stats_mod = @import("stats.zig");
+const export_mod = @import("export_notes.zig");
 
 pub const ReaderController = controller_mod.ReaderController;
 pub const Screen = controller_mod.Screen;
@@ -31,6 +34,9 @@ pub const LanDropReceiver = sync_proto_mod.LanDropReceiver;
 pub const ZipArchive = zip_mod.ZipArchive;
 pub const InBookSearch = search_mod.InBookSearch;
 pub const DictPopup = dict_mod.DictPopup;
+pub const BookCatalogEntry = catalog_mod.BookCatalogEntry;
+pub const ReadingStats = stats_mod.ReadingStats;
+pub const ImportReport = export_mod.ImportReport;
 
 pub const APP_DESCRIPTOR = os.AppDescriptor{
     .id = "reader",
@@ -49,6 +55,7 @@ pub const ReaderApp = struct {
     lan_rx: LanDropReceiver = LanDropReceiver.init(0, null),
     book_search: InBookSearch = InBookSearch.init(),
     dict_popup: DictPopup = DictPopup.init(null),
+    stats: ReadingStats = ReadingStats.init(),
     theme: ThemeMode = .light,
     initialized: bool = false,
     frame_count: u32 = 0,
@@ -201,6 +208,28 @@ pub const ReaderApp = struct {
     }
 
     /// Opens the offline dictionary popup for a tapped word and schedules redraw.
+    /// Scans an EPUB archive byte buffer and registers it directly on the library shelf.
+    pub fn scanAndAddEpub(
+        self: *ReaderApp,
+        archive_bytes: []const u8,
+        path: []const u8,
+        scratch_buf: []u8,
+    ) (catalog_mod.ScanError || @import("library.zig").LibraryError)!BookCatalogEntry {
+        const info = try catalog_mod.scanEpubBytes(archive_bytes, scratch_buf);
+        _ = try self.ctrl.shelf.addBook(info.toLibraryBookInput(path, self.ctrl.now_ts));
+        self.ctrl.needs_redraw = true;
+        self.ctrl.pending_refresh = .gc16_full;
+        return info;
+    }
+
+    pub fn exportBookNotesJson(self: *const ReaderApp, book_id: u32, out: []u8) export_mod.ExportError![]const u8 {
+        return export_mod.exportJson(&self.ctrl.annotations, book_id, out);
+    }
+
+    pub fn importBookNotesJson(self: *ReaderApp, json: []const u8) export_mod.ExportError!ImportReport {
+        return export_mod.importJson(json, &self.ctrl.annotations);
+    }
+
     pub fn lookupWord(self: *ReaderApp, raw_word: []const u8, x: u16, y: u16) bool {
         const found = self.dict_popup.openForWord(
             raw_word,
@@ -251,6 +280,7 @@ pub const ReaderApp = struct {
                 break :blk true;
             },
             .focus_lost => blk: {
+                _ = self.stats.endSession(ctx.uptime_ms / 1000);
                 self.ctrl.onSuspend();
                 break :blk false;
             },
@@ -281,6 +311,7 @@ pub const ReaderApp = struct {
 
     pub fn onSuspend(self: *ReaderApp, ctx: *os.AppContext) void {
         self.ctrl.setClockSec(ctx.uptime_ms / 1000);
+        _ = self.stats.endSession(ctx.uptime_ms / 1000);
         self.ctrl.onSuspend();
     }
 
@@ -349,6 +380,7 @@ pub const ReaderApp = struct {
                 break :blk self.ctrl.handleButton(.back);
             },
             .home => blk: {
+                _ = self.stats.endSession(ctx.uptime_ms / 1000);
                 self.ctrl.onSuspend();
                 ctx.goHome() catch {};
                 break :blk true;

@@ -59,6 +59,8 @@ pub const ZipArchive = struct {
     entry_count: usize = 0,
     central_dir_offset: u32 = 0,
     central_dir_size: u32 = 0,
+    total_file_count: u32 = 0,
+    truncated_entries: bool = false,
 
     /// Parses the ZIP End-of-Central-Directory and Central Directory headers.
     pub fn parse(data: []const u8) ZipError!ZipArchive {
@@ -120,7 +122,11 @@ pub const ZipArchive = struct {
 
             // Skip explicit directory records so bounded slot capacity stays available for files.
             if (name_slice.len > 0 and name_slice[name_slice.len - 1] == '/') continue;
-            if (archive.entry_count >= MAX_ZIP_ENTRIES) return error.ArchiveEntriesFull;
+            archive.total_file_count += 1;
+            if (archive.entry_count >= MAX_ZIP_ENTRIES) {
+                archive.truncated_entries = true;
+                continue;
+            }
 
             var entry = ZipEntry{
                 .method = @fromBackingInt(@intCast(method_raw)),
@@ -191,10 +197,128 @@ pub const ZipArchive = struct {
         entry_name: []const u8,
         out_buf: []u8,
     ) ZipError![]const u8 {
-        const entry = self.findEntry(entry_name) orelse return error.EntryNotFound;
-        return self.readEntry(archive_bytes, entry, out_buf);
+        if (self.findEntry(entry_name)) |entry| {
+            return self.readEntry(archive_bytes, entry, out_buf);
+        }
+        if (self.truncated_entries) {
+            return readEntryByNameStreaming(archive_bytes, entry_name, out_buf);
+        }
+        return error.EntryNotFound;
     }
 };
+
+pub const CentralDirSummary = struct {
+    central_dir_offset: u32 = 0,
+    central_dir_size: u32 = 0,
+    total_records: u32 = 0,
+    file_count: u32 = 0,
+};
+
+/// Inspects the ZIP EOCD and Central Directory in O(1) RAM (no entry array cap).
+pub fn inspectCentralDir(data: []const u8) ZipError!CentralDirSummary {
+    const eocd = try locateEocd(data);
+    const total_entries: usize = readU16Le(data, eocd + 10);
+    const cd_size: u32 = readU32Le(data, eocd + 12);
+    const cd_offset: u32 = readU32Le(data, eocd + 16);
+    if (@as(u64, cd_offset) + @as(u64, cd_size) > eocd) return error.TruncatedArchive;
+
+    var cur: usize = cd_offset;
+    const cd_end: usize = @as(usize, cd_offset) + @as(usize, cd_size);
+    var seen: u32 = 0;
+    var files: u32 = 0;
+
+    while (cur < cd_end and seen < total_entries) : (seen += 1) {
+        if (cur + 46 > cd_end) return error.TruncatedArchive;
+        if (readU32Le(data, cur) != CDH_SIG) return error.InvalidArchive;
+        const name_len: usize = readU16Le(data, cur + 28);
+        const extra_len: usize = readU16Le(data, cur + 30);
+        const comment_len: usize = readU16Le(data, cur + 32);
+        const rec_end = cur + 46 + name_len + extra_len + comment_len;
+        if (rec_end > cd_end) return error.TruncatedArchive;
+        const name_slice = data[cur + 46 .. cur + 46 + name_len];
+        if (name_slice.len == 0 or name_slice[name_slice.len - 1] != '/') files += 1;
+        cur = rec_end;
+    }
+
+    return .{
+        .central_dir_offset = cd_offset,
+        .central_dir_size = cd_size,
+        .total_records = seen,
+        .file_count = files,
+    };
+}
+
+/// Scans the ZIP Central Directory in O(1) RAM to locate a single entry by exact path.
+pub fn findEntryStreaming(data: []const u8, target_name: []const u8) ZipError!ZipEntry {
+    const eocd = try locateEocd(data);
+    const total_entries: usize = readU16Le(data, eocd + 10);
+    const cd_size: u32 = readU32Le(data, eocd + 12);
+    const cd_offset: u32 = readU32Le(data, eocd + 16);
+    if (@as(u64, cd_offset) + @as(u64, cd_size) > eocd) return error.TruncatedArchive;
+
+    var cur: usize = cd_offset;
+    const cd_end: usize = @as(usize, cd_offset) + @as(usize, cd_size);
+    var seen: usize = 0;
+    while (cur < cd_end and seen < total_entries) : (seen += 1) {
+        if (cur + 46 > cd_end) return error.TruncatedArchive;
+        if (readU32Le(data, cur) != CDH_SIG) return error.InvalidArchive;
+
+        const method_raw = readU16Le(data, cur + 10);
+        const crc = readU32Le(data, cur + 16);
+        const comp_sz = readU32Le(data, cur + 20);
+        const uncomp_sz = readU32Le(data, cur + 24);
+        const name_len: usize = readU16Le(data, cur + 28);
+        const extra_len: usize = readU16Le(data, cur + 30);
+        const comment_len: usize = readU16Le(data, cur + 32);
+        const lfh_off = readU32Le(data, cur + 42);
+        const rec_end = cur + 46 + name_len + extra_len + comment_len;
+        if (rec_end > cd_end) return error.TruncatedArchive;
+
+        const name_slice = data[cur + 46 .. cur + 46 + name_len];
+        if (std.mem.eql(u8, name_slice, target_name)) {
+            var entry = ZipEntry{
+                .method = @fromBackingInt(@intCast(method_raw)),
+                .crc32 = crc,
+                .compressed_size = comp_sz,
+                .uncompressed_size = uncomp_sz,
+                .local_header_offset = lfh_off,
+            };
+            const copy_n = @min(name_slice.len, MAX_ENTRY_NAME_LEN);
+            @memcpy(entry.name_buf[0..copy_n], name_slice[0..copy_n]);
+            entry.name_len = @intCast(copy_n);
+            return entry;
+        }
+        cur = rec_end;
+    }
+    return error.EntryNotFound;
+}
+
+/// Reads and verifies an entry by path without allocating or storing a full entry table.
+pub fn readEntryByNameStreaming(
+    archive_bytes: []const u8,
+    entry_name: []const u8,
+    out_buf: []u8,
+) ZipError![]const u8 {
+    const entry = try findEntryStreaming(archive_bytes, entry_name);
+    var dummy = ZipArchive{};
+    return dummy.readEntry(archive_bytes, &entry, out_buf);
+}
+
+fn locateEocd(data: []const u8) ZipError!usize {
+    if (data.len < 22) return error.TruncatedArchive;
+    const max_search: usize = @min(data.len, 22 + 65535);
+    const search_start: usize = data.len - max_search;
+    var pos: usize = data.len - 22;
+    while (true) {
+        if (readU32Le(data, pos) == EOCD_SIG) {
+            const comment_len = readU16Le(data, pos + 20);
+            if (pos + 22 + @as(usize, comment_len) == data.len) return pos;
+        }
+        if (pos == search_start) break;
+        pos -= 1;
+    }
+    return error.InvalidArchive;
+}
 
 /// Extracts the OPF `full-path` from EPUB `META-INF/container.xml`.
 pub fn extractContainerRootfile(container_xml: []const u8) ?[]const u8 {

@@ -17,6 +17,9 @@ pub const sync_protocol = @import("sync_protocol.zig");
 pub const zip_reader = @import("zip_reader.zig");
 pub const search = @import("search.zig");
 pub const dict_popup = @import("dict_popup.zig");
+pub const catalog_scanner = @import("catalog_scanner.zig");
+pub const stats = @import("stats.zig");
+pub const export_notes = @import("export_notes.zig");
 pub const app = @import("app.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
@@ -38,6 +41,7 @@ pub const ThemeMode = render.ThemeMode;
 pub const Palette = render.Palette;
 pub const RenderStats = render.RenderStats;
 pub const OpfPackage = epub_adapter.OpfPackage;
+pub const OpfSummary = epub_adapter.OpfSummary;
 pub const ReflowConfig = epub_adapter.ReflowConfig;
 pub const ChapterPageIndex = epub_adapter.ChapterPageIndex;
 pub const CbzAdapter = cbz_adapter.CbzAdapter;
@@ -51,6 +55,9 @@ pub const InBookSearch = search.InBookSearch;
 pub const InBookHit = search.InBookHit;
 pub const DictPopup = dict_popup.DictPopup;
 pub const DictEntry = dict_popup.DictEntry;
+pub const BookCatalogEntry = catalog_scanner.BookCatalogEntry;
+pub const ReadingStats = stats.ReadingStats;
+pub const ImportReport = export_notes.ImportReport;
 pub const ReaderApp = app.ReaderApp;
 pub const APP_DESCRIPTOR = app.APP_DESCRIPTOR;
 
@@ -69,5 +76,8 @@ test {
     _ = zip_reader;
     _ = search;
     _ = dict_popup;
+    _ = catalog_scanner;
+    _ = stats;
+    _ = export_notes;
     _ = app;
 }

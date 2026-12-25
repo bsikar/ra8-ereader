@@ -20,6 +20,9 @@ First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs
 | `zip_reader.zig` | Zero-heap ZIP central directory parser and pure-Zig RFC 1951 raw DEFLATE (stored/fixed/dynamic Huffman) entry reader with IEEE CRC-32 verification, tested directly against real EPUBs in `content/library/`. |
 | `search.zig` | Zero-heap in-book full-text search over XHTML/plain chapters with tag stripping, entity decode, whole-word matching, page mapping, and context snippets. |
 | `dict_popup.zig` | Offline dictionary popup with built-in sorted lexicon, inflection stemmer fallback, pluggable external `DictBackend` vtable, history stack, and `fw_os.Canvas` card rendering. |
+| `catalog_scanner.zig` | O(1)-RAM EPUB metadata catalog scanner built on `zip_reader` + `epub_adapter` (title, author, RTL/LTR, spine count, deterministic 64-bit book ID), sweep-tested across all 64 real EPUBs in `content/library/`. |
+| `stats.zig` | Zero-heap reading session timer, rolling WPM estimator, daily reading-goal progress, multi-day streak tracker, book completion ETA, and CRC-32 snapshot persistence. |
+| `export_notes.zig` | Zero-heap RFC 8259 JSON and structured Markdown export/import round-trip for bookmarks, highlights, and notes with exact UTF-8 & escape handling. |
 | `app.zig` | `fw_os.App` vtable adapter (`ReaderApp`) mapping `fw_os.Event` inputs, syncing frontlight & GC16 cadence to `fw_os.AppContext`, and rendering 16-gray E-Ink screens onto `fw_os.Canvas`. |
 | `root.zig` | Package facade re-exporting all sub-modules and `ReaderApp`. |
 

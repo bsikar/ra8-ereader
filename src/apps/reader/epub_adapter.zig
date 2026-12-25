@@ -75,8 +75,11 @@ pub const OpfPackage = struct {
     rtl_progression: bool = false,
     manifest: [MAX_MANIFEST_ITEMS]ManifestItem = @splat(.{}),
     manifest_count: usize = 0,
+    total_manifest_count: u32 = 0,
     spine: [MAX_SPINE_ITEMS]SpineEntry = @splat(.{}),
     spine_count: usize = 0,
+    total_spine_count: u32 = 0,
+    truncated: bool = false,
 
     pub fn title(self: *const OpfPackage) []const u8 {
         return self.title_buf[0..self.title_len];
@@ -213,6 +216,75 @@ pub const LineSink = struct {
     }
 };
 
+pub const OpfSummary = struct {
+    title_buf: [MAX_META_LEN]u8 = @splat(0),
+    title_len: u8 = 0,
+    author_buf: [MAX_META_LEN]u8 = @splat(0),
+    author_len: u8 = 0,
+    lang_buf: [16]u8 = @splat(0),
+    lang_len: u8 = 0,
+    rtl_progression: bool = false,
+    manifest_count: u32 = 0,
+    spine_count: u32 = 0,
+
+    pub fn title(self: *const OpfSummary) []const u8 {
+        return self.title_buf[0..self.title_len];
+    }
+
+    pub fn author(self: *const OpfSummary) []const u8 {
+        return self.author_buf[0..self.author_len];
+    }
+
+    pub fn language(self: *const OpfSummary) []const u8 {
+        return self.lang_buf[0..self.lang_len];
+    }
+};
+
+/// Lightweight O(1)-RAM OPF metadata scanner with no manifest/spine entry cap.
+pub fn parseOpfMetadata(xml: []const u8) EpubError!OpfSummary {
+    if (std.mem.indexOf(u8, xml, "<package") == null) return error.InvalidOpf;
+    var sum = OpfSummary{};
+
+    if (extractTagDecoded(xml, "dc:title") orelse extractTagDecoded(xml, "title")) |t| {
+        sum.title_len = copyDecoded(&sum.title_buf, t);
+    }
+    if (extractTagDecoded(xml, "dc:creator") orelse extractTagDecoded(xml, "creator")) |a| {
+        sum.author_len = copyDecoded(&sum.author_buf, a);
+    }
+    if (extractTagDecoded(xml, "dc:language") orelse extractTagDecoded(xml, "language")) |l| {
+        sum.lang_len = copyDecoded(&sum.lang_buf, l);
+    }
+
+    if (std.mem.indexOf(u8, xml, "<spine")) |sp_start| {
+        if (std.mem.indexOfScalar(u8, xml[sp_start..], '>')) |sp_end| {
+            const spine_tag = xml[sp_start .. sp_start + sp_end + 1];
+            if (extractAttr(spine_tag, "page-progression-direction")) |dir| {
+                sum.rtl_progression = std.ascii.eqlIgnoreCase(dir, "rtl");
+            }
+        }
+    }
+
+    var cursor: usize = 0;
+    while (cursor < xml.len) {
+        const rel = std.mem.indexOf(u8, xml[cursor..], "<item") orelse break;
+        const start = cursor + rel;
+        if (start + 5 < xml.len and isTagDelimiter(xml[start + 5])) {
+            const end_rel = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return error.MalformedTag;
+            sum.manifest_count += 1;
+            cursor = start + end_rel + 1;
+        } else if (std.mem.startsWith(u8, xml[start..], "<itemref") and start + 8 < xml.len and isTagDelimiter(xml[start + 8])) {
+            const end_rel = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return error.MalformedTag;
+            sum.spine_count += 1;
+            cursor = start + end_rel + 1;
+        } else {
+            cursor = start + 5;
+        }
+    }
+
+    if (sum.spine_count == 0) return error.InvalidOpf;
+    return sum;
+}
+
 /// Parses an EPUB `.opf` package document into bounded metadata, manifest, and spine.
 pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
     if (std.mem.indexOf(u8, xml, "<package") == null) return error.InvalidOpf;
@@ -243,7 +315,11 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
 
         const id_val = extractAttr(tag, "id") orelse continue;
         const href_val = extractAttr(tag, "href") orelse continue;
-        if (pkg.manifest_count >= MAX_MANIFEST_ITEMS) return error.ManifestFull;
+        pkg.total_manifest_count += 1;
+        if (pkg.manifest_count >= MAX_MANIFEST_ITEMS) {
+            pkg.truncated = true;
+            continue;
+        }
 
         const media = extractAttr(tag, "media-type") orelse "";
         var item = ManifestItem{
@@ -276,7 +352,11 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
         cursor = start + end_rel + 1;
 
         const idref = extractAttr(tag, "idref") orelse continue;
-        if (pkg.spine_count >= MAX_SPINE_ITEMS) return error.SpineFull;
+        pkg.total_spine_count += 1;
+        if (pkg.spine_count >= MAX_SPINE_ITEMS) {
+            pkg.truncated = true;
+            continue;
+        }
 
         var entry = SpineEntry{};
         entry.idref_len = copyUtf8Trunc(&entry.idref_buf, idref);
