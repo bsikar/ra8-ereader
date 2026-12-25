@@ -613,13 +613,27 @@ pub const EreaderState = struct {
         }
     }
 
+    fn parseBoolArg(arg: []const u8) error{InvalidArg}!bool {
+        if (std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true")) return true;
+        if (std.mem.eql(u8, arg, "0") or std.mem.eql(u8, arg, "false")) return false;
+        return error.InvalidArg;
+    }
+
+    fn refreshAmpPowerInterlock(self: *EreaderState) void {
+        var next_amp = self.amp.pins;
+        next_amp.battery_overcurrent = !self.pd_a.pdPwrGoodPin() and self.gauge.exceedsJ201DischargeLimit();
+        self.amp.applyPins(next_amp, self.now_ns);
+    }
+
     fn control(instance: *anyopaque, cmd: []const u8, arg: []const u8, out_buf: []u8) anyerror![]const u8 {
         const self: *EreaderState = @ptrCast(@alignCast(instance));
         if (std.mem.eql(u8, cmd, "pd.contract")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             const mv = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const ma = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
+            if (it.next() != null) return error.InvalidArg;
             if (mv == 0 or ma == 0) self.pd_a.disconnect() else self.pd_a.setPdContract(mv, ma);
+            self.refreshAmpPowerInterlock();
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "{s}:{d}mV/{d}mA", .{
                 self.pd_a.powerMode().label(),
@@ -628,8 +642,9 @@ pub const EreaderState = struct {
             });
         }
         if (std.mem.eql(u8, cmd, "pd.wet")) {
-            const wet = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            const wet = try parseBoolArg(arg);
             self.pd_a.setWetPortFault(wet);
+            self.refreshAmpPowerInterlock();
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "wet={}", .{wet});
         }
@@ -643,7 +658,7 @@ pub const EreaderState = struct {
             return std.fmt.bufPrint(out_buf, "{d}mC,alert={}", .{ self.therm.temp_mc, self.therm.telemetry().alert_active });
         }
         if (std.mem.eql(u8, cmd, "thermal.stuck_low")) {
-            const stuck = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            const stuck = try parseBoolArg(arg);
             self.therm.setStuckLowFault(stuck);
             var next_amp = self.amp.pins;
             next_amp.audio_therm_alert_n = self.therm.alertNPin();
@@ -652,13 +667,13 @@ pub const EreaderState = struct {
             return std.fmt.bufPrint(out_buf, "stuck_low={},alert={}", .{ stuck, self.therm.telemetry().alert_active });
         }
         if (std.mem.eql(u8, cmd, "pmic.nack")) {
-            const nack = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            const nack = try parseBoolArg(arg);
             self.pmic.setNackFault(nack);
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "nack={},pwrgood={}", .{ nack, self.pmic.pwrgoodPin() });
         }
         if (std.mem.eql(u8, cmd, "als.crc_fault")) {
-            const bad = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            const bad = try parseBoolArg(arg);
             self.als.injectCrcFault(bad);
             return std.fmt.bufPrint(out_buf, "crc_fault={}", .{bad});
         }
@@ -667,8 +682,10 @@ pub const EreaderState = struct {
             const soc = try std.fmt.parseInt(u8, it.next() orelse return error.InvalidArg, 10);
             const mv = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const ma = try std.fmt.parseInt(i16, it.next() orelse return error.InvalidArg, 10);
+            if (it.next() != null) return error.InvalidArg;
             self.gauge.setBattery(soc, mv, ma, self.gauge.temp_mc);
             self.charger.setBatteryState(mv, @intCast(@divTrunc(self.gauge.temp_mc, 1000)));
+            self.refreshAmpPowerInterlock();
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "{d}%,{d}mV,{d}mA", .{ self.gauge.soc_pct, self.gauge.pack_mv, self.gauge.current_ma });
         }
@@ -677,6 +694,7 @@ pub const EreaderState = struct {
             const cool = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const warm = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const freq = if (it.next()) |fs| try std.fmt.parseInt(u32, fs, 10) else self.fl_drv.pwm_freq_hz;
+            if (it.next() != null) return error.InvalidArg;
             self.epd.frontlight.set(cool, warm);
             self.fl_drv.setPwm(cool, warm, freq);
             return std.fmt.bufPrint(out_buf, "cool={d},warm={d},mw={d},cct={d}K", .{
@@ -701,6 +719,7 @@ pub const EreaderState = struct {
             var it = std.mem.splitScalar(u8, arg, ',');
             const m35 = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
             const m44 = try std.fmt.parseInt(u16, it.next() orelse return error.InvalidArg, 10);
+            if (it.next() != null) return error.InvalidArg;
             var next_amp = self.amp.pins;
             next_amp.jack35_moist_mv = m35;
             next_amp.jack44_moist_mv = m44;
@@ -724,7 +743,7 @@ pub const EreaderState = struct {
             return std.fmt.bufPrint(out_buf, "{s}", .{self.pwr_ctl.state.label()});
         }
         if (std.mem.eql(u8, cmd, "sd.present")) {
-            const present = std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true");
+            const present = try parseBoolArg(arg);
             self.sd.setCardPresent(present);
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "present={},unsafe={d}", .{ present, self.sd.unsafe_hot_eject_count });
@@ -782,6 +801,7 @@ pub const EreaderState = struct {
             var it = std.mem.splitScalar(u8, arg, ',');
             const fmt_s = it.next() orelse return error.InvalidArg;
             const rate_s = it.next() orelse return error.InvalidArg;
+            if (it.next() != null) return error.InvalidArg;
             const fmt = std.meta.stringToEnum(ics.xu316.Uac2Format, fmt_s) orelse return error.InvalidArg;
             const rate = std.meta.stringToEnum(ics.xu316.Uac2Rate, rate_s) orelse return error.InvalidArg;
             self.xu316.setHostStream(fmt, rate);
@@ -791,8 +811,8 @@ pub const EreaderState = struct {
         if (std.mem.eql(u8, cmd, "xu316.volume")) {
             var it = std.mem.splitScalar(u8, arg, ',');
             const vol = try std.fmt.parseInt(u8, it.next() orelse return error.InvalidArg, 10);
-            const muted_s = it.next() orelse "0";
-            const muted = std.mem.eql(u8, muted_s, "1") or std.mem.eql(u8, muted_s, "true");
+            const muted = if (it.next()) |muted_s| try parseBoolArg(muted_s) else false;
+            if (it.next() != null) return error.InvalidArg;
             self.xu316.setHostVolume(vol, muted);
             if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "vol={d},muted={}", .{ vol, muted });
@@ -803,6 +823,7 @@ pub const EreaderState = struct {
             self.pmic.seq_fault_count = 0;
             self.pmic.setNackFault(false);
             self.therm.setStuckLowFault(false);
+            self.amp.pins.audio_therm_alert_n = self.therm.alertNPin();
             self.bt.seq_violation_count = 0;
             self.fl_drv.clearFaults();
             self.cam_iso.clearFaults();
@@ -811,6 +832,7 @@ pub const EreaderState = struct {
             self.als.injectCrcFault(false);
             self.accel.clearDrop();
             self.xu316.clearFault();
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
             return std.fmt.bufPrint(out_buf, "cleared", .{});
         }
         return error.UnknownCommand;
@@ -880,4 +902,15 @@ test "ereader part spec registers cleanly under canonical name and aliases" {
     try std.testing.expect(reg.contains("ereader-rev1"));
     try std.testing.expect(reg.contains("ra8-ereader"));
     try std.testing.expectEqualStrings("ra8p1", reg.find("ereader").?.base_mcu);
+}
+
+test "EreaderState.parseBoolArg strictly accepts 0/1/true/false and rejects garbage" {
+    try std.testing.expect(try EreaderState.parseBoolArg("1"));
+    try std.testing.expect(try EreaderState.parseBoolArg("true"));
+    try std.testing.expect(!try EreaderState.parseBoolArg("0"));
+    try std.testing.expect(!try EreaderState.parseBoolArg("false"));
+    try std.testing.expectError(error.InvalidArg, EreaderState.parseBoolArg(""));
+    try std.testing.expectError(error.InvalidArg, EreaderState.parseBoolArg("yes"));
+    try std.testing.expectError(error.InvalidArg, EreaderState.parseBoolArg("2"));
+    try std.testing.expectError(error.InvalidArg, EreaderState.parseBoolArg("TRUE"));
 }

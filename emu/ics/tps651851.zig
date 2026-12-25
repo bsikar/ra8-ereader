@@ -101,10 +101,10 @@ pub const Tps651851 = struct {
 
     pub fn setPins(self: *Tps651851, periph_5v_en: bool, wakeup: bool, pwrup: bool, vcom_ctrl: bool) void {
         if (!periph_5v_en and (wakeup or pwrup)) {
-            self.seq_fault_count += 1;
+            self.seq_fault_count +|= 1;
         }
         if (periph_5v_en and pwrup and !wakeup) {
-            self.seq_fault_count += 1;
+            self.seq_fault_count +|= 1;
         }
         const prev_pwrup = self.pwrup_pin;
         self.periph_5v_en = periph_5v_en;
@@ -371,4 +371,38 @@ test "TPS651851 PWRUP falling edge powers down HV rails while keeping I2C awake 
     _ = try pmic.i2cRead(&int2_val);
     try std.testing.expectEqual(@as(u8, 0x01), int2_val[0]);
     try std.testing.expect(pmic.intNPin());
+}
+
+test "TPS651851 latches, masks, and clears-on-read IRQ flags and saturates seq_fault_count" {
+    var pmic = Tps651851{};
+    pmic.setPins(true, true, false, false);
+    try std.testing.expect(pmic.intNPin());
+
+    // Trigger thermistor conversion -> latches reg_int2 bit 0 and asserts active-low EPD_INT_N.
+    try pmic.i2cWrite(&.{ reg.tmst1, 0x80 });
+    try std.testing.expect(!pmic.intNPin());
+
+    // Mask reg_int_en2 = 0 -> EPD_INT_N deasserts while reg_int2 remains latched.
+    try pmic.i2cWrite(&.{ reg.int_en2, 0x00 });
+    try std.testing.expect(pmic.intNPin());
+
+    // Unmask bit 0 -> EPD_INT_N re-asserts until clear-on-read of reg.int2.
+    try pmic.i2cWrite(&.{ reg.int_en2, 0x01 });
+    try std.testing.expect(!pmic.intNPin());
+
+    var rx: [1]u8 = undefined;
+    try pmic.i2cWrite(&.{reg.int2});
+    try std.testing.expectEqual(@as(usize, 1), try pmic.i2cRead(&rx));
+    try std.testing.expectEqual(@as(u8, 0x01), rx[0]);
+    try std.testing.expect(pmic.intNPin());
+
+    // Second read sees cleared latch.
+    try pmic.i2cWrite(&.{reg.int2});
+    try std.testing.expectEqual(@as(usize, 1), try pmic.i2cRead(&rx));
+    try std.testing.expectEqual(@as(u8, 0x00), rx[0]);
+
+    // seq_fault_count saturates cleanly at maxInt(u32).
+    pmic.seq_fault_count = std.math.maxInt(u32);
+    pmic.setPins(false, true, false, false);
+    try std.testing.expectEqual(std.math.maxInt(u32), pmic.seq_fault_count);
 }

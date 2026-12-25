@@ -153,7 +153,7 @@ pub const Tps25751s = struct {
         buf[0] = reg_addr;
         @memcpy(buf[1 .. 1 + payload.len], payload);
         try chg.i2cWrite(buf[0 .. 1 + payload.len]);
-        self.proxy_ops += 1;
+        self.proxy_ops +|= 1;
     }
 
     pub fn proxyReadReg(self: *Tps25751s, target_addr: u7, reg_addr: u8, out: []u8) i2c.I2cError!usize {
@@ -161,7 +161,7 @@ pub const Tps25751s = struct {
         const chg = self.local_charger orelse return error.Nack;
         try chg.i2cWrite(&.{reg_addr});
         const n = try chg.i2cRead(out);
-        self.proxy_ops += 1;
+        self.proxy_ops +|= 1;
         return n;
     }
 
@@ -296,10 +296,10 @@ pub const Tps25751s = struct {
             // DATA1: [target_7bit, write_len, reg_addr, payload...]
             if (self.data1_len >= 3) {
                 const target: u7 = @truncate(self.data1[0] & 0x7F);
-                const wlen: usize = @min(self.data1[1], self.data1_len - 2);
-                if (wlen >= 1) {
+                const declared_wlen: usize = self.data1[1];
+                if (declared_wlen >= 1 and declared_wlen <= self.data1_len - 2) {
                     const reg_addr = self.data1[2];
-                    const payload = self.data1[3 .. 2 + wlen];
+                    const payload = self.data1[3 .. 2 + declared_wlen];
                     if (self.proxyWriteReg(target, reg_addr, payload)) |_| {
                         self.data1[0] = 0x00;
                     } else |_| {
@@ -404,4 +404,43 @@ test "TPS25751S INT_MASK1 readback, INT_CLEAR1, malformed 4CC errors, and wet-po
     try std.testing.expectEqual(@as(usize, 1), try pd.i2cRead(&inv));
     try std.testing.expectEqual(@as(u8, 0x00), inv[0]);
     try std.testing.expectError(error.InvalidLength, pd.i2cWrite(&.{}));
+}
+
+test "TPS25751S fails closed on truncated I2Cw, enforces IRQ mask/clear latching, and saturates proxy_ops" {
+    var chg = bq25798.Bq25798{};
+    var pd = Tps25751s{};
+    pd.attachLocalCharger(&chg);
+
+    // 1. Truncated I2Cw (declares write_len=5 when only 2 bytes follow) must fail with status 0x01.
+    const before_ops = pd.proxy_ops;
+    try pd.i2cWrite(&.{ reg.data1, 4, bq25798.address, 5, bq25798.reg.vreg_hi, 0x20 });
+    try pd.i2cWrite(&.{ reg.cmd1, 4, 'I', '2', 'C', 'w' });
+    try pd.i2cWrite(&.{reg.data1});
+    var resp: [8]u8 = @splat(0xFF);
+    _ = try pd.i2cRead(&resp);
+    try std.testing.expectEqual(@as(u8, 1), resp[0]);
+    try std.testing.expectEqual(@as(u8, 0x01), resp[1]);
+    try std.testing.expectEqual(before_ops, pd.proxy_ops);
+
+    // 2. IRQ latching, masking, and write-1-to-clear semantics on PD_INT_N.
+    try std.testing.expect(pd.intNPin());
+    pd.setPdContract(15000, 3000);
+    try std.testing.expect(!pd.intNPin());
+
+    // Mask out PlugInsertOrRemoval (bit 3) -> PD_INT_N returns HIGH while int_event1 stays latched.
+    try pd.i2cWrite(&.{ reg.int_mask1, 4, 0x00, 0x00, 0x00, 0x00 });
+    try std.testing.expect(pd.intNPin());
+    try pd.i2cWrite(&.{ reg.int_mask1, 4, 0x08, 0x00, 0x00, 0x00 });
+    try std.testing.expect(!pd.intNPin());
+
+    // Write-1-to-clear bit 3 clears latch and releases PD_INT_N.
+    try pd.i2cWrite(&.{ reg.int_clear1, 4, 0x08, 0x00, 0x00, 0x00 });
+    try std.testing.expect(pd.intNPin());
+
+    // 3. Unknown target returns Nack; proxy_ops saturates cleanly.
+    var rx: [2]u8 = undefined;
+    try std.testing.expectError(error.Nack, pd.proxyReadReg(0x55, 0x00, &rx));
+    pd.proxy_ops = std.math.maxInt(u32);
+    _ = try pd.proxyReadReg(bq25798.address, bq25798.reg.part_info, &rx);
+    try std.testing.expectEqual(std.math.maxInt(u32), pd.proxy_ops);
 }

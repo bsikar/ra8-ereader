@@ -340,3 +340,94 @@ test "scenario 5: LTC2954 power button, virtual SD fixtures & hot-eject, ESP32-C
     try ra8.session.custom_part.writeSessionInfoJson(&sinfo, &json_buf.writer);
     try std.testing.expect(std.mem.indexOf(u8, json_buf.written(), "\"pd_desktop_ready\"") != null);
 }
+
+test "scenario 6: control validates strict schemas, refreshes GPIO/amp interlocks, and bounds telemetry/touch" {
+    var reg = ra8.board.BoardRegistry.init();
+    try board.register(&reg);
+    const elf = buildMinimalArmElf();
+    var opened = try ra8.session.openWithRegistry(std.testing.allocator, std.testing.io, .{ .elf_bytes = &elf }, &reg, "ereader");
+    defer opened.deinit();
+
+    const brd = opened.board();
+    const mounted = &brd.custom_part.?;
+    var out: [128]u8 = undefined;
+
+    // 1. Malformed boolean and trailing CSV arguments fail closed with InvalidArg.
+    try std.testing.expectError(error.InvalidArg, mounted.control("pd.wet", "bogus", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("pd.wet", "", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("thermal.stuck_low", "yes", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("pmic.nack", "2", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("als.crc_fault", "maybe", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("sd.present", "nope", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("xu316.volume", "10,bogus", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("pd.contract", "15000,3000,extra", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("battery.set", "80,7800,-500,extra", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("frontlight.set", "200,200,25000,extra", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("amp.moisture", "100,100,extra", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("xu316.stream", "pcm32,r96k,extra", &out));
+    try std.testing.expectError(error.InvalidArg, mounted.control("xu316.volume", "10,1,extra", &out));
+    try std.testing.expectError(error.UnknownCommand, mounted.control("no.such.cmd", "1", &out));
+
+    // Tiny response buffer returns NoSpaceLeft cleanly without corrupting state.
+    var tiny: [2]u8 = undefined;
+    try std.testing.expectError(error.NoSpaceLeft, mounted.control("pd.wet", "0", &tiny));
+
+    // 2. faults.clear restores EPD_PWRGOOD and AUDIO_THERM_ALERT_N on GPIO and amp pins.
+    board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
+    board.driveGpioOutput(&brd.pins, pins.epd_wakeup, true);
+    board.driveGpioOutput(&brd.pins, pins.epd_pwrup, true);
+    board.driveGpioOutput(&brd.pins, pins.epd_vcom_ctrl, true);
+    try std.testing.expect(brd.pins.pinLevel(pins.epd_pwrgood.port, pins.epd_pwrgood.pin));
+    try std.testing.expect(brd.pins.pinLevel(pins.audio_therm_alert_n.port, pins.audio_therm_alert_n.pin));
+
+    _ = try mounted.control("pmic.nack", "1", &out);
+    _ = try mounted.control("thermal.stuck_low", "1", &out);
+    try std.testing.expect(!brd.pins.pinLevel(pins.epd_pwrgood.port, pins.epd_pwrgood.pin));
+    try std.testing.expect(!brd.pins.pinLevel(pins.audio_therm_alert_n.port, pins.audio_therm_alert_n.pin));
+
+    _ = try mounted.control("faults.clear", "", &out);
+    try std.testing.expect(brd.pins.pinLevel(pins.epd_pwrgood.port, pins.epd_pwrgood.pin));
+    try std.testing.expect(brd.pins.pinLevel(pins.audio_therm_alert_n.port, pins.audio_therm_alert_n.pin));
+
+    // 3. battery.set + pd.contract + pd.wet propagate battery_overcurrent immediately to amp monitor.
+    board.driveGpioOutput(&brd.pins, pins.audio_aux_en, true);
+    board.driveGpioOutput(&brd.pins, pins.audio_out_sel, true); // 4.4mm BAL
+    board.driveGpioOutput(&brd.pins, pins.audio_hp_rail_sel, true);
+    board.driveGpioOutput(&brd.pins, pins.audio_desk_en, true);
+    _ = try mounted.control("pd.contract", "15000,3000", &out);
+    _ = try mounted.control("battery.set", "70,7600,-3500", &out);
+    try std.testing.expect(!ra8.session.custom_part.faultReport(brd).hasAny());
+
+    // Wet-port fault disconnects PD while battery discharge > 3.0A -> immediate J201 cap fault.
+    _ = try mounted.control("pd.wet", "1", &out);
+    const wet_frep = ra8.session.custom_part.faultReport(brd);
+    try std.testing.expect(hasFaultCode(&wet_frep, "BATT_OVERCURRENT_CAP"));
+    try std.testing.expect(hasFaultCode(&wet_frep, "USB_WET_PORT_FAULT"));
+
+    // 4. Telemetry stays within TelemetrySink bounds with zero drops and non-empty labels.
+    const sinfo = ra8.session.custom_part.sessionInfo(brd);
+    try std.testing.expect(sinfo.is_custom);
+    try std.testing.expectEqual(@as(u32, 0), sinfo.telemetry.dropped);
+    try std.testing.expect(sinfo.telemetry.items().len > 0);
+    for (sinfo.telemetry.items()) |entry| {
+        try std.testing.expect(entry.subsystem.len > 0);
+        try std.testing.expect(entry.key.len > 0);
+    }
+
+    // 5. Out-of-bounds touch points fail closed without asserting TP_INT_N.
+    try std.testing.expect(!mounted.injectTouch(.{
+        .id = 0,
+        .x = board.epd_panel.width,
+        .y = 10,
+        .pressure = 128,
+        .action = .down,
+    }));
+    try std.testing.expect(!mounted.injectTouch(.{
+        .id = 0,
+        .x = 10,
+        .y = board.epd_panel.height,
+        .pressure = 128,
+        .action = .down,
+    }));
+    try std.testing.expect(brd.pins.pinLevel(pins.tp_int_n.port, pins.tp_int_n.pin));
+}

@@ -175,7 +175,7 @@ pub const AmpRelayMonitor = struct {
             prev.audio_out_sel == .bal_4_4mm and prev.audio_therm_alert_n and prev.audio_fault_n;
 
         if (next.audio_out_sel != prev.audio_out_sel) {
-            self.relay_switch_count += 1;
+            self.relay_switch_count +|= 1;
             if (prev.audio_mute_relay_n or next.audio_mute_relay_n or prev_hv_live or next.audio_desk_en) {
                 self.recordFault(.relay_hot_switch, timestamp_ns);
             }
@@ -215,6 +215,7 @@ pub const AmpRelayMonitor = struct {
     }
 
     fn recordFault(self: *AmpRelayMonitor, kind: FaultKind, timestamp_ns: u64) void {
+        if (self.hasFault(kind)) return;
         if (self.fault_count < self.faults.len) {
             self.faults[self.fault_count] = .{ .kind = kind, .timestamp_ns = timestamp_ns };
             self.fault_count += 1;
@@ -256,4 +257,45 @@ test "AmpRelayMonitor permits safe mute-switch-enable sequence and blocks hot-sw
     try std.testing.expect(mon.hasFault(.hv_on_se_violation));
     // Hardware interlock U458 keeps desktop HV off on 3.5mm SE
     try std.testing.expectEqual(AmpMode.portable_5v, mon.effectiveAmpMode());
+}
+
+test "AmpRelayMonitor deduplicates repeated fault storms and saturates relay_switch_count" {
+    var mon = AmpRelayMonitor{};
+    var p = mon.pins;
+    p.audio_aux_en = true;
+    p.audio_out_sel = .se_3_5mm;
+    p.audio_desk_en = true;
+
+    // 20 repeated HV-on-SE fault events must occupy only 1 slot, not crowd out distinct faults.
+    for (0..20) |i| {
+        mon.applyPins(p, @intCast(100 + i));
+    }
+    try std.testing.expectEqual(@as(usize, 1), mon.faultSlice().len);
+    try std.testing.expect(mon.hasFault(.hv_on_se_violation));
+
+    // Trigger all remaining distinct critical faults; every kind must be recorded.
+    p.audio_mute_relay_n = true;
+    p.jack35_moist_mv = 1500;
+    p.audio_therm_alert_n = false;
+    p.audio_fault_n = false;
+    p.audio_hp_rail_sel = .high_z_12v;
+    p.audio_out_sel = .bal_4_4mm;
+    p.jack44_moist_mv = 1500;
+    p.battery_overcurrent = true;
+    mon.applyPins(p, 500);
+
+    try std.testing.expect(mon.hasFault(.hv_on_se_violation));
+    try std.testing.expect(mon.hasFault(.relay_hot_switch));
+    try std.testing.expect(mon.hasFault(.rail_hot_switch));
+    try std.testing.expect(mon.hasFault(.thermal_lockout_violation));
+    try std.testing.expect(mon.hasFault(.audio_fault_lockout));
+    try std.testing.expect(mon.hasFault(.wet_jack_energize));
+    try std.testing.expect(mon.hasFault(.battery_discharge_cap_exceeded));
+    try std.testing.expectEqual(@as(usize, 7), mon.faultSlice().len);
+
+    // relay_switch_count saturates cleanly at maxInt(u32).
+    mon.relay_switch_count = std.math.maxInt(u32);
+    p.audio_out_sel = .se_3_5mm;
+    mon.applyPins(p, 600);
+    try std.testing.expectEqual(std.math.maxInt(u32), mon.relay_switch_count);
 }

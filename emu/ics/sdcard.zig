@@ -113,7 +113,7 @@ pub const VirtualSdCard = struct {
     /// still active flags `SD_UNSAFE_HOT_EJECT`.
     pub fn setCardPresent(self: *VirtualSdCard, present: bool) void {
         if (!present and self.card_present and (self.sd_pwr_en or self.sd_io_req or self.write_in_progress)) {
-            self.unsafe_hot_eject_count += 1;
+            self.unsafe_hot_eject_count +|= 1;
             self.unsafe_hot_eject_latched = true;
         }
         self.card_present = present;
@@ -140,7 +140,7 @@ pub const VirtualSdCard = struct {
         if (lba >= sector_count) return Error.OutOfRange;
         if (dst.len != sector_size) return Error.InvalidBufferSize;
         @memcpy(dst, &self.sectors[lba]);
-        self.sectors_read += 1;
+        self.sectors_read +|= 1;
     }
 
     pub fn writeSector(self: *VirtualSdCard, lba: u32, src: []const u8) Error!void {
@@ -150,7 +150,7 @@ pub const VirtualSdCard = struct {
         if (src.len != sector_size) return Error.InvalidBufferSize;
         self.write_in_progress = true;
         @memcpy(&self.sectors[lba], src);
-        self.sectors_written += 1;
+        self.sectors_written +|= 1;
         self.write_in_progress = false;
     }
 
@@ -198,4 +198,32 @@ test "VirtualSdCard serves preloaded EPUB/FLAC fixtures, sector R/W, and detects
     try std.testing.expect(sd.cdNPin());
     try std.testing.expect(sd.unsafe_hot_eject_latched);
     try std.testing.expectError(Error.CardAbsent, sd.readSector(4, &check));
+}
+
+test "VirtualSdCard rejects OOB sectors, bad buffer sizes, unready states, and saturates counters" {
+    var sd = VirtualSdCard{};
+    var sector: [sector_size]u8 = @splat(0x55);
+    var bad_buf: [64]u8 = @splat(0);
+
+    try std.testing.expectError(Error.NotReady, sd.readSector(0, &sector));
+    try std.testing.expectError(Error.NotReady, sd.writeSector(0, &sector));
+
+    sd.setControlPins(true, true);
+    try std.testing.expectError(Error.OutOfRange, sd.readSector(sector_count, &sector));
+    try std.testing.expectError(Error.OutOfRange, sd.writeSector(sector_count, &sector));
+    try std.testing.expectError(Error.InvalidBufferSize, sd.readSector(0, &bad_buf));
+    try std.testing.expectError(Error.InvalidBufferSize, sd.writeSector(0, &bad_buf));
+
+    sd.sectors_read = std.math.maxInt(u32);
+    sd.sectors_written = std.math.maxInt(u32);
+    try sd.writeSector(0, &sector);
+    try sd.readSector(0, &sector);
+    try std.testing.expectEqual(std.math.maxInt(u32), sd.sectors_written);
+    try std.testing.expectEqual(std.math.maxInt(u32), sd.sectors_read);
+
+    // Unsafe hot-eject saturates counter and makes subsequent I/O return CardAbsent.
+    sd.unsafe_hot_eject_count = std.math.maxInt(u32);
+    sd.setCardPresent(false);
+    try std.testing.expectEqual(std.math.maxInt(u32), sd.unsafe_hot_eject_count);
+    try std.testing.expectError(Error.CardAbsent, sd.readSector(0, &sector));
 }
