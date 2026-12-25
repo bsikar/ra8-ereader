@@ -155,12 +155,12 @@ pub fn PowerThermalBridge(comptime PowerDrv: type) type {
                 .hot_disable_desktop_amp => .hot_disable_desktop_amp,
                 .critical_shutdown => .critical_shutdown,
             };
-            app.handleAction(.{ .update_environment = .{
-                .pd_desktop_capable = contract.desktop_amp_capable,
-                .pd_contract_watts = @intCast(@min(contract.power_mw / 1000, 240)),
-                .thermal_tier = mapped_tier,
-                .board_temp_dc = board_temp_dc,
-            } });
+            var env = app.out_ctrl.env;
+            env.pd_desktop_capable = contract.desktop_amp_capable;
+            env.pd_contract_watts = @intCast(@min(contract.power_mw / 1000, 240));
+            env.thermal_tier = mapped_tier;
+            env.board_temp_dc = board_temp_dc;
+            app.handleAction(.{ .update_environment = env });
         }
     };
 }
@@ -259,4 +259,44 @@ test "dap audio bridge flushes commands and syncs daemon status and lockouts" {
     try std.testing.expectEqual(dap_app.PlaybackState.paused, dap.playback);
     try std.testing.expectEqual(@as(u32, 88_000), dap.position_ms);
     try std.testing.expectEqual(dap_out.LockoutReason.thermal_hot_lockout, dap.out_ctrl.active_lockout);
+}
+
+test "dap PowerThermalBridge preserves jack/BT/USB attachment flags and clamps extreme PD wattage" {
+    const FakePowerDrv = struct {
+        pub const tps25751s = struct {
+            pub const Contract = struct {
+                desktop_amp_capable: bool = false,
+                power_mw: u32 = 0,
+            };
+        };
+        pub const tmp1075 = struct {
+            pub const ThermalTier = enum(u8) {
+                normal,
+                warm_throttle,
+                hot_disable_desktop_amp,
+                critical_shutdown,
+            };
+        };
+    };
+
+    var dap = dap_app.DapApp.init();
+    dap.out_ctrl.env.bt_connected = true;
+    dap.out_ctrl.env.usb_host_attached = true;
+    dap.out_ctrl.env.bal_jack_inserted = true;
+
+    const Bridge = PowerThermalBridge(FakePowerDrv);
+    Bridge.applyTelemetry(&dap, .{ .desktop_amp_capable = true, .power_mw = 999_999 }, .normal, 310);
+    try std.testing.expectEqual(@as(u16, 240), dap.out_ctrl.env.pd_contract_watts);
+    try std.testing.expect(dap.out_ctrl.env.bt_connected);
+    try std.testing.expect(dap.out_ctrl.env.usb_host_attached);
+    try std.testing.expect(dap.out_ctrl.env.bal_jack_inserted);
+
+    // Thermal critical via bridge demotes desktop amp and preserves attachment flags.
+    dap.handleAction(.{ .select_output_route = .bal_4_4mm });
+    dap.handleAction(.{ .select_amp_mode = .desktop });
+    try std.testing.expectEqual(dap_out.AmpMode.desktop, dap.out_ctrl.amp_mode);
+    Bridge.applyTelemetry(&dap, .{ .desktop_amp_capable = true, .power_mw = 45_000 }, .critical_shutdown, 700);
+    try std.testing.expectEqual(dap_out.AmpMode.portable, dap.out_ctrl.amp_mode);
+    try std.testing.expect(dap.out_ctrl.emergency_muted);
+    try std.testing.expect(dap.out_ctrl.env.bal_jack_inserted);
 }

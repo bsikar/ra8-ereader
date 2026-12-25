@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const app_mod = @import("app.zig");
+const dsp = @import("dsp.zig");
 const output = @import("output.zig");
 
 pub const DapApp = app_mod.DapApp;
@@ -149,9 +150,9 @@ pub fn DapHardwareWorkflow(comptime DrvAudio: type) type {
                 pd_desktop_capable,
             );
 
-            // Convert DAP volume step (0..255, higher = louder) to DAC attenuation
-            // half-dB (0 = 0 dBFS, 255 = muted) and enforce safe starting floor.
-            const req_atten: u8 = 255 - dap.dsp_state.volume.step;
+            // Convert DAP volume step (0..199, higher = louder; muted = 199) to DAC
+            // half-dB attenuation (0 = 0.0 dB, 199 = -99.5 dB) and enforce safe floor.
+            const req_atten: u8 = dap.dsp_state.volume.attenuationHalfDb();
             const effective_atten: u8 = @max(req_atten, profile.safe_start_atten_half_db);
             const stereo = if (dac) |d|
                 try cal.applyVolumeToDac(d, effective_atten, jack)
@@ -213,7 +214,12 @@ pub fn DapHardwareWorkflow(comptime DrvAudio: type) type {
             };
 
             var env = dap.out_ctrl.env;
-            env.board_temp_dc = @intCast(@divTrunc(sample.board_temp_mc, 100));
+            env.board_temp_dc = @intCast(std.math.clamp(
+                @divTrunc(sample.board_temp_mc, 100),
+                std.math.minInt(i16),
+                std.math.maxInt(i16),
+            ));
+            dap.out_ctrl.env.board_temp_dc = env.board_temp_dc;
             switch (action_kind) {
                 .foldback_portable => {
                     env.thermal_tier = .hot_disable_desktop_amp;
@@ -308,7 +314,7 @@ pub fn DapHardwareWorkflow(comptime DrvAudio: type) type {
                 dap.dsp_state.volume.muted = res.status.host_muted;
             }
             if (res.volume_synced) {
-                dap.dsp_state.volume.step = 255 - res.status.host_vol_half_db;
+                dap.dsp_state.volume.setStep(dsp.VolumeControl.max_step -| res.status.host_vol_half_db);
             }
             return res;
         }
@@ -565,9 +571,133 @@ test "DapHardwareWorkflow: POST gate, UnitCalibration, AmpProtectionFsm, and UAC
     const step = try Wf.syncUsbDac(&dap, &session, &uac2, &dac, 480, 1024, cal, .bal_4_4mm, .{});
     try std.testing.expect(step.format_changed);
     try std.testing.expectEqual(@as(u32, 1), session.sync_ticks);
-    try std.testing.expectEqual(@as(u8, 255 - 24), dap.dsp_state.volume.step);
+    try std.testing.expectEqual(@as(u8, dsp.VolumeControl.max_step - 24), dap.dsp_state.volume.step);
 
     try Wf.releaseUsbDac(&dap, &session, &uac2);
     try std.testing.expect(!session.active);
     try std.testing.expectEqual(output.OutputRoute.se_3_5mm, dap.out_ctrl.route);
+}
+
+test "DapHardwareWorkflow fault injection: extreme temp clamping, volume scale cap, and inactive UAC2 guards" {
+    const FaultDrv = struct {
+        pub const amp_relays = struct {
+            pub const OutputJack = enum(u8) { none, se_3_5mm, bal_4_4mm };
+            pub const AmpMode = enum(u8) { off, portable_5v0, desktop_12v0 };
+            pub const SafetyInputs = struct {};
+        };
+        pub const AmpRelays = struct {};
+        pub const Es9039q2m = struct { ch1: u8 = 0, ch2: u8 = 0 };
+        pub const es9039q2m_dsp = struct {
+            pub const ModeSwitchConfig = struct {};
+        };
+        pub const calibration = struct {
+            pub const StereoAtten = struct { ch1_half_db: u8, ch2_half_db: u8 };
+            pub const ImpedanceGainProfile = struct {
+                recommended_mode: amp_relays.AmpMode,
+                max_vrms_mv: u16,
+                safe_start_atten_half_db: u8,
+            };
+            pub fn profileForImpedance(_: u16, _: amp_relays.OutputJack, _: bool) !ImpedanceGainProfile {
+                return .{ .recommended_mode = .portable_5v0, .max_vrms_mv = 2000, .safe_start_atten_half_db = 20 };
+            }
+        };
+        pub const UnitCalibration = struct {
+            balance_half_db: i8 = 0,
+            balance_enabled: bool = true,
+            dc_trim_l_uv: i16 = 0,
+            dc_trim_r_uv: i16 = 0,
+            impedance_ohm: u16 = 32,
+            se_atten_floor_half_db: u8 = 12,
+            pub fn validate(_: UnitCalibration) !void {}
+            pub fn applyBalance(_: UnitCalibration, base_atten: u8, _: amp_relays.OutputJack) calibration.StereoAtten {
+                return .{ .ch1_half_db = base_atten, .ch2_half_db = base_atten };
+            }
+            pub fn applyVolumeToDac(_: UnitCalibration, dac: *Es9039q2m, base_atten: u8, _: amp_relays.OutputJack) !calibration.StereoAtten {
+                dac.ch1 = base_atten;
+                dac.ch2 = base_atten;
+                return .{ .ch1_half_db = base_atten, .ch2_half_db = base_atten };
+            }
+        };
+        pub const amp_protection = struct {
+            pub const ProtectionState = enum(u8) { normal, thermal_foldback, cooling_down, locked_out };
+            pub const ProtectionAction = enum(u8) { none, foldback_portable, emergency_mute_off, auto_recover_ready, permanent_lockout };
+            pub const SensorSample = struct { now_ms: u64, board_temp_mc: i32 };
+        };
+        pub const AmpProtectionFsm = struct {
+            state: amp_protection.ProtectionState = .normal,
+            trip_count: u8 = 0,
+            pub fn isLockedOut(self: *const AmpProtectionFsm) bool {
+                return self.state == .locked_out;
+            }
+            pub fn allowsDesktopHv(self: *const AmpProtectionFsm) bool {
+                return self.state == .normal;
+            }
+            pub fn step(_: *AmpProtectionFsm, _: amp_protection.SensorSample) amp_protection.ProtectionAction {
+                return .none;
+            }
+            pub fn applyToRelays(self: *AmpProtectionFsm, _: *AmpRelays, s: amp_protection.SensorSample, _: amp_relays.SafetyInputs) !amp_protection.ProtectionAction {
+                return self.step(s);
+            }
+        };
+        pub const usb_uac2 = struct {
+            pub const BridgeStatus = struct { host_vol_half_db: u8 = 0, host_muted: bool = false };
+            pub const SyncStepResult = struct {
+                status: BridgeStatus = .{},
+                format_changed: bool = false,
+                volume_synced: bool = true,
+                mute_synced: bool = false,
+                feedback_q16_16: u32 = 0,
+                feedback_packet: [4]u8 = @splat(0),
+            };
+        };
+        pub const Uac2BridgeController = struct {
+            pub fn releaseExclusiveMode(_: *Uac2BridgeController, _: u32) !void {}
+            pub fn pollAndSync(
+                _: *Uac2BridgeController,
+                _: u32,
+                _: *Es9039q2m,
+                _: u32,
+                _: u32,
+                _: ?UnitCalibration,
+                _: amp_relays.OutputJack,
+                _: es9039q2m_dsp.ModeSwitchConfig,
+            ) !usb_uac2.SyncStepResult {
+                return .{ .status = .{ .host_vol_half_db = 0 }, .volume_synced = true };
+            }
+        };
+    };
+
+    const Wf = DapHardwareWorkflow(FaultDrv);
+    var dap = DapApp.init();
+    var dac = FaultDrv.Es9039q2m{};
+
+    // Muted volume applies max attenuation (199 half-dB) during calibration.
+    dap.dsp_state.volume.setStep(199);
+    dap.dsp_state.volume.muted = true;
+    const cal_muted = try Wf.applyUnitCalibration(&dap, .{}, &dac, false);
+    try std.testing.expectEqual(dsp.VolumeControl.max_step, cal_muted.applied_ch1_half_db);
+    dap.dsp_state.volume.muted = false;
+    const cal_full = try Wf.applyUnitCalibration(&dap, .{}, &dac, false);
+    try std.testing.expectEqual(@as(u8, 20), cal_full.applied_ch1_half_db);
+
+    // Corrupt extreme millidegree temperatures clamp to i16 without panicking.
+    var fsm = FaultDrv.AmpProtectionFsm{};
+    _ = try Wf.stepAmpProtection(&dap, &fsm, .{ .now_ms = 1, .board_temp_mc = std.math.maxInt(i32) }, null, null);
+    try std.testing.expectEqual(std.math.maxInt(i16), dap.out_ctrl.env.board_temp_dc);
+    _ = try Wf.stepAmpProtection(&dap, &fsm, .{ .now_ms = 2, .board_temp_mc = std.math.minInt(i32) }, null, null);
+    try std.testing.expectEqual(std.math.minInt(i16), dap.out_ctrl.env.board_temp_dc);
+
+    // Inactive UAC2 rejects syncUsbDac; active UAC2 respects volume limit_step cap.
+    var session = Uac2SessionState{};
+    var uac2 = FaultDrv.Uac2BridgeController{};
+    try std.testing.expectError(
+        WorkflowError.UsbDacNotActive,
+        Wf.syncUsbDac(&dap, &session, &uac2, &dac, 0, 1024, null, .se_3_5mm, .{}),
+    );
+    try Wf.releaseUsbDac(&dap, &session, &uac2);
+
+    dap.dsp_state.volume.setLimit(dsp.VolumeControl.se_route_cap_step);
+    session.active = true;
+    _ = try Wf.syncUsbDac(&dap, &session, &uac2, &dac, 0, 1024, null, .se_3_5mm, .{});
+    try std.testing.expectEqual(dsp.VolumeControl.se_route_cap_step, dap.dsp_state.volume.step);
 }

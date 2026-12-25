@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const app_mod = @import("app.zig");
+const gallery_mod = @import("gallery.zig");
 const sensor_mod = @import("sensor.zig");
 
 pub const CameraApp = app_mod.CameraApp;
@@ -45,7 +46,7 @@ pub fn CameraExifWorkflow(comptime DrvCamera: type, comptime Os: type) type {
             return switch (mode) {
                 .off => .off,
                 .auto => .auto,
-                .on, .torch => .force_on,
+                .on_strobe, .torch => .force_on,
             };
         }
 
@@ -64,6 +65,12 @@ pub fn CameraExifWorkflow(comptime DrvCamera: type, comptime Os: type) type {
             cam: *CameraApp,
             pipe: *DrvCamera.CameraCapturePipeline,
         ) !void {
+            if (!cam.sensor_ctrl.thermal.allowsCamera()) {
+                cam.sensor_ctrl.safeShutdown();
+                cam.notice = .camera_thermal_shutdown;
+                cam.dirty_refresh = .quality_gc16;
+                return error.ThermalCritical;
+            }
             cam.onEnter();
             pipe.open() catch |err| {
                 cam.sensor_ctrl.safeShutdown();
@@ -98,7 +105,7 @@ pub fn CameraExifWorkflow(comptime DrvCamera: type, comptime Os: type) type {
                 eink_stride,
                 run_ae,
             );
-            cam.sensor_ctrl.preview_frames_rendered +%= 1;
+            cam.sensor_ctrl.preview_frames_rendered +|= 1;
             cam.dirty_refresh = .fast_du;
             return res;
         }
@@ -140,6 +147,23 @@ pub fn CameraExifWorkflow(comptime DrvCamera: type, comptime Os: type) type {
                 .{cam.gal.next_photo_id},
             ) catch return WorkflowError.PathFormatFailed;
 
+            if (!cam.gal.storage.sd_mounted) {
+                cam.notice = .sd_not_mounted;
+                cam.dirty_refresh = .quality_gc16;
+                return error.SdNotMounted;
+            }
+            const est_kb = cam.sensor_ctrl.resolution.estimatedJpegKb();
+            if (cam.gal.storage.free_kb < gallery_mod.min_free_kb_for_capture or cam.gal.storage.free_kb < est_kb) {
+                cam.notice = .storage_full;
+                cam.dirty_refresh = .quality_gc16;
+                return error.StorageFull;
+            }
+            if (cam.gal.count >= gallery_mod.max_photos) {
+                cam.notice = .gallery_full;
+                cam.dirty_refresh = .quality_gc16;
+                return error.GalleryFull;
+            }
+
             const resolved = fs.resolve(
                 .{ .first_party_app = CameraApp.app_id },
                 raw_path,
@@ -157,8 +181,17 @@ pub fn CameraExifWorkflow(comptime DrvCamera: type, comptime Os: type) type {
                 return err;
             };
 
-            const parsed_exif = DrvCamera.exif.extractFromJpeg(bufs.out_jpeg[0..cap.jpeg_len]) catch {
+            if (cap.jpeg_len > bufs.out_jpeg.len) {
+                cam.sensor_ctrl.safeShutdown();
                 cam.notice = .camera_thermal_shutdown;
+                cam.dirty_refresh = .quality_gc16;
+                return WorkflowError.ExifVerificationFailed;
+            }
+
+            const parsed_exif = DrvCamera.exif.extractFromJpeg(bufs.out_jpeg[0..cap.jpeg_len]) catch {
+                cam.sensor_ctrl.safeShutdown();
+                cam.notice = .camera_thermal_shutdown;
+                cam.dirty_refresh = .quality_gc16;
                 return WorkflowError.ExifVerificationFailed;
             };
 
@@ -373,4 +406,130 @@ test "CameraExifWorkflow: open, preview, AF, FsService-gated EXIF capture, and e
     Wf.closeSession(&cam, &pipe);
     try std.testing.expect(!cam.active);
     try std.testing.expectEqual(@as(u32, 2), pipe.shutdown_count);
+}
+
+test "CameraExifWorkflow fault injection: mapFlashMode, thermal open block, OOB jpeg_len, corrupt EXIF, and AF failure rollback" {
+    const FaultCam = struct {
+        pub const exif = struct {
+            pub const Orientation = enum(u16) { normal = 1, rot180 = 3, rot90_cw = 6, rot270_cw = 8 };
+            pub const ExifMetadata = struct {
+                orientation: Orientation = .normal,
+                exposure_us: u32 = 1000,
+                iso: u16 = 100,
+                af_vcm_code: u16 = 512,
+            };
+            pub fn extractFromJpeg(bytes: []const u8) !ExifMetadata {
+                if (bytes.len < 4 or bytes[0] != 0xFF or bytes[1] != 0xD8) return error.InvalidJpeg;
+                return .{};
+            }
+        };
+        pub const burst_pipeline = struct {
+            pub const FlashMode = enum(u8) { off, auto, force_on };
+            pub const FocusProbe = struct { vcm_target: u16 = 512 };
+            pub const PreviewResult = struct { preview_width: u16, preview_height: u16 };
+            pub const CaptureRequest = struct { bayer_width: u16, bayer_height: u16 };
+            pub const CaptureBuffers = struct { out_jpeg: []u8, out_thumb_jpeg: []u8 };
+            pub const CaptureResult = struct {
+                jpeg_len: usize,
+                thumb_jpeg_len: usize,
+                flash_fired: bool,
+                effective_flash_ma: u16,
+                locked_vcm_code: u16,
+                exposure_us: u32,
+                iso: u16,
+            };
+        };
+        pub const CameraCapturePipeline = struct {
+            is_open: bool = false,
+            fail_af: bool = false,
+            bogus_len: bool = false,
+            corrupt_jpeg: bool = false,
+            shutdown_count: u32 = 0,
+            pub fn open(self: *CameraCapturePipeline) !void {
+                self.is_open = true;
+            }
+            pub fn previewFrame(_: *CameraCapturePipeline, w: u16, h: u16, _: []u8, _: []u8, _: ?[]u8, _: []u8, _: usize, _: bool) !burst_pipeline.PreviewResult {
+                return .{ .preview_width = w, .preview_height = h };
+            }
+            pub fn tapToFocus(self: *CameraCapturePipeline, probe: burst_pipeline.FocusProbe, _: bool, _: u16) !u16 {
+                if (self.fail_af) return error.AfTimeout;
+                return probe.vcm_target;
+            }
+            pub fn capturePhoto(self: *CameraCapturePipeline, _: burst_pipeline.CaptureRequest, bufs: *burst_pipeline.CaptureBuffers) !burst_pipeline.CaptureResult {
+                if (self.bogus_len) {
+                    return .{ .jpeg_len = bufs.out_jpeg.len + 10, .thumb_jpeg_len = 0, .flash_fired = false, .effective_flash_ma = 0, .locked_vcm_code = 512, .exposure_us = 1000, .iso = 100 };
+                }
+                if (self.corrupt_jpeg) {
+                    @memset(bufs.out_jpeg, 0);
+                }
+                return .{ .jpeg_len = 4, .thumb_jpeg_len = 0, .flash_fired = false, .effective_flash_ma = 0, .locked_vcm_code = 512, .exposure_us = 1000, .iso = 100 };
+            }
+            pub fn safeShutdown(self: *CameraCapturePipeline) void {
+                self.is_open = false;
+                self.shutdown_count += 1;
+            }
+        };
+    };
+    const FaultOs = struct {
+        pub const OpenMode = enum(u8) { read, write, create, delete };
+        pub const CallerPrincipal = union(enum) { first_party_app: []const u8 };
+        pub const ResolvedPath = struct {
+            pub fn path(_: *const @This()) []const u8 {
+                return "/DCIM/RA8CAM/IMG_0001.JPG";
+            }
+        };
+        pub const FsService = struct {
+            pub fn resolve(_: *FsService, _: CallerPrincipal, _: []const u8, _: OpenMode) !ResolvedPath {
+                return .{};
+            }
+        };
+    };
+
+    const Wf = CameraExifWorkflow(FaultCam, FaultOs);
+    // mapFlashMode compiles & maps all 4 FlashMode variants including .on_strobe!
+    try std.testing.expectEqual(FaultCam.burst_pipeline.FlashMode.off, Wf.mapFlashMode(.off));
+    try std.testing.expectEqual(FaultCam.burst_pipeline.FlashMode.auto, Wf.mapFlashMode(.auto));
+    try std.testing.expectEqual(FaultCam.burst_pipeline.FlashMode.force_on, Wf.mapFlashMode(.on_strobe));
+    try std.testing.expectEqual(FaultCam.burst_pipeline.FlashMode.force_on, Wf.mapFlashMode(.torch));
+    try std.testing.expectEqual(FaultCam.exif.Orientation.rot270_cw, Wf.mapOrientation(270));
+
+    // Thermal critical blocks openSession before touching hardware pipe.
+    var cam = CameraApp.init();
+    var pipe = FaultCam.CameraCapturePipeline{};
+    var fs = FaultOs.FsService{};
+    cam.handleAction(.{ .update_thermal = .critical });
+    try std.testing.expectError(error.ThermalCritical, Wf.openSession(&cam, &pipe));
+    try std.testing.expect(!pipe.is_open);
+
+    // Recover thermal, open, test preview_frames_rendered saturation and AF failure rollback.
+    cam.handleAction(.{ .update_thermal = .normal });
+    try Wf.openSession(&cam, &pipe);
+    cam.sensor_ctrl.preview_frames_rendered = std.math.maxInt(u32);
+    var dummy: [16]u8 = @splat(0);
+    _ = try Wf.runPreviewTick(&cam, &pipe, 16, 16, &dummy, &dummy, null, &dummy, 8, false);
+    try std.testing.expectEqual(std.math.maxInt(u32), cam.sensor_ctrl.preview_frames_rendered);
+
+    pipe.fail_af = true;
+    try std.testing.expectError(error.AfTimeout, Wf.runTapToFocus(&cam, &pipe, .{}, false, 8));
+    try std.testing.expectEqual(sensor_mod.AfState.failed, cam.sensor_ctrl.af_state);
+    try std.testing.expectEqual(sensor_mod.SensorState.previewing, cam.sensor_ctrl.state);
+
+    // StorageFull fails before touching hardware capturePhoto; OOB jpeg_len & corrupt EXIF trigger safeShutdown.
+    var jpeg_buf: [16]u8 = @splat(0);
+    var thumb_buf: [8]u8 = @splat(0);
+    var bufs = FaultCam.burst_pipeline.CaptureBuffers{ .out_jpeg = &jpeg_buf, .out_thumb_jpeg = &thumb_buf };
+    cam.gal.storage.free_kb = 100;
+    try std.testing.expectError(error.StorageFull, Wf.captureExifPhoto(&cam, &pipe, &fs, .{ .bayer_width = 16, .bayer_height = 16 }, &bufs, 1));
+    try std.testing.expect(cam.sensor_ctrl.rails.isFullyActive());
+
+    cam.gal.storage.free_kb = 512_000;
+    pipe.bogus_len = true;
+    try std.testing.expectError(WorkflowError.ExifVerificationFailed, Wf.captureExifPhoto(&cam, &pipe, &fs, .{ .bayer_width = 16, .bayer_height = 16 }, &bufs, 2));
+    try std.testing.expect(!cam.sensor_ctrl.rails.isPowered());
+
+    try Wf.openSession(&cam, &pipe);
+    pipe.bogus_len = false;
+    pipe.corrupt_jpeg = true;
+    try std.testing.expectError(WorkflowError.ExifVerificationFailed, Wf.captureExifPhoto(&cam, &pipe, &fs, .{ .bayer_width = 16, .bayer_height = 16 }, &bufs, 3));
+    try std.testing.expect(!cam.sensor_ctrl.rails.isPowered());
 }

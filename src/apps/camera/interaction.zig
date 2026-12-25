@@ -53,8 +53,11 @@ pub const PreviewZoom = struct {
 
     /// Computes centered sensor crop rectangle for the active digital zoom level.
     pub fn cropRect(self: *const PreviewZoom, full_w: u16, full_h: u16) struct { x: u16, y: u16, w: u16, h: u16 } {
-        const cw: u16 = @intCast(@max((@as(u32, full_w) * 1000) / self.zoom_permille, 64));
-        const ch: u16 = @intCast(@max((@as(u32, full_h) * 1000) / self.zoom_permille, 64));
+        const z: u32 = std.math.clamp(self.zoom_permille, min_permille, max_permille);
+        const min_w: u32 = @min(full_w, 64);
+        const min_h: u32 = @min(full_h, 64);
+        const cw: u16 = @intCast(@min(@max((@as(u32, full_w) * 1000) / z, min_w), full_w));
+        const ch: u16 = @intCast(@min(@max((@as(u32, full_h) * 1000) / z, min_h), full_h));
         const aligned_w: u16 = cw & ~@as(u16, 1);
         const aligned_h: u16 = ch & ~@as(u16, 1);
         return .{
@@ -118,7 +121,7 @@ pub const TouchController = struct {
                 return .deck_flash;
             }
             const sh_x: u16 = (vw -| 104) / 2;
-            if (input.x + 24 >= sh_x and input.x <= sh_x + 128) {
+            if (input.x +| 24 >= sh_x and input.x <= sh_x +| 128) {
                 app.handleAction(.{ .shutter_press = input.timestamp_s });
                 return .deck_shutter;
             }
@@ -211,7 +214,7 @@ pub fn IspAeAdapter(comptime CamDrv: type) type {
                 250;
             // Each +1/3 EV increases exposure by ~26% (factor 5/4 approximation, zero float).
             var lines: i32 = base_lines;
-            var steps = ev_thirds;
+            var steps = std.math.clamp(ev_thirds, cam_sensor.ev_min_thirds, cam_sensor.ev_max_thirds);
             while (steps > 0) : (steps -= 1) {
                 lines = @divTrunc(lines * 5, 4);
             }
@@ -293,4 +296,36 @@ test "camera interaction maps tap-to-focus ROI, deck shutter/flash/gallery, pinc
         .y = 740,
     }));
     try std.testing.expectEqual(@as(usize, 0), cam.gal.count);
+}
+
+test "camera interaction fault injection: zero zoom_permille, tiny frames, maxInt(u16) touch, and extreme EV AE bounds" {
+    // Corrupt zero zoom_permille must not divide by zero, and crop never exceeds full_w/full_h.
+    const bad_zoom = PreviewZoom{ .zoom_permille = 0 };
+    const c_zero = bad_zoom.cropRect(0, 0);
+    try std.testing.expectEqual(@as(u16, 0), c_zero.w);
+    try std.testing.expectEqual(@as(u16, 0), c_zero.h);
+
+    const c_small = bad_zoom.cropRect(33, 19);
+    try std.testing.expect(c_small.w <= 33 and (c_small.w & 1) == 0);
+    try std.testing.expect(c_small.h <= 19 and (c_small.h & 1) == 0);
+
+    // Extreme OOB touch coordinates must not panic on u16 addition.
+    var cam = cam_app.CameraApp.init();
+    var zoom = PreviewZoom{};
+    cam.onEnter();
+    _ = TouchController.handleTouch(&cam, &zoom, 1072, 1408, .{ .kind = .tap, .x = std.math.maxInt(u16), .y = std.math.maxInt(u16) });
+    _ = TouchController.handleTouch(&cam, &zoom, 0, 0, .{ .kind = .tap, .x = 10, .y = 10 });
+
+    // Extreme EV thirds (+127 / -128) clamp cleanly without i32 overflow in IspAeAdapter.
+    const FakeDrv = struct {
+        pub const imx708 = struct {
+            pub const AeUpdate = struct { exposure_lines: u16, ana_gain_milli: u32 };
+        };
+    };
+    const Ae = IspAeAdapter(FakeDrv);
+    const ae_hi = Ae.computeAeUpdate(10, std.math.maxInt(i8));
+    const ae_lo = Ae.computeAeUpdate(250, std.math.minInt(i8));
+    try std.testing.expect(ae_hi.exposure_lines <= 4096 and ae_hi.exposure_lines >= 16);
+    try std.testing.expect(ae_lo.exposure_lines <= 4096 and ae_lo.exposure_lines >= 16);
+    try std.testing.expect(ae_hi.exposure_lines > ae_lo.exposure_lines);
 }

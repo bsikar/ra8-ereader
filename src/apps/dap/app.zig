@@ -402,7 +402,7 @@ pub const DapApp = struct {
             self.advanceTrack(true);
             return;
         }
-        self.position_ms = @intCast(next_pos);
+        self.position_ms = @intCast(@min(next_pos, std.math.maxInt(u32)));
 
         if (self.gapless_enabled and self.duration_ms > 5_000 and
             self.duration_ms - self.position_ms <= 5_000 and
@@ -410,6 +410,13 @@ pub const DapApp = struct {
         {
             self.gapless_status = .armed;
         }
+    }
+
+    pub fn setEqBand(self: *DapApp, band: usize, half_db: i8) error{InvalidBand}!void {
+        try self.dsp_state.setBandHalfDb(band, half_db);
+        self.dsp_state.selected_band = @intCast(band);
+        self.emit(.{ .kind = .sync_dsp });
+        self.dirty_refresh = .fast_du;
     }
 
     pub fn consumeRefreshHint(self: *DapApp) RefreshHint {
@@ -451,7 +458,7 @@ pub const DapApp = struct {
             .track_id = track.id,
             .available = track.has_cover_art,
             .requested = track.has_cover_art,
-            .decoded_generation = self.cover_art.decoded_generation + 1,
+            .decoded_generation = self.cover_art.decoded_generation +% 1,
         };
         self.gapless_status = if (!self.gapless_enabled)
             .disabled
@@ -542,7 +549,7 @@ pub const DapApp = struct {
 
     fn emit(self: *DapApp, cmd: DaemonCommand) void {
         self.last_command = cmd;
-        self.command_seq += 1;
+        self.command_seq +%= 1;
     }
 };
 
@@ -671,4 +678,53 @@ test "dap cue sheet, playlist playback, repeat modes, prev-track restart, eq and
     try std.testing.expectEqual(Screen.eq_editor, dap.screen);
     dap.handleAction(.back);
     try std.testing.expectEqual(Screen.library, dap.screen);
+}
+
+test "dap app deep fault injection: live zero-duration tick overflow, u32 seq wrap, extreme seek, and empty queue guards" {
+    var dap = DapApp.init();
+    // Empty queue operations are safe no-ops.
+    dap.handleAction(.toggle_play_pause);
+    dap.handleAction(.next_track);
+    dap.handleAction(.prev_track);
+    dap.handleAction(.{ .seek_to_ms = 5000 });
+    dap.handleAction(.{ .seek_relative_ms = std.math.minInt(i32) });
+    dap.handleAction(.{ .play_track_id = 999 });
+    dap.handleAction(.{ .play_album = "Missing" });
+    dap.handleAction(.{ .play_cue_sheet = 99 });
+    dap.handleAction(.{ .play_playlist = 99 });
+    try std.testing.expectEqual(PlaybackState.stopped, dap.playback);
+
+    // Zero-duration live stream must saturate position_ms instead of @intCast panicking.
+    try dap.lib.addTrack(.{ .id = 50, .title = "Live Stream", .artist = "Radio", .album = "Stream", .duration_ms = 0 });
+    dap.command_seq = std.math.maxInt(u32);
+    dap.cover_art.decoded_generation = std.math.maxInt(u32);
+    dap.handleAction(.{ .play_track_id = 50 });
+    try std.testing.expectEqual(@as(u32, 0), dap.command_seq);
+    try std.testing.expectEqual(@as(u32, 0), dap.cover_art.decoded_generation);
+
+    dap.position_ms = std.math.maxInt(u32) - 10;
+    dap.tick(100);
+    try std.testing.expectEqual(std.math.maxInt(u32), dap.position_ms);
+
+    // Extreme signed seek deltas clamp safely to [0, duration_ms].
+    try dap.lib.addTrack(.{ .id = 51, .title = "Finite", .artist = "A", .album = "B", .duration_ms = 20_000 });
+    dap.handleAction(.{ .play_track_id = 51 });
+    dap.handleAction(.{ .seek_relative_ms = std.math.maxInt(i32) });
+    try std.testing.expectEqual(@as(u32, 20_000), dap.position_ms);
+    dap.handleAction(.{ .seek_relative_ms = std.math.minInt(i32) });
+    try std.testing.expectEqual(@as(u32, 0), dap.position_ms);
+
+    // setEqBand updates DSP, selects band, emits sync_dsp, and rejects invalid band.
+    const seq_before = dap.command_seq;
+    try dap.setEqBand(3, 6);
+    try std.testing.expectEqual(DaemonCommandKind.sync_dsp, dap.last_command.kind);
+    try std.testing.expectEqual(seq_before +% 1, dap.command_seq);
+    try std.testing.expectEqual(@as(u8, 3), dap.dsp_state.selected_band);
+    try std.testing.expectError(error.InvalidBand, dap.setEqBand(99, 0));
+
+    // Emergency mute refuses toggle_play_pause resume.
+    dap.handleAction(.{ .update_environment = .{ .thermal_tier = .critical_shutdown } });
+    try std.testing.expectEqual(PlaybackState.paused, dap.playback);
+    dap.handleAction(.toggle_play_pause);
+    try std.testing.expectEqual(PlaybackState.paused, dap.playback);
 }

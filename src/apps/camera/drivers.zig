@@ -35,6 +35,7 @@ pub fn CameraHardwareBridge(comptime CamDrv: type) type {
             const chip_id = try sensor.verifyChipId();
             try sensor.configureMode(mapMode(app.sensor_ctrl.resolution));
             try sensor.startStreaming();
+            errdefer sensor.stopStreaming() catch {};
             try vcm.wake(.{ .sac_mode = .sac3, .ring_enable = true });
             return chip_id;
         }
@@ -60,6 +61,7 @@ pub fn CameraHardwareBridge(comptime CamDrv: type) type {
             scene_luma: u8,
         ) !bool {
             if (!app.sensor_ctrl.triggerAutofocus(x_pct, y_pct)) return false;
+            errdefer app.sensor_ctrl.completeAutofocus(false, 0, app.sensor_ctrl.vcm_dac_code);
             try af.startSingleShot(scene_luma);
             return true;
         }
@@ -184,4 +186,83 @@ test "camera hardware bridge sequences bringUp, autofocus lock, and safe shutDow
     try std.testing.expect(!sensor.powered);
     try std.testing.expect(!vcm.awake);
     try std.testing.expect(!cam.sensor_ctrl.rails.isPowered());
+}
+
+test "camera hardware bridge fault injection: vcm wake rollback stops streaming and AF start error restores preview" {
+    const FaultDrv = struct {
+        pub const imx708 = struct {
+            pub const Mode = enum(u8) { full_4608x2592, binned_2304x1296, binned_1536x864 };
+        };
+        pub const dw9807 = struct {
+            pub const SacMode = enum(u8) { direct, sac2, sac3, sac4 };
+            pub const SacConfig = struct { sac_mode: SacMode = .sac3, ring_enable: bool = true };
+        };
+        pub const af_controller = struct {
+            pub const State = enum(u8) { idle, scanning, locked, failed };
+            pub const FrameMetric = struct { contrast_score: u32 = 0 };
+        };
+        pub const Imx708 = struct {
+            powered: bool = false,
+            streaming: bool = false,
+            stop_calls: u32 = 0,
+            power_off_calls: u32 = 0,
+            pub fn powerOn(self: *Imx708) !void {
+                self.powered = true;
+            }
+            pub fn powerOff(self: *Imx708) !void {
+                self.powered = false;
+                self.power_off_calls += 1;
+            }
+            pub fn verifyChipId(_: *const Imx708) !u16 {
+                return 0x0708;
+            }
+            pub fn configureMode(_: *Imx708, _: imx708.Mode) !void {}
+            pub fn startStreaming(self: *Imx708) !void {
+                self.streaming = true;
+            }
+            pub fn stopStreaming(self: *Imx708) !void {
+                self.streaming = false;
+                self.stop_calls += 1;
+            }
+        };
+        pub const Dw9807 = struct {
+            fail_wake: bool = true,
+            pub fn wake(self: *Dw9807, _: dw9807.SacConfig) !void {
+                if (self.fail_wake) return error.I2cNack;
+            }
+            pub fn powerDown(_: *Dw9807) !void {}
+            pub fn readPosition(_: *const Dw9807) !u16 {
+                return 512;
+            }
+        };
+        pub const AfController = struct {
+            pub fn startSingleShot(_: *AfController, _: u8) !void {
+                return error.VcmBusy;
+            }
+            pub fn step(_: *AfController, _: af_controller.FrameMetric) !af_controller.State {
+                return .failed;
+            }
+        };
+    };
+
+    var cam = cam_app.CameraApp.init();
+    var sensor = FaultDrv.Imx708{};
+    var vcm = FaultDrv.Dw9807{ .fail_wake = true };
+    const Bridge = CameraHardwareBridge(FaultDrv);
+
+    // VCM wake error must stopStreaming, powerOff sensor, and safeShutdown rails.
+    try std.testing.expectError(error.I2cNack, Bridge.bringUp(&cam, &sensor, &vcm));
+    try std.testing.expectEqual(@as(u32, 1), sensor.stop_calls);
+    try std.testing.expectEqual(@as(u32, 1), sensor.power_off_calls);
+    try std.testing.expect(!sensor.streaming);
+    try std.testing.expect(!sensor.powered);
+    try std.testing.expect(!cam.sensor_ctrl.rails.isPowered());
+
+    // Bring up cleanly, then fail AF start -> sensor_ctrl must roll back to previewing (not stuck focusing).
+    vcm.fail_wake = false;
+    _ = try Bridge.bringUp(&cam, &sensor, &vcm);
+    var af = FaultDrv.AfController{};
+    try std.testing.expectError(error.VcmBusy, Bridge.startAutofocus(&cam, &af, 50, 50, 80));
+    try std.testing.expectEqual(cam_sensor.SensorState.previewing, cam.sensor_ctrl.state);
+    try std.testing.expectEqual(cam_sensor.AfState.failed, cam.sensor_ctrl.af_state);
 }

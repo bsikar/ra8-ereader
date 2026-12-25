@@ -137,7 +137,7 @@ pub fn MediaBridge(comptime AudioMod: type) type {
 
             for (entries, 0..) |*entry, i| {
                 if (added >= dap_lib.max_cue_tracks) break;
-                const tid = base_track_id + @as(u32, @intCast(i));
+                const tid = std.math.add(u32, base_track_id, @intCast(i)) catch return error.LibraryFull;
                 const end_ms = if (entry.end_ms > entry.start_ms) entry.end_ms else total_duration_ms;
                 const dur = end_ms -| entry.start_ms;
                 try lib.addTrack(.{
@@ -201,7 +201,8 @@ pub fn PersistenceBridge(comptime Os: type) type {
 
         pub fn load(app: *dap_app.DapApp, store: *const Os.StateStore) void {
             if (store.getI32(Os.StateKey.AUDIO_VOLUME_HALF_DB)) |deci_db| {
-                const atten: u32 = @intCast(std.math.clamp(@divTrunc(-deci_db, 5), 0, dap_dsp.VolumeControl.max_step));
+                const neg_deci: i64 = -@as(i64, deci_db);
+                const atten: u32 = @intCast(std.math.clamp(@divTrunc(neg_deci, 5), 0, dap_dsp.VolumeControl.max_step));
                 app.dsp_state.volume.setStep(@intCast(dap_dsp.VolumeControl.max_step - atten));
             }
             if (store.getU32(Os.StateKey.AUDIO_ROUTE)) |r| {
@@ -211,7 +212,7 @@ pub fn PersistenceBridge(comptime Os: type) type {
                 if (p < 10) app.dsp_state.applyPreset(@fromBackingInt(@intCast(p)));
             }
             if (store.getBool(Os.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.eq_enabled_local))) |en| {
-                app.dsp_state.eq_enabled = en;
+                if (app.dsp_state.eq_enabled != en) app.dsp_state.toggleEq();
             }
             if (store.getU32(Os.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.crossfeed_local))) |cf| {
                 if (cf < 4) app.dsp_state.crossfeed = @fromBackingInt(@intCast(cf));
@@ -387,4 +388,31 @@ test "dap persistence bridge round-trips volume, route, eq, crossfeed, loudness,
     try std.testing.expectEqual(dap_dsp.LoudnessNorm.replaygain_track, dap2.dsp_state.loudness);
     try std.testing.expectEqual(dap_app.RepeatMode.all, dap2.repeat);
     try std.testing.expect(dap2.shuffle);
+}
+
+test "dap persistence bridge fault injection: minInt(i32) volume, OOB enums, and eq_enabled preamp sync" {
+    var store = StubStore.StateStore{};
+    _ = try store.putI32(StubStore.StateKey.AUDIO_VOLUME_HALF_DB, std.math.minInt(i32));
+    _ = try store.putU32(StubStore.StateKey.AUDIO_ROUTE, 999);
+    _ = try store.putU32(StubStore.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.eq_preset_local), @backingInt(dap_dsp.EqPreset.bass_boost));
+    _ = try store.putBool(StubStore.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.eq_enabled_local), false);
+    _ = try store.putU32(StubStore.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.crossfeed_local), 99);
+    _ = try store.putU32(StubStore.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.loudness_local), 99);
+    _ = try store.putU32(StubStore.StateKey.appKey(StoreKeys.namespace_id, StoreKeys.repeat_local), 99);
+
+    var dap = dap_app.DapApp.init();
+    PersistenceBridge(StubStore).load(&dap, &store);
+    try std.testing.expectEqual(@as(u8, 0), dap.dsp_state.volume.step);
+    try std.testing.expectEqual(dap_out.OutputRoute.se_3_5mm, dap.out_ctrl.route);
+    try std.testing.expect(!dap.dsp_state.eq_enabled);
+    // Disabling EQ via persistence must recompute preamp headroom back to 0!
+    try std.testing.expectEqual(@as(i8, 0), dap.dsp_state.preamp_half_db);
+    try std.testing.expectEqual(dap_dsp.CrossfeedMode.off, dap.dsp_state.crossfeed);
+    try std.testing.expectEqual(dap_dsp.LoudnessNorm.off, dap.dsp_state.loudness);
+    try std.testing.expectEqual(dap_app.RepeatMode.off, dap.repeat);
+
+    // Positive maxInt(i32) volume clamps safely to max_step (199).
+    _ = try store.putI32(StubStore.StateKey.AUDIO_VOLUME_HALF_DB, std.math.maxInt(i32));
+    PersistenceBridge(StubStore).load(&dap, &store);
+    try std.testing.expectEqual(dap_dsp.VolumeControl.max_step, dap.dsp_state.volume.step);
 }
