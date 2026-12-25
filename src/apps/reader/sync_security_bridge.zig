@@ -70,9 +70,14 @@ pub fn encodeFbk1Backup(app: *const app_mod.ReaderApp, out: []u8) BackupError!Ba
         null;
     const pos_len: usize = if (pos_opt != null) 24 else 0;
 
+    const set_len_u16 = std.math.cast(u16, set_len) orelse return error.CorruptPayload;
+    const ann_len_u16 = std.math.cast(u16, ann_len) orelse return error.CorruptPayload;
+    const st_len_u16 = std.math.cast(u16, st_len) orelse return error.CorruptPayload;
+    const pos_len_u16 = std.math.cast(u16, pos_len) orelse return error.CorruptPayload;
+
     const header_len: usize = 16;
     const total_payload = header_len + set_len + ann_len + st_len + pos_len;
-    if (total_payload + 4 > out.len) return error.BufferTooSmall;
+    if (out.len < 4 or total_payload > out.len - 4) return error.BufferTooSmall;
 
     var p: usize = 0;
     @memcpy(out[p .. p + 4], &FBK1_MAGIC);
@@ -81,13 +86,13 @@ pub fn encodeFbk1Backup(app: *const app_mod.ReaderApp, out: []u8) BackupError!Ba
     p += 2;
     std.mem.writeInt(u16, out[p..][0..2], FBK1_FLAG_EXCLUDES_SECRETS, .little);
     p += 2;
-    std.mem.writeInt(u16, out[p..][0..2], @intCast(set_len), .little);
+    std.mem.writeInt(u16, out[p..][0..2], set_len_u16, .little);
     p += 2;
-    std.mem.writeInt(u16, out[p..][0..2], @intCast(ann_len), .little);
+    std.mem.writeInt(u16, out[p..][0..2], ann_len_u16, .little);
     p += 2;
-    std.mem.writeInt(u16, out[p..][0..2], @intCast(st_len), .little);
+    std.mem.writeInt(u16, out[p..][0..2], st_len_u16, .little);
     p += 2;
-    std.mem.writeInt(u16, out[p..][0..2], @intCast(pos_len), .little);
+    std.mem.writeInt(u16, out[p..][0..2], pos_len_u16, .little);
     p += 2;
 
     @memcpy(out[p .. p + set_len], set_buf[0..set_len]);
@@ -548,10 +553,39 @@ test "FBK1 backup/restore round-trip excludes LAN PIN and secrets while preservi
     try std.testing.expect(res.position_restored);
     try std.testing.expectEqual(settings_mod.FontFamily.dyslexic, restored.ctrl.settings.font_family);
     try std.testing.expectEqual(@as(u16, 45), restored.stats.daily_goal_minutes);
-    try std.testing.expectEqual(@as(u32, 44), restored.ctrl.findSavedPosition(33).?.page_index);
+    const saved_pos = restored.ctrl.findSavedPosition(33) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 44), saved_pos.page_index);
     try std.testing.expectEqual(@as(u32, 0), restored.ctrl.sync.lan_drop.pin_code);
 
     // Tampered FBK1 fails CRC-32 check cleanly.
     fbk[24] ^= 0x55;
     try std.testing.expectError(error.ChecksumMismatch, decodeFbk1Backup(fbk[0..sum.bytes_written], &restored));
+}
+
+test "FBK1 encode exact buffer boundary and decode malformed header validation" {
+    var app = app_mod.ReaderApp.create();
+    var fbk: [8192]u8 = undefined;
+    const sum = try encodeFbk1Backup(&app, &fbk);
+
+    // One byte short of total frame fails cleanly; exact size succeeds.
+    try std.testing.expectError(error.BufferTooSmall, encodeFbk1Backup(&app, fbk[0 .. sum.bytes_written - 1]));
+    var exact_buf: [8192]u8 = undefined;
+    const exact = try encodeFbk1Backup(&app, exact_buf[0..sum.bytes_written]);
+    try std.testing.expectEqual(sum.bytes_written, exact.bytes_written);
+
+    // Crafted FBK1 frame with valid CRC but invalid pos_len (12 != 0 && != 24) fails CorruptPayload.
+    var bad_pos: [32]u8 = @splat(0);
+    @memcpy(bad_pos[0..4], &FBK1_MAGIC);
+    std.mem.writeInt(u16, bad_pos[4..6], FBK1_VERSION, .little);
+    std.mem.writeInt(u16, bad_pos[6..8], FBK1_FLAG_EXCLUDES_SECRETS, .little);
+    std.mem.writeInt(u16, bad_pos[14..16], 12, .little);
+    std.mem.writeInt(u32, bad_pos[28..32], ieeeCrc32(bad_pos[0..28]), .little);
+    try std.testing.expectError(error.CorruptPayload, decodeFbk1Backup(&bad_pos, &app));
+
+    // Missing EXCLUDES_SECRETS flag rejected cleanly.
+    var no_flag: [20]u8 = @splat(0);
+    @memcpy(no_flag[0..4], &FBK1_MAGIC);
+    std.mem.writeInt(u16, no_flag[4..6], FBK1_VERSION, .little);
+    std.mem.writeInt(u32, no_flag[16..20], ieeeCrc32(no_flag[0..16]), .little);
+    try std.testing.expectError(error.SecretsFlagMissing, decodeFbk1Backup(&no_flag, &app));
 }

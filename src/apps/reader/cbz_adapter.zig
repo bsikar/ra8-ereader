@@ -182,7 +182,7 @@ pub const CbzAdapter = struct {
             const step = self.stepForPage(idx);
             if (cur_spread == spread_idx) {
                 const p0 = idx;
-                const p1: ?usize = if (step == 2 and idx + 1 < self.page_count) idx + 1 else null;
+                const p1: ?usize = if (step == 2 and self.page_count - idx > 1) idx + 1 else null;
                 var slot = SpreadSlot{
                     .primary_page = p0,
                     .secondary_page = p1,
@@ -304,7 +304,7 @@ pub const CbzAdapter = struct {
     fn stepForPage(self: *const CbzAdapter, idx: usize) usize {
         if (self.spread_mode == .single) return 1;
         if (self.cover_single and idx == 0) return 1;
-        if (idx + 1 >= self.page_count) return 1;
+        if (self.page_count - idx <= 1) return 1;
         if (self.spread_mode == .dual_auto) {
             if (self.pages[idx].isLandscape() or self.pages[idx + 1].isLandscape()) return 1;
         }
@@ -353,7 +353,7 @@ fn utf8SafeLen(slice: []const u8) usize {
     }
     if (end == 0) return 0;
     const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
+    if (expected <= slice.len - (end - 1)) return slice.len;
     return end - 1;
 }
 
@@ -376,12 +376,12 @@ test "CBZ natural sorting, RTL dual-page spread pairing, and landscape solo hand
     try std.testing.expectEqual(@as(usize, 4), cbz.spreadCount());
 
     // Spread 1 pairs pages 1 & 2; in RTL, primary page 1 is on the RIGHT, page 2 on LEFT!
-    const sp1 = cbz.spreadAt(1).?;
+    const sp1 = cbz.spreadAt(1) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(?usize, 1), sp1.right_page);
     try std.testing.expectEqual(@as(?usize, 2), sp1.left_page);
 
     // Spread 2 is landscape solo (page 3).
-    const sp2 = cbz.spreadAt(2).?;
+    const sp2 = cbz.spreadAt(2) orelse return error.TestUnexpectedResult;
     try std.testing.expect(sp2.is_landscape_solo);
     try std.testing.expectEqual(@as(usize, 3), sp2.primary_page);
     try std.testing.expectEqual(@as(?usize, null), sp2.secondary_page);
@@ -397,7 +397,7 @@ test "CBZ gutter crop rect, zoom minimap normalized math, and preload window" {
     var cbz = CbzAdapter.init(true);
     for (0..6) |i| {
         var buf: [16]u8 = undefined;
-        const nm = std.fmt.bufPrint(&buf, "p{d}.jpg", .{i}) catch unreachable;
+        const nm = try std.fmt.bufPrint(&buf, "p{d}.jpg", .{i});
         try cbz.addPage(nm, i * 1000, 500, 1000, 1400);
     }
     cbz.setGutterCropPct(10);

@@ -270,11 +270,11 @@ pub fn parseOpfMetadata(xml: []const u8) EpubError!OpfSummary {
     while (cursor < xml.len) {
         const rel = std.mem.indexOf(u8, xml[cursor..], "<item") orelse break;
         const start = cursor + rel;
-        if (start + 5 < xml.len and isTagDelimiter(xml[start + 5])) {
+        if (xml.len - start > 5 and isTagDelimiter(xml[start + 5])) {
             const end_rel = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return error.MalformedTag;
             sum.manifest_count += 1;
             cursor = start + end_rel + 1;
-        } else if (std.mem.startsWith(u8, xml[start..], "<itemref") and start + 8 < xml.len and isTagDelimiter(xml[start + 8])) {
+        } else if (std.mem.startsWith(u8, xml[start..], "<itemref") and xml.len - start > 8 and isTagDelimiter(xml[start + 8])) {
             const end_rel = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return error.MalformedTag;
             sum.spine_count += 1;
             cursor = start + end_rel + 1;
@@ -307,7 +307,7 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
     while (cursor < xml.len) {
         const rel = std.mem.indexOf(u8, xml[cursor..], "<item") orelse break;
         const start = cursor + rel;
-        if (start + 5 < xml.len and !isTagDelimiter(xml[start + 5])) {
+        if (xml.len - start > 5 and !isTagDelimiter(xml[start + 5])) {
             cursor = start + 5;
             continue;
         }
@@ -351,7 +351,7 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
     while (cursor < xml.len) {
         const rel = std.mem.indexOf(u8, xml[cursor..], "<itemref") orelse break;
         const start = cursor + rel;
-        if (start + 8 < xml.len and !isTagDelimiter(xml[start + 8])) {
+        if (xml.len - start > 8 and !isTagDelimiter(xml[start + 8])) {
             cursor = start + 8;
             continue;
         }
@@ -531,7 +531,7 @@ pub fn streamReflowXhtml(
             continue;
         }
         // Ideographic space U+3000 (E3 80 80) breaks CJK words cleanly.
-        if (b == 0xE3 and i + 2 < xhtml.len and xhtml[i + 1] == 0x80 and xhtml[i + 2] == 0x80) {
+        if (b == 0xE3 and xhtml.len - i > 2 and xhtml[i + 1] == 0x80 and xhtml[i + 2] == 0x80) {
             flushWord(&line, &word_buf, &word_len, word_start_byte, @intCast(i), max_cols, sink, &emitted);
             i += 3;
             continue;
@@ -542,7 +542,7 @@ pub fn streamReflowXhtml(
         }
 
         if (b == '&') {
-            if (std.mem.indexOfScalar(u8, xhtml[i..@min(i + 12, xhtml.len)], ';')) |semi_rel| {
+            if (std.mem.indexOfScalar(u8, xhtml[i .. i + @min(@as(usize, 12), xhtml.len - i)], ';')) |semi_rel| {
                 var dec_buf: [8]u8 = undefined;
                 const dlen = decodeEntity(xhtml[i + 1 .. i + semi_rel], &dec_buf);
                 if (dlen > 0) {
@@ -557,7 +557,7 @@ pub fn streamReflowXhtml(
         if (seq_len == 1) {
             appendWordBytes(&line, &word_buf, &word_len, &word_start_byte, xhtml[i .. i + 1], @intCast(i + 1), max_cols, sink, &emitted);
             i += 1;
-        } else if (seq_len > 1 and i + seq_len <= xhtml.len and (std.unicode.utf8Decode(xhtml[i .. i + seq_len]) catch null) != null) {
+        } else if (seq_len > 1 and seq_len <= xhtml.len - i and (std.unicode.utf8Decode(xhtml[i .. i + seq_len]) catch null) != null) {
             appendWordBytes(&line, &word_buf, &word_len, &word_start_byte, xhtml[i .. i + seq_len], @intCast(i + seq_len), max_cols, sink, &emitted);
             i += seq_len;
         } else {
@@ -665,7 +665,7 @@ fn appendWordBytes(
     sink: LineSink,
     emitted: *u32,
 ) void {
-    if (word_len.* + bytes.len > MAX_LINE_BYTES) {
+    if (bytes.len > MAX_LINE_BYTES -| word_len.*) {
         flushWord(line, word_buf, word_len, word_start_byte.*, cur_end_byte, max_cols, sink, emitted);
         word_start_byte.* = cur_end_byte -| @as(u32, @intCast(bytes.len));
     }
@@ -684,7 +684,7 @@ fn stripSoftHyphens(src: []const u8, dst: []u8) usize {
     var out_i: usize = 0;
     var i: usize = 0;
     while (i < src.len and out_i < dst.len) {
-        if (src[i] == 0xC2 and i + 1 < src.len and src[i + 1] == 0xAD) {
+        if (src[i] == 0xC2 and src.len - i > 1 and src[i + 1] == 0xAD) {
             i += 2;
             continue;
         }
@@ -700,7 +700,7 @@ fn findHyphenBreak(word: []const u8, avail: usize) ?HyphenBreak {
     var vis: usize = 0;
     var i: usize = 0;
     while (i < word.len) {
-        if (word[i] == 0xC2 and i + 1 < word.len and word[i + 1] == 0xAD) {
+        if (word[i] == 0xC2 and word.len - i > 1 and word[i + 1] == 0xAD) {
             if (vis > 0 and vis + 1 <= avail) {
                 best = .{ .prefix_end = i, .next_start = i + 2, .append_hyphen = true };
             }
@@ -708,7 +708,7 @@ fn findHyphenBreak(word: []const u8, avail: usize) ?HyphenBreak {
             continue;
         }
         vis += 1;
-        if (word[i] == '-' and vis > 1 and i + 1 < word.len and vis <= avail) {
+        if (word[i] == '-' and vis > 1 and word.len - i > 1 and vis <= avail) {
             best = .{ .prefix_end = i + 1, .next_start = i + 1, .append_hyphen = false };
         }
         i += 1;
@@ -905,7 +905,7 @@ fn copyDecoded(dst: []u8, src: []const u8) u8 {
     var i: usize = 0;
     while (i < src.len and out_i < dst.len) {
         if (src[i] == '&') {
-            if (std.mem.indexOfScalar(u8, src[i..@min(i + 12, src.len)], ';')) |semi| {
+            if (std.mem.indexOfScalar(u8, src[i .. i + @min(@as(usize, 12), src.len - i)], ';')) |semi| {
                 const wrote = decodeEntity(src[i + 1 .. i + semi], dst[out_i..]);
                 if (wrote > 0) {
                     out_i += wrote;
@@ -940,7 +940,7 @@ fn utf8SafeLen(slice: []const u8) usize {
     if (end == 0) return 0;
     const lead = slice[end - 1];
     const expected: usize = std.unicode.utf8ByteSequenceLength(lead) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
+    if (expected <= slice.len - (end - 1)) return slice.len;
     return end - 1;
 }
 
@@ -1056,4 +1056,29 @@ test "EPUB parser rejects malformed and truncated adversarial XML safely" {
     try std.testing.expectEqual(@as(usize, 0), decodeEntity("#x99999999", &out));
     try std.testing.expectEqual(@as(usize, 1), decodeEntity("#65", &out));
     try std.testing.expectEqual(@as(u8, 'A'), out[0]);
+}
+
+test "epub_adapter subtraction-safe EOF bounds for OPF tags, UTF-8, soft hyphens, and CJK spaces" {
+    // Truncated <item and <itemref right at EOF must not read past xml.len.
+    try std.testing.expectError(error.InvalidOpf, parseOpfMetadata("<package><item"));
+    try std.testing.expectError(error.InvalidOpf, parseOpfMetadata("<package><itemref"));
+    try std.testing.expectError(error.MalformedTag, parseOpf("<package><manifest><item"));
+    try std.testing.expectError(error.MalformedTag, parseOpf("<package><spine><itemref"));
+
+    // Truncated ideographic space (E3 80) and truncated 3-byte UTF-8 at EOF reflow safely.
+    const trunc_xhtml = "<p>hello\xE3\x80</p><p>tail\xE2\x82";
+    const idx = indexChapterPages(trunc_xhtml, 0, .{});
+    try std.testing.expect(idx.page_count >= 1);
+
+    // Trailing 0xC2 byte (half soft-hyphen) and trailing '-' do not read past slice end.
+    var clean_buf: [16]u8 = undefined;
+    const stripped = stripSoftHyphens("ab\xC2\xADcd\xC2", &clean_buf);
+    try std.testing.expectEqualStrings("abcd\xC2", clean_buf[0..stripped]);
+    try std.testing.expect(findHyphenBreak("word-", 4) == null);
+    try std.testing.expect(findHyphenBreak("ab\xC2", 4) == null);
+    try std.testing.expect(findHyphenBreak("ab\xC2\xADcd", 3) != null);
+
+    // utf8SafeLen handles truncated multi-byte sequences cleanly.
+    try std.testing.expectEqual(@as(usize, 2), utf8SafeLen("hi\xE2\x82"));
+    try std.testing.expectEqual(@as(usize, 5), utf8SafeLen("hi\xE2\x82\xAC"));
 }
