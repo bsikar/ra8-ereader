@@ -7,18 +7,23 @@ for `bsikar/ra8-emulator` built against `ra8.board.CustomPart` and
 ## Architecture
 
 - `emu/board.zig`: Custom `ereader` board (`base_mcu = "ra8p1"`), wiring the
-  Rev 1.1 GPIO pinmap, 12 MCU-visible I2C virtual ICs on RIIC, `FSC-BT1058` on
+  Rev 1.1 GPIO pinmap, 15 MCU-visible I2C virtual ICs on RIIC, `FSC-BT1058` on
   `SCI5`, `1072x1448` 16-gray Carta 1300 EPD panel, dual `TPS61165` frontlight,
-  `TT21100` multi-touch, `PCA9306` camera isolator, `ESP32-C6` Wi-Fi bridge,
-  `LTC2954` pushbutton controller, virtual microSD, structured telemetry,
-  safety-fault reporting, and live `control` knobs.
+  `TT21100` multi-touch, `OPT4001` ALS, `LIS2DTW12` accelerometer, `DRV5032`
+  Hall cover (`COVER_INT_N`), `XU316` UAC2 bridge, `PCA9306` camera isolator,
+  `ESP32-C6` Wi-Fi bridge, `LTC2954` pushbutton controller, virtual microSD,
+  structured telemetry, safety-fault reporting, and live `control` knobs.
 - `emu/epd_panel.zig`: Packed 4-bit grayscale `1072x1448` (`ED060KHE`) virtual
   EPD framebuffer, waveform refresh counters, dirty-rect tracking, HV readiness
   enforcement, and frontlight brightness/CCT state.
 - `emu/ics/`: Standalone virtual IC models (`tps651851`, `tps61165`, `pca9306`,
   `es9039q2m`, `tlv320adc5120`, `bq25798`, `max17261`, `tps25751s`, `tmp1075`,
   `fsc_bt1058`, `amp_relay`, `camera` [`OV5640` + Rev 1.1 `IMX708`/`DW9807`/
-  `TPS61052`], `tt21100`, `esp32_c6`, `ltc2954`, `sdcard`).
+  `TPS61052`], `tt21100`, `opt4001`, `lis2dtw12`, `xu316`, `esp32_c6`,
+  `ltc2954`, `sdcard`).
+- `emu/driver_parity_test.zig` & `emu/fw_cross_driver_test.zig`: Live `ra8p1`
+  RIIC/GPIO parity suites proving `OPT4001`, `LIS2DTW12`, `DRV5032` Hall cover,
+  and `XU316` work byte-identically with `fw_drv_sensors` and `fw_drv_audio`.
 - `emu/scenarios.zig`: End-to-end Rev 1.1 safety-invariant & recovery test
   suite running through `ra8.session.openWithRegistry`.
 - `emu/e2e_boot_test.zig`: Live dual-core boot test loading real compiled
@@ -40,8 +45,8 @@ for `bsikar/ra8-emulator` built against `ra8.board.CustomPart` and
 
 ```sh
 zig build freestanding -Dfw-root=/path/to/ra8-firmware
-zig build test-emu -Dwith-emu=true --fork ra8_emulator=/path/to/ra8-emulator
-zig build mcp -Dwith-emu=true --fork ra8_emulator=/path/to/ra8-emulator -- --probe
+zig build test-emu -Dwith-emu=true --fork /path/to/ra8-emulator
+zig build mcp -Dwith-emu=true --fork /path/to/ra8-emulator -- --probe
 ```
 
 ## Live Control Knobs (`Mounted.control`)
@@ -61,4 +66,10 @@ zig build mcp -Dwith-emu=true --fork ra8_emulator=/path/to/ra8-emulator -- --pro
 | `power.cycle` | *(empty)* | `""` |
 | `sd.present` | `0` or `1` | `0` |
 | `wifi.fault` | `timeout\|drop\|clear` | `drop` |
+| `als.lux` | ambient illuminance (`u32` lux) | `140` |
+| `accel.orientation` | `portrait\|landscape_cw\|portrait_inv\|landscape_ccw\|flat` | `landscape_cw` |
+| `accel.drop` | `freefall\|impact\|clear` | `freefall` |
+| `cover.set` | `open\|closed\|0\|1` | `closed` |
+| `xu316.stream` | `<format>,<rate>` | `dsd_native,dsd512` |
+| `xu316.volume` | `<half_db>,<muted 0\|1>` | `24,0` |
 | `faults.clear` | *(empty)* | `""` |

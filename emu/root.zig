@@ -2,6 +2,7 @@
 const std = @import("std");
 
 pub const board = @import("board.zig");
+pub const driver_parity_test = @import("driver_parity_test.zig");
 pub const e2e_boot_test = @import("e2e_boot_test.zig");
 pub const epd_panel = @import("epd_panel.zig");
 pub const ics = @import("ics/root.zig");

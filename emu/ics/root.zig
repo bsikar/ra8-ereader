@@ -18,6 +18,9 @@ pub const ltc2954 = @import("ltc2954.zig");
 pub const sdcard = @import("sdcard.zig");
 pub const tps61165 = @import("tps61165.zig");
 pub const pca9306 = @import("pca9306.zig");
+pub const opt4001 = @import("opt4001.zig");
+pub const lis2dtw12 = @import("lis2dtw12.zig");
+pub const xu316 = @import("xu316.zig");
 
 test {
     std.testing.refAllDecls(@This());

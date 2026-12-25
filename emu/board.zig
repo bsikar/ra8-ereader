@@ -8,11 +8,13 @@
 //! - Virtual IC suite: `TPS651851` (`0x68`), `ES9039Q2M` (`0x48`),
 //!   `TLV320ADC5120` (`0x4E`), `BQ25798` (`0x6B` behind `TPS25751S` `0x20`
 //!   `I2Cr`/`I2Cw` proxy), `MAX17261` (`0x36`), `TPS25751S` (`0x20`/`0x21`),
-//!   `TMP1075` (`0x49`), `FSC-BT1058` (`SCI5`), Omron `K404`/`K405` +
-//!   Portable/Desktop amp relay safety monitor, `PCA9306` (`U328`) camera I2C
-//!   isolator, `OV5640` (`0x3C`) + Rev 1.1 `IMX708` (`0x1A`) / `DW9807`
-//!   (`0x0C`) / `TPS61052` (`0x33`), `ESP32-C6` Wi-Fi bridge, `LTC2954`
-//!   pushbutton controller, and virtual microSD (`VirtualSdCard`).
+//!   `TMP1075` (`0x49`), `OPT4001` (`0x44`), `LIS2DTW12` (`0x18`), `XU316`
+//!   (`0x42`), `DRV5032` Hall cover (`COVER_INT_N` `P412`), `FSC-BT1058`
+//!   (`SCI5`), Omron `K404`/`K405` + Portable/Desktop amp relay safety monitor,
+//!   `PCA9306` (`U328`) camera I2C isolator, `OV5640` (`0x3C`) + Rev 1.1
+//!   `IMX708` (`0x1A`) / `DW9807` (`0x0C`) / `TPS61052` (`0x33`), `ESP32-C6`
+//!   Wi-Fi bridge, `LTC2954` pushbutton controller, and virtual microSD
+//!   (`VirtualSdCard`).
 const std = @import("std");
 const ra8 = @import("ra8");
 
@@ -59,7 +61,13 @@ pub const pins = struct {
     pub const audio_adc_int_n: Pin = .{ .port = 9, .pin = 8 }; // P908
     pub const hp_jack_det_35_n: Pin = .{ .port = 0, .pin = 9 }; // P009
     pub const hp_jack_det_44_n: Pin = .{ .port = 0, .pin = 10 }; // P010
+    pub const xu_core_en: Pin = .{ .port = 11, .pin = 0 }; // PB00
+    pub const xu_reset_n: Pin = .{ .port = 7, .pin = 10 }; // P710
     pub const xu_clk_sel: Pin = .{ .port = 7, .pin = 11 }; // P711
+    pub const xu_int_n: Pin = .{ .port = 0, .pin = 12 }; // P012
+    pub const usb_hub_reset_n: Pin = .{ .port = 13, .pin = 7 }; // PD07
+    pub const cover_int_n: Pin = .{ .port = 4, .pin = 12 }; // P412 (IRQ20-DS)
+    pub const als_int_n: Pin = .{ .port = 0, .pin = 11 }; // P011 (IRQ16)
 
     pub const bt_pwr_en: Pin = .{ .port = 11, .pin = 7 }; // PB07
     pub const bt_reset_n: Pin = .{ .port = 11, .pin = 4 }; // PB04
@@ -99,6 +107,10 @@ pub const EreaderState = struct {
     pd_a: ics.tps25751s.Tps25751s = .{ .i2c_addr = ics.tps25751s.port_a_address },
     pd_b: ics.tps25751s.Tps25751s = .{ .i2c_addr = ics.tps25751s.port_b_address },
     therm: ics.tmp1075.Tmp1075 = .{},
+    als: ics.opt4001.Opt4001 = .{},
+    accel: ics.lis2dtw12.Lis2dtw12 = .{},
+    xu316: ics.xu316.Xu316 = .{},
+    cover_closed: bool = false,
     bt: ics.fsc_bt1058.FscBt1058 = .{},
     amp: ics.amp_relay.AmpRelayMonitor = .{},
     cam_iso: ics.pca9306.Pca9306 = .{ .name = "U328_CAM" },
@@ -115,7 +127,7 @@ pub const EreaderState = struct {
     now_ns: u64 = 0,
     gpio_ref: ?*gpio.Gpio = null,
 
-    // Stable RIIC stream bridges for every MCU-visible I2C target (12 <= 16 max).
+    // Stable RIIC stream bridges for every MCU-visible I2C target (15 <= 16 max).
     br_pmic: Bridge(ics.tps651851.Tps651851) = .{},
     br_dac: Bridge(ics.es9039q2m.Es9039q2m) = .{},
     br_adc: Bridge(ics.tlv320adc5120.Tlv320adc5120) = .{},
@@ -123,6 +135,9 @@ pub const EreaderState = struct {
     br_pd_a: Bridge(ics.tps25751s.Tps25751s) = .{},
     br_pd_b: Bridge(ics.tps25751s.Tps25751s) = .{},
     br_therm: Bridge(ics.tmp1075.Tmp1075) = .{},
+    br_als: Bridge(ics.opt4001.Opt4001) = .{},
+    br_accel: Bridge(ics.lis2dtw12.Lis2dtw12) = .{},
+    br_xu316: Bridge(ics.xu316.Xu316) = .{},
     br_touch: Bridge(ics.tt21100.Tt21100) = .{},
     br_ov5640: Bridge(ics.camera.Ov5640) = .{},
     br_imx708: Bridge(ics.camera.Imx708) = .{},
@@ -170,10 +185,18 @@ pub const EreaderState = struct {
         g.setInput(pins.power_button_n.port, pins.power_button_n.pin, self.pwr_ctl.int_n_pin);
         g.setInput(pins.sd_cd_n.port, pins.sd_cd_n.pin, self.sd.cdNPin());
         g.setInput(pins.sd_ready.port, pins.sd_ready.pin, self.sd.readyPin());
+        g.setInput(pins.cover_int_n.port, pins.cover_int_n.pin, !self.cover_closed);
+        g.setInput(pins.als_int_n.port, pins.als_int_n.pin, self.als.intNPin());
+        g.setInput(pins.xu_int_n.port, pins.xu_int_n.pin, self.xu316.intNPin());
     }
 
     fn readPin(g: *const gpio.Gpio, p: Pin) bool {
         return g.pinLevel(p.port, p.pin);
+    }
+
+    fn isPinOutput(g: *const gpio.Gpio, p: Pin) bool {
+        const bit: u32 = @as(u32, 1) << p.pin;
+        return (g.readReg(gpio.regAddress(p.port, gpio.pcntr1), 4) & bit) != 0;
     }
 
     fn syncFromGpio(self: *EreaderState, g: *gpio.Gpio) void {
@@ -200,6 +223,14 @@ pub const EreaderState = struct {
         self.dac.setPowerRails(dig_en, aux_en);
         self.dac.setMclkFamily(if (readPin(g, pins.xu_clk_sel)) .family_48k else .family_44k1);
         self.adc.setPower(dig_en);
+        if (isPinOutput(g, pins.xu_core_en)) {
+            self.xu316.setPowerPins(
+                readPin(g, pins.xu_core_en),
+                readPin(g, pins.xu_reset_n),
+                readPin(g, pins.xu_clk_sel),
+                readPin(g, pins.usb_hub_reset_n),
+            );
+        }
 
         self.bt.setControlPins(
             readPin(g, pins.bt_pwr_en),
@@ -262,6 +293,9 @@ pub const EreaderState = struct {
         try host.attachI2c(.riic, makeRiicDevice(ics.tps25751s.Tps25751s, ics.tps25751s.port_a_address, &self.br_pd_a, &self.pd_a));
         try host.attachI2c(.riic, makeRiicDevice(ics.tps25751s.Tps25751s, ics.tps25751s.port_b_address, &self.br_pd_b, &self.pd_b));
         try host.attachI2c(.riic, makeRiicDevice(ics.tmp1075.Tmp1075, ics.tmp1075.address, &self.br_therm, &self.therm));
+        try host.attachI2c(.riic, makeRiicDevice(ics.opt4001.Opt4001, ics.opt4001.address, &self.br_als, &self.als));
+        try host.attachI2c(.riic, makeRiicDevice(ics.lis2dtw12.Lis2dtw12, ics.lis2dtw12.address, &self.br_accel, &self.accel));
+        try host.attachI2c(.riic, makeRiicDevice(ics.xu316.Xu316, ics.xu316.address, &self.br_xu316, &self.xu316));
         try host.attachI2c(.riic, makeRiicDevice(ics.tt21100.Tt21100, ics.tt21100.address, &self.br_touch, &self.touch));
         try host.attachI2c(.riic, makeRiicDevice(ics.camera.Ov5640, ics.camera.ov5640_address, &self.br_ov5640, &self.ov5640));
         try host.attachI2c(.riic, makeRiicDevice(ics.camera.Imx708, ics.camera.imx708_address, &self.br_imx708, &self.imx708));
@@ -362,6 +396,9 @@ pub const EreaderState = struct {
         const wifi_t = self.wifi.telemetry();
         const pwr_t = self.pwr_ctl.telemetry();
         const sd_t = self.sd.telemetry();
+        const als_t = self.als.telemetry();
+        const acc_t = self.accel.telemetry();
+        const xu_t = self.xu316.telemetry();
         const amp_mode = self.amp.effectiveAmpMode();
 
         sink.emit(.{ .subsystem = "epd", .key = "refreshes", .value = .{ .uint = self.epd.refresh_count } });
@@ -416,6 +453,15 @@ pub const EreaderState = struct {
         sink.emit(.{ .subsystem = "sdcard", .key = "present", .value = .{ .boolean = sd_t.card_present } });
         sink.emit(.{ .subsystem = "sdcard", .key = "ready", .value = .{ .boolean = sd_t.sd_ready } });
         sink.emit(.{ .subsystem = "sdcard", .key = "fixtures", .value = .{ .uint = sd_t.fixture_count } });
+
+        sink.emit(.{ .subsystem = "als", .key = "lux", .value = .{ .uint = als_t.lux }, .unit = "lux" });
+        sink.emit(.{ .subsystem = "accel", .key = "orientation", .value = .{ .text = acc_t.orientation.label() } });
+        sink.emit(.{ .subsystem = "accel", .key = "z_mg", .value = .{ .int = acc_t.z_mg }, .unit = "mg" });
+        sink.emit(.{ .subsystem = "cover", .key = "closed", .value = .{ .boolean = self.cover_closed } });
+        sink.emit(.{ .subsystem = "xu316", .key = "ready", .value = .{ .boolean = xu_t.ready } });
+        sink.emit(.{ .subsystem = "xu316", .key = "sample_rate_hz", .value = .{ .uint = xu_t.sample_rate_hz }, .unit = "Hz" });
+        sink.emit(.{ .subsystem = "xu316", .key = "host_muted", .value = .{ .boolean = xu_t.host_muted } });
+        sink.emit(.{ .subsystem = "xu316", .key = "host_vol_half_db", .value = .{ .uint = xu_t.host_vol_half_db }, .unit = "0.5dB" });
     }
 
     fn collectFaults(instance: *anyopaque, sink: *cp.FaultSink) void {
@@ -529,6 +575,15 @@ pub const EreaderState = struct {
                 .timestamp_ns = self.now_ns,
             });
         }
+        if ((self.xu316.status & ics.xu316.reg.status_fault_bit) != 0) {
+            sink.report(.{
+                .code = "XU316_BRIDGE_FAULT",
+                .subsystem = "xu316",
+                .severity = .warning,
+                .message = "XU316 UAC2 bridge fault flag asserted",
+                .timestamp_ns = self.now_ns,
+            });
+        }
     }
 
     fn control(instance: *anyopaque, cmd: []const u8, arg: []const u8, out_buf: []u8) anyerror![]const u8 {
@@ -637,6 +692,64 @@ pub const EreaderState = struct {
             } else return error.InvalidArg;
             return std.fmt.bufPrint(out_buf, "wifi={s}", .{self.wifi.state.label()});
         }
+        if (std.mem.eql(u8, cmd, "als.lux")) {
+            const lux = try std.fmt.parseInt(u32, arg, 10);
+            self.als.setLux(lux);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "lux={d}", .{self.als.milli_lux / 1000});
+        }
+        if (std.mem.eql(u8, cmd, "accel.orientation")) {
+            const preset = std.meta.stringToEnum(ics.lis2dtw12.OrientationPreset, arg) orelse return error.InvalidArg;
+            self.accel.setOrientation(preset);
+            return std.fmt.bufPrint(out_buf, "{s}:x={d},y={d},z={d}", .{
+                preset.label(),
+                self.accel.x_mg,
+                self.accel.y_mg,
+                self.accel.z_mg,
+            });
+        }
+        if (std.mem.eql(u8, cmd, "accel.drop")) {
+            const phase: ics.lis2dtw12.DropPhase = if (std.mem.eql(u8, arg, "freefall"))
+                .freefall
+            else if (std.mem.eql(u8, arg, "impact"))
+                .impact
+            else if (std.mem.eql(u8, arg, "clear") or std.mem.eql(u8, arg, "none"))
+                .none
+            else
+                return error.InvalidArg;
+            self.accel.injectDrop(phase);
+            return std.fmt.bufPrint(out_buf, "drop={s}", .{phase.label()});
+        }
+        if (std.mem.eql(u8, cmd, "cover.set")) {
+            const closed = if (std.mem.eql(u8, arg, "closed") or std.mem.eql(u8, arg, "1") or std.mem.eql(u8, arg, "true"))
+                true
+            else if (std.mem.eql(u8, arg, "open") or std.mem.eql(u8, arg, "0") or std.mem.eql(u8, arg, "false"))
+                false
+            else
+                return error.InvalidArg;
+            self.cover_closed = closed;
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "cover={s}", .{if (closed) "closed" else "open"});
+        }
+        if (std.mem.eql(u8, cmd, "xu316.stream")) {
+            var it = std.mem.splitScalar(u8, arg, ',');
+            const fmt_s = it.next() orelse return error.InvalidArg;
+            const rate_s = it.next() orelse return error.InvalidArg;
+            const fmt = std.meta.stringToEnum(ics.xu316.Uac2Format, fmt_s) orelse return error.InvalidArg;
+            const rate = std.meta.stringToEnum(ics.xu316.Uac2Rate, rate_s) orelse return error.InvalidArg;
+            self.xu316.setHostStream(fmt, rate);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "{s}:{d}Hz", .{ fmt.label(), rate.hz() });
+        }
+        if (std.mem.eql(u8, cmd, "xu316.volume")) {
+            var it = std.mem.splitScalar(u8, arg, ',');
+            const vol = try std.fmt.parseInt(u8, it.next() orelse return error.InvalidArg, 10);
+            const muted_s = it.next() orelse "0";
+            const muted = std.mem.eql(u8, muted_s, "1") or std.mem.eql(u8, muted_s, "true");
+            self.xu316.setHostVolume(vol, muted);
+            if (self.gpio_ref) |g| self.syncInputsToGpio(g);
+            return std.fmt.bufPrint(out_buf, "vol={d},muted={}", .{ vol, muted });
+        }
         if (std.mem.eql(u8, cmd, "faults.clear")) {
             self.amp.clearFaults();
             self.epd.hv_not_ready_faults = 0;
@@ -646,6 +759,9 @@ pub const EreaderState = struct {
             self.cam_iso.clearFaults();
             self.sd.clearFaults();
             self.wifi.clearFault();
+            self.als.injectCrcFault(false);
+            self.accel.clearDrop();
+            self.xu316.clearFault();
             return std.fmt.bufPrint(out_buf, "cleared", .{});
         }
         return error.UnknownCommand;

@@ -21,6 +21,7 @@ pub const reg = struct {
     pub const dac_mute: u8 = 0x56;
     pub const filter_shape: u8 = 0x58;
     pub const automute_enable: u8 = 0x5A;
+    pub const status_read: u8 = 0xE0;
     pub const chip_id: u8 = 0xE1;
 };
 
@@ -181,6 +182,14 @@ pub const Es9039q2m = struct {
         }
     }
 
+    fn statusByte(self: *const Es9039q2m) u8 {
+        if (self.isIsolated() or (self.reg_sys_config & 0x02) == 0) return 0x00;
+        var st: u8 = 0x01; // status_locked_bit
+        if ((self.reg_sys_mode & 0x02) != 0) st |= 0x08; // status_dsd_bit
+        if ((self.reg_sys_mode & 0x04) != 0) st |= 0x10; // status_dop_bit
+        return st;
+    }
+
     fn readReg(self: *const Es9039q2m, addr: u8) u8 {
         return switch (addr) {
             reg.sys_config => self.reg_sys_config,
@@ -194,6 +203,7 @@ pub const Es9039q2m = struct {
             reg.dac_mute => self.reg_mute,
             reg.filter_shape => self.reg_filter_shape,
             reg.automute_enable => self.reg_automute,
+            reg.status_read => self.statusByte(),
             reg.chip_id => default_chip_id,
             else => 0x00,
         };
