@@ -40,6 +40,16 @@ from `bsikar/ra8-hardware`:
 - `tbds.zig` -- Explicit registry of `open_for_sample_receipt` hardware gates,
   silicon bringup TBDs, and locked Rev 1.1 deltas (such as RPi Cam 3 `IMX708`
   `0x1A` + `DW9807` `0x0C` superseding `OV5640` `0x3C`).
+- `linker_contract.zig` -- Exact dual-core MRAM, ITCM, DTCM, SRAM, 64 MiB
+  SDRAM, and 64 MiB Octal SPI NOR partition table (bootloader, A/B signed app
+  slots, M33 audio DSP slot, shared IPC mailbox, triple 1072x1448 EPD
+  framebuffers, audio DMA rings, persistent `state_store` sectors, `.fwapp`
+  sandbox arenas) with `comptime` non-overlap, alignment, and capacity proofs.
+- `ipc_layout.zig` -- Cortex-M85 <-> Cortex-M33 64 KiB shared-SRAM mailbox,
+  cacheline-separated `fw_rpc` SPSC rings, SeqLock audio snapshot slot, and
+  Armv8-M PMSAv8 32-byte non-cacheable MPU region descriptors.
+- `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
+  with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero
   duplicate balls/ports/signals/IRQs, zero overlap with dedicated PHY/power
   balls, valid non-reserved 7-bit I2C addresses unique per bus, and memory-map
