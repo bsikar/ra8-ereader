@@ -34,8 +34,37 @@ pub fn buildRegistry() !ra8.board.BoardRegistry {
     return registry;
 }
 
+fn flagTakesValue(arg: []const u8) bool {
+    const value_flags = [_][]const u8{
+        "--bind",
+        "--port",
+        "--public-url",
+        "--allow-host",
+        "--token",
+        "--sse-keepalive-ms",
+        "--elf",
+        "--board",
+        "--part",
+        "--config",
+        "--log-level",
+        "--origin",
+    };
+    for (value_flags) |flag| {
+        if (std.mem.eql(u8, arg, flag)) return true;
+    }
+    return false;
+}
+
 pub fn detectTransportMode(argv: []const []const u8) TransportMode {
-    for (argv[1..]) |arg| {
+    if (argv.len <= 1) return .stdio;
+    var i: usize = 1;
+    while (i < argv.len) : (i += 1) {
+        const arg = argv[i];
+        if (std.mem.eql(u8, arg, "--")) break;
+        if (flagTakesValue(arg)) {
+            i += 1;
+            continue;
+        }
         if (std.mem.eql(u8, arg, "--mcp-http") or
             std.mem.eql(u8, arg, "--http") or
             std.mem.eql(u8, arg, "serve"))
@@ -115,30 +144,53 @@ pub fn dispatchWithRegistry(
     }
 }
 
+pub fn formatProbeJson(
+    allocator: std.mem.Allocator,
+    registry: *const ra8.board.BoardRegistry,
+    mode_label: []const u8,
+) ![]u8 {
+    const part = registry.find(board_part_name) orelse return error.UnknownPart;
+    const ProbePanel = struct {
+        width: u32,
+        height: u32,
+        gray_levels: u32,
+    };
+    const ProbePayload = struct {
+        mode: []const u8,
+        registered: usize,
+        part: []const u8,
+        base_mcu: []const u8,
+        panel: ?ProbePanel,
+    };
+    const payload: ProbePayload = .{
+        .mode = mode_label,
+        .registered = registry.count(),
+        .part = part.name,
+        .base_mcu = part.base_mcu,
+        .panel = if (part.panel_dims) |pd| .{
+            .width = pd.width,
+            .height = pd.height,
+            .gray_levels = pd.gray_levels,
+        } else null,
+    };
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    try std.json.Stringify.value(payload, .{}, &out.writer);
+    try out.writer.writeByte('\n');
+    return out.toOwnedSlice();
+}
+
 fn runRegistryProbe(
     allocator: std.mem.Allocator,
     io: std.Io,
     registry: *const ra8.board.BoardRegistry,
     mode_label: []const u8,
 ) !void {
-    const part = registry.find(board_part_name) orelse return error.UnknownPart;
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
-    try out.writer.print(
-        "{{\"mode\":\"{s}\",\"registered\":{d},\"part\":\"{s}\",\"base_mcu\":\"{s}\",\"panel\":{{\"width\":{d},\"height\":{d},\"gray_levels\":{d}}}}}\n",
-        .{
-            mode_label,
-            registry.count(),
-            part.name,
-            part.base_mcu,
-            part.panel_dims.?.width,
-            part.panel_dims.?.height,
-            part.panel_dims.?.gray_levels,
-        },
-    );
+    const line = try formatProbeJson(allocator, registry, mode_label);
+    defer allocator.free(line);
     var stdout_buf: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(io, &stdout_buf);
-    try stdout_writer.interface.writeAll(out.written());
+    try stdout_writer.interface.writeAll(line);
     try stdout_writer.interface.flush();
 }
 
@@ -164,4 +216,104 @@ test "mcp_main builds BoardRegistry with ereader and detects stdio vs mcp-http m
 
 test {
     std.testing.refAllDecls(@This());
+}
+
+test "detectTransportMode handles empty argv, value-taking flags, and -- separator safely" {
+    try std.testing.expectEqual(TransportMode.stdio, detectTransportMode(&.{}));
+    try std.testing.expectEqual(TransportMode.stdio, detectTransportMode(&.{"ra8-ereader-mcp"}));
+    try std.testing.expectEqual(TransportMode.mcp_http, detectTransportMode(&.{ "ra8-ereader-mcp", "--http" }));
+    try std.testing.expectEqual(TransportMode.probe, detectTransportMode(&.{ "ra8-ereader-mcp", "--info" }));
+
+    // Values passed to value-taking flags must not hijack transport mode detection.
+    try std.testing.expectEqual(
+        TransportMode.stdio,
+        detectTransportMode(&.{ "ra8-ereader-mcp", "--token", "serve", "--elf", "--probe" }),
+    );
+    try std.testing.expectEqual(
+        TransportMode.mcp_http,
+        detectTransportMode(&.{ "ra8-ereader-mcp", "--token", "--probe", "--mcp-http" }),
+    );
+    // Arguments after POSIX `--` end-of-options separator are positional, not mode flags.
+    try std.testing.expectEqual(
+        TransportMode.stdio,
+        detectTransportMode(&.{ "ra8-ereader-mcp", "--", "--mcp-http", "--probe" }),
+    );
+    // Trailing value flag with missing argument does not overrun argv.
+    try std.testing.expectEqual(
+        TransportMode.stdio,
+        detectTransportMode(&.{ "ra8-ereader-mcp", "--token" }),
+    );
+}
+
+test "formatProbeJson emits valid escaped RFC 8259 JSON and handles empty registry or null panel" {
+    const gpa = std.testing.allocator;
+
+    // Missing ereader registration fails closed with error.UnknownPart.
+    const empty_reg = ra8.board.BoardRegistry.init();
+    try std.testing.expectError(error.UnknownPart, formatProbeJson(gpa, &empty_reg, "probe"));
+
+    // Valid ereader registration serializes and round-trips cleanly via std.json.
+    const reg = try buildRegistry();
+    const json_line = try formatProbeJson(gpa, &reg, "probe\"quoted\\");
+    defer gpa.free(json_line);
+    try std.testing.expect(json_line.len > 0 and json_line[json_line.len - 1] == '\n');
+
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, json_line, .{});
+    defer parsed.deinit();
+    const root = parsed.value.object;
+    try std.testing.expectEqualStrings("probe\"quoted\\", root.get("mode").?.string);
+    try std.testing.expectEqual(@as(i64, 1), root.get("registered").?.integer);
+    try std.testing.expectEqualStrings("ereader", root.get("part").?.string);
+    try std.testing.expectEqualStrings("ra8p1", root.get("base_mcu").?.string);
+    const panel = root.get("panel").?.object;
+    try std.testing.expectEqual(@as(i64, 1072), panel.get("width").?.integer);
+    try std.testing.expectEqual(@as(i64, 1448), panel.get("height").?.integer);
+    try std.testing.expectEqual(@as(i64, 16), panel.get("gray_levels").?.integer);
+
+    // Null panel_dims emits `"panel":null` cleanly without panicking.
+    var headless_reg = ra8.board.BoardRegistry.init();
+    var headless_part = reg.find(board_part_name).?.*;
+    headless_part.panel_dims = null;
+    try headless_reg.register(&headless_part);
+    const headless_json = try formatProbeJson(gpa, &headless_reg, "probe");
+    defer gpa.free(headless_json);
+    var parsed_headless = try std.json.parseFromSlice(std.json.Value, gpa, headless_json, .{});
+    defer parsed_headless.deinit();
+    try std.testing.expect(parsed_headless.value.object.get("panel").? == .null);
+}
+
+test "invokeRegistryRunner bridges both 4-arg void and 5-arg u8 runners and propagates errors" {
+    const reg = try buildRegistry();
+    const empty_env: std.process.Environ.Map = .init(std.testing.allocator);
+
+    const Runners = struct {
+        fn run4(_: std.mem.Allocator, _: std.Io, _: []const []const u8, r: *const ra8.board.BoardRegistry) !void {
+            if (!r.contains("ereader")) return error.UnexpectedMissing;
+        }
+        fn run5Code(
+            _: std.mem.Allocator,
+            _: std.Io,
+            _: *const std.process.Environ.Map,
+            _: []const []const u8,
+            _: *const ra8.board.BoardRegistry,
+        ) !u8 {
+            return 42;
+        }
+        fn run4Fail(_: std.mem.Allocator, _: std.Io, _: []const []const u8, _: *const ra8.board.BoardRegistry) !void {
+            return error.RunnerBoom;
+        }
+    };
+
+    try std.testing.expectEqual(
+        @as(u8, 0),
+        try invokeRegistryRunner(Runners.run4, std.testing.allocator, std.testing.io, &empty_env, &.{"bin"}, &reg),
+    );
+    try std.testing.expectEqual(
+        @as(u8, 42),
+        try invokeRegistryRunner(Runners.run5Code, std.testing.allocator, std.testing.io, &empty_env, &.{"bin"}, &reg),
+    );
+    try std.testing.expectError(
+        error.RunnerBoom,
+        invokeRegistryRunner(Runners.run4Fail, std.testing.allocator, std.testing.io, &empty_env, &.{"bin"}, &reg),
+    );
 }

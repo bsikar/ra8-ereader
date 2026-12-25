@@ -16,6 +16,7 @@ const mcp_main = @import("mcp_main.zig");
 
 const default_mcp_http_bin = "/tmp/agy-prod/ra8-mcp-http-bin/bin/ra8_emulator";
 const test_token = "ra8-ereader-e2e-token-0123456789abcdef";
+const max_http_response_bytes: usize = 1024 * 1024;
 
 const HttpResponse = struct {
     status: u16,
@@ -59,20 +60,37 @@ fn rawHttpRequest(gpa: std.mem.Allocator, io: std.Io, port: u16, req: []const u8
             error.EndOfStream => break,
             else => return err,
         };
+        if (bytes.items.len + chunk.len > max_http_response_bytes) return error.ResponseTooLarge;
         try bytes.appendSlice(gpa, chunk);
         sr.interface.toss(chunk.len);
     }
 
-    const sep = std.mem.indexOf(u8, bytes.items, "\r\n\r\n") orelse return error.InvalidHttpResponse;
-    const hdrs = bytes.items[0..sep];
-    const body = bytes.items[sep + 4 ..];
-    const sp1 = std.mem.indexOfScalar(u8, hdrs, ' ') orelse return error.InvalidHttpResponse;
-    const status = try std.fmt.parseInt(u16, hdrs[sp1 + 1 .. sp1 + 4], 10);
+    return parseHttpResponse(gpa, bytes.items);
+}
+
+fn parseHttpResponse(gpa: std.mem.Allocator, raw: []const u8) !HttpResponse {
+    const sep = std.mem.indexOf(u8, raw, "\r\n\r\n") orelse return error.InvalidHttpResponse;
+    const hdrs = raw[0..sep];
+    const body = raw[sep + 4 ..];
+    const line_end = std.mem.indexOf(u8, hdrs, "\r\n") orelse hdrs.len;
+    const status_line = hdrs[0..line_end];
+    const sp1 = std.mem.indexOfScalar(u8, status_line, ' ') orelse return error.InvalidHttpResponse;
+    if (sp1 + 4 > status_line.len) return error.InvalidHttpResponse;
+    const status = std.fmt.parseInt(u16, status_line[sp1 + 1 .. sp1 + 4], 10) catch return error.InvalidHttpResponse;
     return .{
         .status = status,
         .headers = try gpa.dupe(u8, hdrs),
         .body = try gpa.dupe(u8, body),
     };
+}
+
+fn validateSseHygiene(raw_sse: []const u8) !void {
+    if (std.mem.indexOf(u8, raw_sse, "text/event-stream") == null) return error.MissingContentType;
+    if (std.mem.indexOf(u8, raw_sse, "no-cache") == null) return error.MissingCacheControl;
+    const has_accel = std.mem.indexOf(u8, raw_sse, "X-Accel-Buffering: no") != null or
+        std.mem.indexOf(u8, raw_sse, "x-accel-buffering: no") != null;
+    if (!has_accel) return error.MissingAccelBuffering;
+    if (std.mem.indexOf(u8, raw_sse, ": keepalive\n\n") == null) return error.MissingKeepalive;
 }
 
 fn readSseKeepalivePrefix(gpa: std.mem.Allocator, io: std.Io, port: u16, sid: []const u8) ![]u8 {
@@ -262,16 +280,52 @@ test "e2e mode-3 --mcp-http: live PR #2358 server serves well-known, 401 auth, i
     try std.testing.expectEqual(@as(u16, 200), list_resp.status);
     try std.testing.expect(std.mem.indexOf(u8, list_resp.body, "ra8_capture_display") != null);
 
+    // 3b. Adversarial: wrong Bearer token -> 401
+    const bad_tok_req = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer wrong-token\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}",
+        .{port},
+    );
+    defer gpa.free(bad_tok_req);
+    var bad_tok = try rawHttpRequest(gpa, io, port, bad_tok_req);
+    defer bad_tok.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 401), bad_tok.status);
+
+    // 3c. Adversarial: malformed JSON payload -> rejected cleanly without crashing server
+    const bad_json_body = "{not valid json";
+    const bad_json_req = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMcp-Session-Id: {s}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {d}\r\n\r\n{s}",
+        .{ port, test_token, sid, bad_json_body.len, bad_json_body },
+    );
+    defer gpa.free(bad_json_req);
+    var bad_json_resp = try rawHttpRequest(gpa, io, port, bad_json_req);
+    defer bad_json_resp.deinit(gpa);
+    try std.testing.expect(bad_json_resp.status == 400 or std.mem.indexOf(u8, bad_json_resp.body, "-32700") != null or std.mem.indexOf(u8, bad_json_resp.body, "\"error\"") != null);
+
+    // 3d. Adversarial: unknown tool name -> clean JSON-RPC/tool error and server recovers on next tools/list
+    const unknown_tool_body = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"nonexistent_ra8_tool\",\"arguments\":{}}}";
+    const unknown_tool_req = try std.fmt.allocPrint(
+        gpa,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMcp-Session-Id: {s}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {d}\r\n\r\n{s}",
+        .{ port, test_token, sid, unknown_tool_body.len, unknown_tool_body },
+    );
+    defer gpa.free(unknown_tool_req);
+    var unknown_tool_resp = try rawHttpRequest(gpa, io, port, unknown_tool_req);
+    defer unknown_tool_resp.deinit(gpa);
+    try std.testing.expect(std.mem.indexOf(u8, unknown_tool_resp.body, "\"error\"") != null or std.mem.indexOf(u8, unknown_tool_resp.body, "isError") != null);
+
+    var recover_resp = try rawHttpRequest(gpa, io, port, list_req);
+    defer recover_resp.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 200), recover_resp.status);
+    try std.testing.expect(std.mem.indexOf(u8, recover_resp.body, "ra8_capture_display") != null);
+
     // 4. GET /mcp SSE stream -> Cloudflare hygiene headers + `: keepalive\n\n` ping
     const sse = try readSseKeepalivePrefix(gpa, io, port, sid);
     defer gpa.free(sse);
-    try std.testing.expect(std.mem.indexOf(u8, sse, "text/event-stream") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sse, "no-cache") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sse, "X-Accel-Buffering: no") != null or
-        std.mem.indexOf(u8, sse, "x-accel-buffering: no") != null);
-    try std.testing.expect(std.mem.indexOf(u8, sse, ": keepalive\n\n") != null);
+    try validateSseHygiene(sse);
 
-    // 5. DELETE /mcp -> clean session teardown
+    // 5. DELETE /mcp -> clean session teardown, and subsequent reuse of deleted session fails
     const del_req = try std.fmt.allocPrint(
         gpa,
         "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMcp-Session-Id: {s}\r\nConnection: close\r\n\r\n",
@@ -281,4 +335,51 @@ test "e2e mode-3 --mcp-http: live PR #2358 server serves well-known, 401 auth, i
     var del_resp = try rawHttpRequest(gpa, io, port, del_req);
     defer del_resp.deinit(gpa);
     try std.testing.expect(del_resp.status == 200 or del_resp.status == 204);
+
+    var post_del = try rawHttpRequest(gpa, io, port, list_req);
+    defer post_del.deinit(gpa);
+    try std.testing.expect(post_del.status != 200);
+}
+
+test "parseHttpResponse and validateSseHygiene reject truncated, malformed, and missing-header responses" {
+    const gpa = std.testing.allocator;
+
+    // Missing CRLFCRLF header terminator, truncated status line, and non-numeric status fail closed.
+    try std.testing.expectError(error.InvalidHttpResponse, parseHttpResponse(gpa, "HTTP/1.1 200 OK"));
+    try std.testing.expectError(error.InvalidHttpResponse, parseHttpResponse(gpa, "HTTP/1.1 \r\n\r\n"));
+    try std.testing.expectError(error.InvalidHttpResponse, parseHttpResponse(gpa, "HTTP/1.1 20\r\n\r\n"));
+    try std.testing.expectError(error.InvalidHttpResponse, parseHttpResponse(gpa, "HTTP/1.1 ABC\r\n\r\n"));
+    try std.testing.expectError(error.InvalidHttpResponse, parseHttpResponse(gpa, "GARBAGE\r\n\r\n"));
+
+    // Valid response parses status, case-insensitive trimmed headers, and body cleanly.
+    var ok = try parseHttpResponse(
+        gpa,
+        "HTTP/1.1 200 OK\r\nMcp-Session-Id:   sess-42\t \r\nMalformedNoColon\r\n\r\n{\"ok\":true}",
+    );
+    defer ok.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 200), ok.status);
+    try std.testing.expectEqualStrings("sess-42", ok.headerValue("mcp-session-id").?);
+    try std.testing.expectEqual(@as(?[]const u8, null), ok.headerValue("x-missing"));
+    try std.testing.expectEqualStrings("{\"ok\":true}", ok.body);
+
+    // SSE hygiene checks reject any missing required Cloudflare/SSE header or keepalive frame.
+    try validateSseHygiene(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n: keepalive\n\n",
+    );
+    try std.testing.expectError(
+        error.MissingContentType,
+        validateSseHygiene("Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n: keepalive\n\n"),
+    );
+    try std.testing.expectError(
+        error.MissingCacheControl,
+        validateSseHygiene("Content-Type: text/event-stream\r\nX-Accel-Buffering: no\r\n\r\n: keepalive\n\n"),
+    );
+    try std.testing.expectError(
+        error.MissingAccelBuffering,
+        validateSseHygiene("Content-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: keepalive\n\n"),
+    );
+    try std.testing.expectError(
+        error.MissingKeepalive,
+        validateSseHygiene("Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n"),
+    );
 }
