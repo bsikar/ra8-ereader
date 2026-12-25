@@ -54,7 +54,13 @@ const FullAudioCore = struct {
     }
 
     pub fn initHardware(self: *FullAudioCore, mmio: board.hal_mmio.MmioBus, cfg: board.board_init.Cpu1InitConfig) !void {
-        self.board_handles = try board.board_init.initCpu1Board(mmio, cfg);
+        self.board_handles = null;
+        const handles = board.board_init.initCpu1Board(mmio, cfg) catch |err| {
+            _ = self.flight_recorder.record(1, .audio_fault, .fault, 0x01F0, 0, "cpu1_hw_fail");
+            return err;
+        };
+        self.board_handles = handles;
+        _ = self.flight_recorder.record(1, .audio_fault, .info, 0x0101, handles.dma_tx_channel, "cpu1_hw_ok");
     }
 };
 
@@ -160,4 +166,84 @@ test "cpu1 audio core starts safe muted and enforces SE desktop HV lockout" {
         core.routes.requestAmpMode(.desktop, 0),
     );
     try std.testing.expectEqual(@as(usize, 1), core.flight_recorder.count);
+}
+
+test "cpu1 fault injection: initHardware errors log fault and thermal critical demotes desktop then recovers" {
+    if (!full_stack_enabled) return;
+
+    const fw_os_audio = FullAudioCore.fw_os_audio;
+    const StubBus = struct {
+        fn bus(self: *@This()) board.hal_mmio.MmioBus {
+            return .{ .ptr = self, .read8Fn = r8, .write8Fn = w8, .read16Fn = r16, .write16Fn = w16, .read32Fn = r32, .write32Fn = w32, .barrierFn = bar };
+        }
+        fn r8(_: *anyopaque, _: usize) u8 {
+            return 0;
+        }
+        fn w8(_: *anyopaque, _: usize, _: u8) void {}
+        fn r16(_: *anyopaque, _: usize) u16 {
+            return 0;
+        }
+        fn w16(_: *anyopaque, _: usize, _: u16) void {}
+        fn r32(_: *anyopaque, _: usize) u32 {
+            return 0;
+        }
+        fn w32(_: *anyopaque, _: usize, _: u32) void {}
+        fn bar(_: *anyopaque) void {}
+    };
+
+    var stub: StubBus = .{};
+    var core = FullAudioCore.init(fw_os_audio.AmpHardware.noop());
+
+    // Missing CPU0 mailbox magic fails closed, clears handles, and logs fault.
+    try std.testing.expectError(
+        error.Cpu1MailboxMagicMissing,
+        core.initHardware(stub.bus(), .{ .require_cpu0_magic = true }),
+    );
+    try std.testing.expectEqual(@as(?board.board_init.Cpu1BoardHandles, null), core.board_handles);
+    try std.testing.expectEqual(@as(usize, 2), core.flight_recorder.count);
+
+    // Misaligned CPU1 VTOR fails cleanly with StartupFailed (leaves board_handles null).
+    var bad_cfg: board.board_init.Cpu1InitConfig = .{ .require_cpu0_magic = false };
+    bad_cfg.core_config.vtor_addr += 4;
+    try std.testing.expectError(error.StartupFailed, core.initHardware(stub.bus(), bad_cfg));
+    try std.testing.expectEqual(@as(?board.board_init.Cpu1BoardHandles, null), core.board_handles);
+
+    // Clean initHardware with require_cpu0_magic=false succeeds and logs cpu1_hw_ok.
+    const count_before_ok = core.flight_recorder.count;
+    try core.initHardware(stub.bus(), .{ .require_cpu0_magic = false });
+    try std.testing.expect(core.board_handles != null);
+    try std.testing.expect(core.board_handles.?.audio_muted);
+    try std.testing.expectEqual(count_before_ok + 1, core.flight_recorder.count);
+
+    // Thermal hot demotes 4.4mm BAL desktop -> portable safely, and recovery re-enables desktop.
+    var now_ms: u64 = 10;
+    _ = core.routes.updateSafety(.{ .pd_desktop_capable = true, .battery_soc_pct = 90, .temp_deci_c = 300, .thermal_tier = .normal }, now_ms);
+    try core.routes.requestRoute(.bal_4_4mm, now_ms);
+    while (core.routes.isTransitioning()) {
+        now_ms += 100;
+        _ = core.routes.tick(now_ms);
+    }
+    try core.routes.requestAmpMode(.desktop, now_ms);
+    while (core.routes.isTransitioning()) {
+        now_ms += 100;
+        _ = core.routes.tick(now_ms);
+    }
+    try std.testing.expectEqual(fw_os_audio.AmpMode.desktop, core.routes.active_mode);
+
+    now_ms += 100;
+    _ = core.routes.updateSafety(.{ .pd_desktop_capable = true, .battery_soc_pct = 90, .temp_deci_c = 650, .thermal_tier = .hot_disable_desktop_amp }, now_ms);
+    while (core.routes.isTransitioning()) {
+        now_ms += 100;
+        _ = core.routes.tick(now_ms);
+    }
+    try std.testing.expectEqual(fw_os_audio.AmpMode.portable, core.routes.active_mode);
+
+    now_ms += 1_000;
+    _ = core.routes.updateSafety(.{ .pd_desktop_capable = true, .battery_soc_pct = 90, .temp_deci_c = 320, .thermal_tier = .normal }, now_ms);
+    try core.routes.requestAmpMode(.desktop, now_ms);
+    while (core.routes.isTransitioning()) {
+        now_ms += 100;
+        _ = core.routes.tick(now_ms);
+    }
+    try std.testing.expectEqual(fw_os_audio.AmpMode.desktop, core.routes.active_mode);
 }

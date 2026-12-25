@@ -150,8 +150,17 @@ const FullSystem = struct {
     }
 
     pub fn initHardware(self: *FullSystem, mmio: board.hal_mmio.MmioBus, cfg: board.board_init.Cpu0InitConfig) !void {
-        self.board_handles = try board.board_init.initCpu0Board(mmio, cfg);
-        _ = self.flight_recorder.record(1, .system, .info, 0x0002, @intCast(@backingInt(self.board_handles.?.boot_mode)), "cpu0_hw");
+        self.board_handles = null;
+        const handles = board.board_init.initCpu0Board(mmio, cfg) catch |err| {
+            _ = self.flight_recorder.record(1, .system, .fault, 0x00F0, 0, "cpu0_hw_fail");
+            return err;
+        };
+        self.board_handles = handles;
+        const sev: fw_os_diagnostics.flight_recorder.Severity = if (handles.isReady() and !handles.isSafeMode())
+            .info
+        else
+            .warn;
+        _ = self.flight_recorder.record(1, .system, sev, 0x0002, @intCast(@backingInt(handles.boot_mode)), "cpu0_hw");
     }
 
     pub fn deinit(self: *FullSystem) void {
@@ -177,6 +186,9 @@ pub fn bootCpu0() callconv(.c) noreturn {
             .sdram_poll_limit = 64,
             .cpu1_release_poll_limit = 64,
         }) catch {};
+        if (cpu0_system_storage.board_handles) |h| {
+            if (!h.isReady()) faultSpin();
+        }
         while (true) {
             _ = cpu0_system_storage.tick(16);
         }
@@ -243,5 +255,64 @@ test "full cpu0 system wires all 12 reusable libs, registers 5 apps, and runs ti
         try std.testing.expect(res.flushed);
     }
 
+    try std.testing.expectEqual(@as(usize, 1), sys.flight_recorder.count);
+}
+
+test "cpu0 system fault injection: unknown app launch, initHardware failure/rollback, and re-init idempotency" {
+    if (!full_stack_enabled) return;
+
+    var sys: FullSystem = undefined;
+    try sys.init();
+    defer sys.deinit();
+
+    // Launching an unregistered app ID fails cleanly without disturbing the active launcher.
+    try std.testing.expectError(error.AppNotFound, sys.launchApp("nonexistent.fwapp"));
+    const after_bad = sys.tick(16);
+    try std.testing.expectEqualStrings("launcher", after_bad.active_app_id);
+
+    // Zero-MMIO stub bus for testing initHardware error and degraded rollback paths.
+    const StubBus = struct {
+        fn bus(self: *@This()) board.hal_mmio.MmioBus {
+            return .{ .ptr = self, .read8Fn = r8, .write8Fn = w8, .read16Fn = r16, .write16Fn = w16, .read32Fn = r32, .write32Fn = w32, .barrierFn = bar };
+        }
+        fn r8(_: *anyopaque, _: usize) u8 {
+            return 0;
+        }
+        fn w8(_: *anyopaque, _: usize, _: u8) void {}
+        fn r16(_: *anyopaque, _: usize) u16 {
+            return 0;
+        }
+        fn w16(_: *anyopaque, _: usize, _: u16) void {}
+        fn r32(_: *anyopaque, _: usize) u32 {
+            return 0;
+        }
+        fn w32(_: *anyopaque, _: usize, _: u32) void {}
+        fn bar(_: *anyopaque) void {}
+    };
+    var stub: StubBus = .{};
+
+    // Misaligned VTOR fails with StartupFailed, leaves board_handles null, and logs fault event.
+    var bad_cfg: board.board_init.Cpu0InitConfig = .{};
+    bad_cfg.core_config.vtor_addr += 4;
+    try std.testing.expectError(error.StartupFailed, sys.initHardware(stub.bus(), bad_cfg));
+    try std.testing.expectEqual(@as(?board.board_init.Cpu0BoardHandles, null), sys.board_handles);
+    try std.testing.expectEqual(@as(usize, 2), sys.flight_recorder.count);
+
+    // Degraded bringup (clocks fail to lock on stub bus) lands cleanly in safe_halted (!isReady).
+    var degraded_cfg: board.board_init.Cpu0InitConfig = .{
+        .run_selftest = false,
+        .sdram_poll_limit = 4,
+        .cpu1_release_poll_limit = 4,
+    };
+    degraded_cfg.clock_config.poll_limit = 4;
+    try sys.initHardware(stub.bus(), degraded_cfg);
+    try std.testing.expect(!sys.board_handles.?.isReady());
+    try std.testing.expectEqual(board.bringup.Phase.safe_halted, sys.board_handles.?.bringup_phase);
+    try std.testing.expectEqual(@as(usize, 3), sys.flight_recorder.count);
+
+    // Re-init after degraded state restores clean launcher state idempotently.
+    sys.deinit();
+    try sys.init();
+    try std.testing.expectEqual(@as(?board.board_init.Cpu0BoardHandles, null), sys.board_handles);
     try std.testing.expectEqual(@as(usize, 1), sys.flight_recorder.count);
 }
