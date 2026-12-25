@@ -115,8 +115,8 @@ pub fn Adapter(comptime Os: type) type {
                             }
                             return true;
                         }
-                        const x_pct: u8 = @intCast((@as(u32, t.x) * 100) / vw);
-                        const y_pct: u8 = @intCast((@as(u32, t.y) * 100) / vh);
+                        const x_pct: u8 = @intCast(@min((@as(u32, t.x) * 100) / vw, 100));
+                        const y_pct: u8 = @intCast(@min((@as(u32, t.y) * 100) / vh, 100));
                         self.inner.handleAction(.{ .tap_focus = .{ .x_pct = x_pct, .y_pct = y_pct } });
                         return true;
                     }
@@ -270,4 +270,24 @@ test "camera os_adapter handles shutter button, tap-to-focus, gallery, and safe 
     try std.testing.expect(adapter.onEvent(&ctx, .{ .button = .{ .button = .home, .pressed = true } }));
     try std.testing.expect(ctx.went_home);
     try std.testing.expect(!adapter.inner.sensor_ctrl.rails.isPowered());
+}
+
+test "camera os_adapter fault injection: OOB maxInt(u16) touch coords, zero viewport, and focus_lost/gained rails" {
+    var adapter = Adapter(MockOs){};
+    var ctx = MockOs.AppContext{ .viewport = .{ .x = 0, .y = 0, .w = 0, .h = 0 } };
+    try adapter.init(&ctx);
+
+    // Zero viewport must never divide by zero.
+    _ = adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 0 } });
+
+    // Extreme OOB touch x=65535 on viewfinder must clamp safely without @intCast overflow!
+    ctx.viewport = .{ .x = 0, .y = 0, .w = 1072, .h = 1408 };
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 500 } }));
+    try std.testing.expectEqual(@as(u8, 90), adapter.inner.sensor_ctrl.af_roi.x_pct);
+
+    // focus_lost powers down rails cleanly, focus_gained restores them.
+    _ = adapter.onEvent(&ctx, .focus_lost);
+    try std.testing.expect(!adapter.inner.sensor_ctrl.rails.isPowered());
+    _ = adapter.onEvent(&ctx, .focus_gained);
+    try std.testing.expect(adapter.inner.sensor_ctrl.rails.isFullyActive());
 }

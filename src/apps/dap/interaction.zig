@@ -153,7 +153,7 @@ pub const TouchController = struct {
         const bar_w: u16 = vw -| 72;
 
         // Progress scrubber tap or drag (with generous +/- 16px touch target)
-        if (input.y + 16 >= bar_y and input.y <= bar_y + 36 and bar_w > 0 and input.x >= 36 and input.x <= 36 + bar_w) {
+        if (input.y +| 16 >= bar_y and input.y <= bar_y +| 36 and bar_w > 0 and input.x >= 36 and input.x <= 36 +| bar_w) {
             const rel: u32 = input.x - 36;
             const target_ms: u32 = @intCast((@as(u64, rel) * app.duration_ms) / bar_w);
             app.handleAction(.{ .seek_to_ms = target_ms });
@@ -161,8 +161,8 @@ pub const TouchController = struct {
         }
 
         if (input.kind != .tap) return .none;
-        const ctrl_y: u16 = bar_y + 44;
-        if (input.y >= ctrl_y and input.y <= ctrl_y + 64) {
+        const ctrl_y: u16 = bar_y +| 44;
+        if (input.y >= ctrl_y and input.y <= ctrl_y +| 64) {
             if (input.x >= 36 and input.x <= 216) {
                 app.handleAction(.prev_track);
                 return .transport_prev;
@@ -197,9 +197,7 @@ pub const TouchController = struct {
             const half_h: i32 = @max(mid - 12, 1);
             const gain_raw: i32 = @divTrunc((mid - rel_y) * dap_dsp.eq_max_half_db, half_h);
             const gain: i8 = @intCast(std.math.clamp(gain_raw, dap_dsp.eq_min_half_db, dap_dsp.eq_max_half_db));
-            app.dsp_state.selected_band = @intCast(band);
-            app.dsp_state.setBandHalfDb(band, gain) catch return .none;
-            app.dirty_refresh = .fast_du;
+            app.setEqBand(band, gain) catch return .none;
             return .eq_band_drag;
         }
         return .none;
@@ -350,4 +348,50 @@ test "dap interaction hits library tabs, rows, scrubber, transport, 10-band eq d
     try std.testing.expectEqual(dap_app.Screen.output_amp, dap.screen);
     try std.testing.expectEqual(HitResult.output_route_card, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 700, .y = 140 }));
     try std.testing.expectEqual(dap_out.OutputRoute.bal_4_4mm, dap.out_ctrl.route);
+}
+
+test "dap interaction fault injection: maxInt(u16) coords, tiny viewports, EQ sync_dsp, and wet-jack lockout" {
+    var dap = dap_app.DapApp.init();
+    try dap.lib.addTrack(.{ .id = 1, .title = "T1", .artist = "A", .album = "B", .duration_ms = 100_000 });
+    dap.handleAction(.{ .play_track_id = 1 });
+
+    // Extreme OOB touch coordinates and degenerate viewports must never overflow u16.
+    try std.testing.expectEqual(HitResult.none, TouchController.handleTouch(&dap, 0, 0, .{ .kind = .tap, .x = 0, .y = 0 }));
+    for ([_]dap_app.Screen{ .library, .now_playing, .eq_editor, .output_amp, .recorder }) |scr| {
+        dap.screen = scr;
+        _ = TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = std.math.maxInt(u16), .y = std.math.maxInt(u16) });
+        _ = TouchController.handleTouch(&dap, 20, 20, .{ .kind = .tap, .x = 10, .y = 10 });
+    }
+
+    // EQ bar drag emits sync_dsp to the audio daemon.
+    dap.screen = .eq_editor;
+    const seq_before = dap.command_seq;
+    try std.testing.expectEqual(HitResult.eq_band_drag, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = 60, .y = 180 }));
+    try std.testing.expectEqual(dap_app.DaemonCommandKind.sync_dsp, dap.last_command.kind);
+    try std.testing.expectEqual(seq_before +% 1, dap.command_seq);
+
+    // WetJackGuard forces emergency mute, desktop demotion, and pause.
+    const FakePhase2 = struct {
+        pub const ctia_detect = struct {
+            pub const Button = enum(u8) { play_pause, volume_up, volume_down };
+            pub const ButtonEvent = union(enum) { none, short_press: Button, double_press: Button, long_press: Button };
+            pub const WetJackGuard = struct {
+                locked: bool = false,
+                pub fn isLockedOut(self: *const WetJackGuard) bool {
+                    return self.locked;
+                }
+            };
+        };
+    };
+    const P2 = AudioDriverPhase2Bridge(FakePhase2);
+    dap.handleAction(.{ .select_output_route = .bal_4_4mm });
+    dap.handleAction(.{ .update_environment = .{ .pd_desktop_capable = true, .thermal_tier = .normal } });
+    dap.handleAction(.{ .select_amp_mode = .desktop });
+    var hw_ctrl = HardwareDspControls{};
+    const guard = FakePhase2.ctia_detect.WetJackGuard{ .locked = true };
+    try std.testing.expect(P2.syncWetJackGuard(&dap, &hw_ctrl, &guard));
+    try std.testing.expect(hw_ctrl.wet_jack_locked);
+    try std.testing.expect(dap.out_ctrl.emergency_muted);
+    try std.testing.expectEqual(dap_out.AmpMode.portable, dap.out_ctrl.amp_mode);
+    try std.testing.expectEqual(dap_app.PlaybackState.paused, dap.playback);
 }
