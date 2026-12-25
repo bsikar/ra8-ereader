@@ -21,6 +21,8 @@ pub const catalog_scanner = @import("catalog_scanner.zig");
 pub const stats = @import("stats.zig");
 pub const export_notes = @import("export_notes.zig");
 pub const app = @import("app.zig");
+pub const os_wiring = @import("os_wiring.zig");
+pub const comms_sensors_bridge = @import("comms_sensors_bridge.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
 pub const FontFamily = settings.FontFamily;
@@ -60,6 +62,10 @@ pub const ReadingStats = stats.ReadingStats;
 pub const ImportReport = export_notes.ImportReport;
 pub const ReaderApp = app.ReaderApp;
 pub const APP_DESCRIPTOR = app.APP_DESCRIPTOR;
+pub const OsWiring = os_wiring.OsWiring;
+pub const DefaultOsWiring = os_wiring.DefaultOsWiring;
+pub const CommsBridge = comms_sensors_bridge.CommsBridge;
+pub const SensorsBridge = comms_sensors_bridge.SensorsBridge;
 
 test {
     _ = settings;
@@ -80,4 +86,6 @@ test {
     _ = stats;
     _ = export_notes;
     _ = app;
+    _ = os_wiring;
+    _ = comms_sensors_bridge;
 }
