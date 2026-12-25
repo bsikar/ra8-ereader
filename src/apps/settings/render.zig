@@ -60,10 +60,10 @@ pub fn Renderer(comptime Os: type) type {
         fn drawToggle(canvas: *Os.Canvas, x: u16, y: u16, on: bool, fg: u4, bg: u4) void {
             canvas.strokeRect(.{ .x = x, .y = y, .w = 96, .h = 44 }, 2, fg);
             if (on) {
-                canvas.fillRect(.{ .x = x + 2, .y = y + 2, .w = 92, .h = 40 }, fg);
-                canvas.fillRect(.{ .x = x + 52, .y = y + 6, .w = 36, .h = 32 }, bg);
+                canvas.fillRect(.{ .x = x +| 2, .y = y +| 2, .w = 92, .h = 40 }, fg);
+                canvas.fillRect(.{ .x = x +| 52, .y = y +| 6, .w = 36, .h = 32 }, bg);
             } else {
-                canvas.fillRect(.{ .x = x + 6, .y = y + 6, .w = 36, .h = 32 }, fg);
+                canvas.fillRect(.{ .x = x +| 6, .y = y +| 6, .w = 36, .h = 32 }, fg);
             }
         }
 
@@ -72,7 +72,7 @@ pub fn Renderer(comptime Os: type) type {
             const inner_w = width_px -| 4;
             const fill_w: u16 = @intCast((@as(u32, @min(pct, 100)) * inner_w) / 100);
             if (fill_w > 0) {
-                canvas.fillRect(.{ .x = x + 2, .y = y + 2, .w = fill_w, .h = 24 }, fg);
+                canvas.fillRect(.{ .x = x +| 2, .y = y +| 2, .w = fill_w, .h = 24 }, fg);
             }
         }
 
@@ -107,9 +107,9 @@ pub fn Renderer(comptime Os: type) type {
                 canvas.drawText(48, y + 22, ap.ssid(), fg, 2);
                 const bars = ap.signalBars();
                 for (0..4) |b| {
-                    const bx: u16 = w -| 120 + @as(u16, @intCast(b * 16));
+                    const bx: u16 = (w -| 120) +| @as(u16, @intCast(b * 16));
                     const bh: u16 = @intCast(10 + b * 8);
-                    const by: u16 = y + 52 -| bh;
+                    const by: u16 = (y +| 52) -| bh;
                     if (b < bars) {
                         canvas.fillRect(.{ .x = bx, .y = by, .w = 10, .h = bh }, fg);
                     } else {
@@ -169,15 +169,17 @@ pub fn Renderer(comptime Os: type) type {
         }
 
         fn drawStorage(app: *const settings_app.SettingsApp, canvas: *Os.Canvas, w: u16, fg: u4) void {
+            const sd_used = @min(app.storage.sdUsedMib(), app.storage.sd_total_mib);
             const sd_pct: u8 = if (app.storage.sd_total_mib > 0)
-                @intCast((@as(u64, app.storage.sdUsedMib()) * 100) / app.storage.sd_total_mib)
+                @intCast((@as(u64, sd_used) * 100) / app.storage.sd_total_mib)
             else
                 0;
             canvas.drawText(32, 96, if (app.storage.sd_mounted) "microSD Mounted" else "microSD Ejected", fg, 2);
             drawSlider(canvas, 32, 140, w -| 64, sd_pct, fg);
 
+            const nor_used = @min(app.storage.nor_used_mib, app.storage.nor_total_mib);
             const nor_pct: u8 = if (app.storage.nor_total_mib > 0)
-                @intCast((@as(u64, app.storage.nor_used_mib) * 100) / app.storage.nor_total_mib)
+                @intCast((@as(u64, nor_used) * 100) / app.storage.nor_total_mib)
             else
                 0;
             canvas.drawText(32, 212, "Octal NOR (64 MiB)", fg, 2);
@@ -245,7 +247,7 @@ pub fn Renderer(comptime Os: type) type {
                     "PROCEED TO FACTORY RESET?"
                 else
                     "FINAL CONFIRM: ERASE NOW?";
-                canvas.drawText(mx + 28, my + 40, prompt, fg, 2);
+                canvas.drawText(mx +| 28, my +| 40, prompt, fg, 2);
             }
         }
     };
@@ -279,6 +281,10 @@ const TestFbCanvas = struct {
                 return;
             }
             const idx: usize = (@as(usize, y) * self.w + x) / 2;
+            if (idx >= self.pixels.len) {
+                self.oob_writes += 1;
+                return;
+            }
             if ((x & 1) == 0) {
                 self.pixels[idx] = (self.pixels[idx] & 0x0F) | (@as(u8, color) << 4);
             } else {
@@ -299,9 +305,9 @@ const TestFbCanvas = struct {
         pub fn strokeRect(self: *Canvas, r: Rect, thickness: u16, color: u4) void {
             const t = @max(thickness, 1);
             self.fillRect(.{ .x = r.x, .y = r.y, .w = r.w, .h = @min(t, r.h) }, color);
-            self.fillRect(.{ .x = r.x, .y = r.y + r.h -| t, .w = r.w, .h = @min(t, r.h) }, color);
+            self.fillRect(.{ .x = r.x, .y = (r.y +| r.h) -| t, .w = r.w, .h = @min(t, r.h) }, color);
             self.fillRect(.{ .x = r.x, .y = r.y, .w = @min(t, r.w), .h = r.h }, color);
-            self.fillRect(.{ .x = r.x + r.w -| t, .y = r.y, .w = @min(t, r.w), .h = r.h }, color);
+            self.fillRect(.{ .x = (r.x +| r.w) -| t, .y = r.y, .w = @min(t, r.w), .h = r.h }, color);
         }
         pub fn drawHLine(self: *Canvas, x: u16, y: u16, len: u16, color: u4) void {
             self.fillRect(.{ .x = x, .y = y, .w = len, .h = 1 }, color);
@@ -309,7 +315,7 @@ const TestFbCanvas = struct {
         pub fn drawText(self: *Canvas, x: u16, y: u16, text: []const u8, color: u4, scale: u8) void {
             const s: u16 = @max(scale, 1);
             for (text, 0..) |ch, i| {
-                const gx: u16 = x +| @as(u16, @intCast(i)) * (6 * s);
+                const gx: u16 = x +| @as(u16, @intCast(@min(i, std.math.maxInt(u16)))) *| (6 * s);
                 if (gx >= self.w) break;
                 if (ch != ' ') {
                     self.fillRect(.{ .x = gx, .y = y, .w = 4 * s, .h = 6 * s }, color);
@@ -357,4 +363,49 @@ test "settings renderer draws distinct framebuffers across sections and light/da
     try std.testing.expect(crc_root_light != crc_wifi);
     try std.testing.expect(crc_wifi != crc_power);
     try std.testing.expect(crc_power != crc_reset);
+}
+
+test "settings renderer survives narrow canvases and clamped extreme storage/slider values" {
+    const R = Renderer(TestFbCanvas);
+    var s = settings_app.SettingsApp.init();
+    s.wifi.setEnabled(true);
+    try s.wifi.addScanResult("EdgeAP", -65, 1, .wpa3, true);
+    s.bt.setEnabled(true);
+    try s.bt.addDevice(1, "Headphones", .ldac, .connected);
+    s.storage.nor_total_mib = 64;
+    s.storage.nor_used_mib = std.math.maxInt(u32);
+    s.storage.sd_total_mib = 128;
+    s.storage.sd_books_mib = 9999;
+    s.display.frontlight_warm_pct = 255;
+    s.display.frontlight_cool_pct = 255;
+    s.power.soc_pct = 255;
+    s.ota.download_pct = 255;
+    s.reset.stage = .final_confirmation;
+
+    const dims = [_]struct { w: u16, h: u16 }{
+        .{ .w = 0, .h = 0 },
+        .{ .w = 16, .h = 16 },
+        .{ .w = 64, .h = 64 },
+        .{ .w = 200, .h = 200 },
+    };
+    const sections = [_]settings_app.Section{
+        .root_menu, .wifi,    .bluetooth, .display, .power,
+        .storage,   .thermal, .ota,       .about,   .factory_reset,
+    };
+
+    for (dims) |d| {
+        const buf_len = (@as(usize, d.w) * d.h + 1) / 2;
+        const buf = try std.testing.allocator.alloc(u8, buf_len);
+        defer std.testing.allocator.free(buf);
+        var canvas = TestFbCanvas.Canvas{ .w = d.w, .h = d.h, .pixels = buf };
+        for (sections) |sec| {
+            s.section = sec;
+            _ = R.draw(&s, &canvas);
+        }
+        s.storage.sd_total_mib = 0;
+        s.storage.nor_total_mib = 0;
+        s.section = .storage;
+        _ = R.draw(&s, &canvas);
+        try std.testing.expectEqual(@as(u32, 0), canvas.oob_writes);
+    }
 }

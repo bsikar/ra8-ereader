@@ -311,5 +311,6 @@ test "SettingsSecurityDiagnosticsBridge: DeviceIdentity, TlsPinTable rotation, a
     try std.testing.expect(std.mem.indexOf(u8, json_slice, "/Users/alice") == null);
     const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json_slice, .{});
     defer parsed.deinit();
-    try std.testing.expectEqualStrings("1.0.0", parsed.value.object.get("fw").?.string);
+    const fw_val = parsed.value.object.get("fw") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("1.0.0", fw_val.string);
 }

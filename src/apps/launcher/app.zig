@@ -241,9 +241,10 @@ test "launcher grid hit-testing, fwapp launch, recent activity, and quick shade 
 
     home.handleAction(.{ .select_tile_index = 4 });
     home.handleAction(.launch_selected);
-    const launched = home.consumeLaunchIntent().?;
+    const launched = home.consumeLaunchIntent() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("notes.fwapp", launched);
-    try std.testing.expectEqual(@as(u32, 1), home.reg.find("notes.fwapp").?.launch_count);
+    const notes_entry = home.reg.find("notes.fwapp") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), notes_entry.launch_count);
     try std.testing.expectEqualStrings("notes.fwapp", home.recent_feed.items[0].appId());
 
     // Shade blocks background grid taps until closed.
@@ -278,5 +279,6 @@ test "launcher hitTestGridTile rejects OOB coords, tiny viewports, zero grid, an
     home.last_timestamp_s = std.math.maxInt(u64);
     home.handleAction(.{ .launch_app_id = "reader" });
     try std.testing.expectEqual(std.math.maxInt(u64), home.last_timestamp_s);
-    try std.testing.expectEqualStrings("reader", home.consumeLaunchIntent().?);
+    const reader_intent = home.consumeLaunchIntent() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("reader", reader_intent);
 }

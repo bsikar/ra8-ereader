@@ -260,7 +260,8 @@ test "camera end-to-end viewfinder, capture save, gallery browse/delete, and saf
     cam.handleAction(.{ .shutter_press = 1_700_000_000 });
     try std.testing.expectEqual(StatusNotice.saved_ok, cam.notice);
     try std.testing.expectEqual(@as(usize, 1), cam.gal.count);
-    try std.testing.expect(cam.gal.current().?.flash_fired);
+    const saved_photo = cam.gal.current() orelse return error.TestUnexpectedResult;
+    try std.testing.expect(saved_photo.flash_fired);
 
     // Opening gallery safely powers down sensor rails.
     cam.handleAction(.open_gallery);

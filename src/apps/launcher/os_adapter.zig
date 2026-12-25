@@ -144,13 +144,13 @@ pub fn Adapter(comptime Os: type) type {
                 return true;
             }
             if (y >= 180 and y < 260) {
-                const pct: u8 = @intCast((@as(u32, x) * 100) / vw);
+                const pct: u8 = @intCast(@min((@as(u32, x) * 100) / vw, 100));
                 self.inner.handleAction(.{ .shade_set_warm = pct });
                 ctx.setFrontlight(self.inner.shade.frontlight_warm_pct, self.inner.shade.frontlight_cool_pct);
                 return true;
             }
             if (y >= 260 and y < 340) {
-                const pct: u8 = @intCast((@as(u32, x) * 100) / vw);
+                const pct: u8 = @intCast(@min((@as(u32, x) * 100) / vw, 100));
                 self.inner.handleAction(.{ .shade_set_cool = pct });
                 ctx.setFrontlight(self.inner.shade.frontlight_warm_pct, self.inner.shade.frontlight_cool_pct);
                 return true;
@@ -274,6 +274,11 @@ test "launcher os_adapter launches tile via AppContext and controls quick shade 
     try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 350, .y = 380 } }));
     try std.testing.expect(adapter.inner.shade.bt_enabled);
     try std.testing.expectEqual(MockOs.RefreshMode.du, adapter.onFrame(&ctx, &canvas));
+    // Out-of-bounds shade slider X clamps to 100% instead of @intCast panicking.
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 220 } }));
+    try std.testing.expectEqual(@as(u8, 100), ctx.warm);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 300 } }));
+    try std.testing.expectEqual(@as(u8, 100), ctx.cool);
     try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .swipe_up, .x = 500, .y = 200 } }));
     try std.testing.expect(!adapter.inner.shade.open);
 }

@@ -62,8 +62,10 @@ pub fn Renderer(comptime Os: type) type {
 
             // Autofocus ROI reticle box
             const box_s: u16 = 128;
-            const cx: u16 = vf_x + @as(u16, @intCast((@as(u32, app.sensor_ctrl.af_roi.x_pct) * vf_w) / 100));
-            const cy: u16 = vf_y + @as(u16, @intCast((@as(u32, app.sensor_ctrl.af_roi.y_pct) * vf_h) / 100));
+            const af_x_pct: u32 = @min(app.sensor_ctrl.af_roi.x_pct, 100);
+            const af_y_pct: u32 = @min(app.sensor_ctrl.af_roi.y_pct, 100);
+            const cx: u16 = vf_x +| @as(u16, @intCast((af_x_pct * vf_w) / 100));
+            const cy: u16 = vf_y +| @as(u16, @intCast((af_y_pct * vf_h) / 100));
             const rx: u16 = @max(vf_x, cx -| (box_s / 2));
             const ry: u16 = @max(vf_y, cy -| (box_s / 2));
             const af_thick: u16 = switch (app.sensor_ctrl.af_state) {
@@ -78,17 +80,24 @@ pub fn Renderer(comptime Os: type) type {
                 .locked => "AF LOCK",
                 .failed => "AF FAIL",
             };
-            canvas.drawText(rx + 8, ry + box_s + 8, af_lbl, Os.BLACK, 1);
+            canvas.drawText(rx +| 8, ry +| box_s +| 8, af_lbl, Os.BLACK, 1);
 
             // EV bias horizontal gauge bar inside bottom of viewfinder
-            const ev_bar_w: u16 = 260;
+            const ev_bar_w: u16 = @min(@as(u16, 260), w -| 16);
             const ev_bar_x: u16 = (w -| ev_bar_w) / 2;
-            const ev_bar_y: u16 = vf_y + vf_h -| 42;
+            const ev_bar_y: u16 = (vf_y +| vf_h) -| 42;
             canvas.strokeRect(.{ .x = ev_bar_x, .y = ev_bar_y, .w = ev_bar_w, .h = 18 }, 1, Os.BLACK);
-            const ev_norm: u32 = @intCast(@as(i32, app.sensor_ctrl.ev_thirds) - cam_sensor.ev_min_thirds);
+            const clamped_ev: i32 = std.math.clamp(
+                @as(i32, app.sensor_ctrl.ev_thirds),
+                cam_sensor.ev_min_thirds,
+                cam_sensor.ev_max_thirds,
+            );
+            const ev_norm: u32 = @intCast(clamped_ev - cam_sensor.ev_min_thirds);
             const ev_span: u32 = @intCast(@as(i32, cam_sensor.ev_max_thirds) - cam_sensor.ev_min_thirds);
-            const marker_x: u16 = ev_bar_x + @as(u16, @intCast((ev_norm * (ev_bar_w - 12)) / ev_span));
-            canvas.fillRect(.{ .x = marker_x, .y = ev_bar_y + 2, .w = 12, .h = 14 }, Os.BLACK);
+            const track_w: u16 = ev_bar_w -| 12;
+            const marker_w: u16 = @min(@as(u16, 12), ev_bar_w);
+            const marker_x: u16 = ev_bar_x +| @as(u16, @intCast((ev_norm * track_w) / ev_span));
+            canvas.fillRect(.{ .x = marker_x, .y = ev_bar_y +| 2, .w = marker_w, .h = 14 }, Os.BLACK);
 
             // Thermal or SD notice banner
             if (app.notice != .none) {
@@ -113,18 +122,18 @@ pub fn Renderer(comptime Os: type) type {
             canvas.drawHLine(0, bar_y, w, Os.BLACK);
 
             // Gallery thumbnail button (left)
-            canvas.strokeRect(.{ .x = 36, .y = bar_y + 24, .w = 156, .h = 88 }, 2, Os.BLACK);
-            canvas.drawText(52, bar_y + 58, "GALLERY", Os.BLACK, 2);
+            canvas.strokeRect(.{ .x = 36, .y = bar_y +| 24, .w = 156, .h = 88 }, 2, Os.BLACK);
+            canvas.drawText(52, bar_y +| 58, "GALLERY", Os.BLACK, 2);
 
             // Center shutter ring button
             const sh_x: u16 = (w -| 104) / 2;
-            canvas.strokeRect(.{ .x = sh_x, .y = bar_y + 16, .w = 104, .h = 104 }, 4, Os.BLACK);
-            canvas.fillRect(.{ .x = sh_x + 16, .y = bar_y + 32, .w = 72, .h = 72 }, Os.BLACK);
+            canvas.strokeRect(.{ .x = sh_x, .y = bar_y +| 16, .w = 104, .h = 104 }, 4, Os.BLACK);
+            canvas.fillRect(.{ .x = sh_x +| 16, .y = bar_y +| 32, .w = 72, .h = 72 }, Os.BLACK);
 
             // Flash mode toggle button (right)
             if (w > 220) {
-                canvas.strokeRect(.{ .x = w - 196, .y = bar_y + 24, .w = 160, .h = 88 }, 2, Os.BLACK);
-                canvas.drawText(w - 176, bar_y + 58, "FLASH", Os.BLACK, 2);
+                canvas.strokeRect(.{ .x = w - 196, .y = bar_y +| 24, .w = 160, .h = 88 }, 2, Os.BLACK);
+                canvas.drawText(w - 176, bar_y +| 58, "FLASH", Os.BLACK, 2);
             }
 
             return .{ .screen = .viewfinder, .af_box_drawn = true };
@@ -157,15 +166,15 @@ pub fn Renderer(comptime Os: type) type {
                     photo.height,
                     photo.size_kb,
                 }) catch "";
-                canvas.drawText(px + 24, py + ph + 24, meta, Os.DARK_GRAY, 2);
+                canvas.drawText(px +| 24, py +| ph +| 24, meta, Os.DARK_GRAY, 2);
 
                 // Filmstrip grid below main preview
-                const strip_y: u16 = py + ph + 68;
+                const strip_y: u16 = py +| ph +| 68;
                 const thumb_w: u16 = 140;
                 const max_thumbs = @min(app.gal.count, 6);
                 for (0..max_thumbs) |idx| {
-                    const tx: u16 = 32 + @as(u16, @intCast(idx)) * (thumb_w + 16);
-                    if (tx + thumb_w > w -| 16) break;
+                    const tx: u16 = 32 +| @as(u16, @intCast(idx)) *| (thumb_w + 16);
+                    if (@as(u32, tx) + thumb_w > w -| 16) break;
                     const sel = (idx == app.gal.selected_index);
                     canvas.fillRect(.{ .x = tx, .y = strip_y, .w = thumb_w, .h = 96 }, if (sel) Os.MID_GRAY else Os.LIGHT_GRAY);
                     canvas.strokeRect(.{ .x = tx, .y = strip_y, .w = thumb_w, .h = 96 }, if (sel) 4 else 1, Os.BLACK);
@@ -182,11 +191,11 @@ pub fn Renderer(comptime Os: type) type {
                 const my: u16 = (h -| mh) / 2;
                 canvas.fillRect(.{ .x = mx, .y = my, .w = mw, .h = mh }, Os.WHITE);
                 canvas.strokeRect(.{ .x = mx, .y = my, .w = mw, .h = mh }, 4, Os.BLACK);
-                canvas.drawText(mx + 32, my + 36, "DELETE THIS PHOTO?", Os.BLACK, 2);
-                canvas.strokeRect(.{ .x = mx + 32, .y = my + 120, .w = 220, .h = 64 }, 2, Os.BLACK);
-                canvas.drawText(mx + 76, my + 144, "CANCEL", Os.BLACK, 2);
-                canvas.fillRect(.{ .x = mx + mw -| 252, .y = my + 120, .w = 220, .h = 64 }, Os.BLACK);
-                canvas.drawText(mx + mw -| 208, my + 144, "DELETE", Os.WHITE, 2);
+                canvas.drawText(mx +| 32, my +| 36, "DELETE THIS PHOTO?", Os.BLACK, 2);
+                canvas.strokeRect(.{ .x = mx +| 32, .y = my +| 120, .w = 220, .h = 64 }, 2, Os.BLACK);
+                canvas.drawText(mx +| 76, my +| 144, "CANCEL", Os.BLACK, 2);
+                canvas.fillRect(.{ .x = (mx +| mw) -| 252, .y = my +| 120, .w = 220, .h = 64 }, Os.BLACK);
+                canvas.drawText((mx +| mw) -| 208, my +| 144, "DELETE", Os.WHITE, 2);
                 return .{ .screen = .gallery, .modal_drawn = true };
             }
 
@@ -224,6 +233,10 @@ const TestFbCanvas = struct {
                 return;
             }
             const idx: usize = (@as(usize, y) * self.w + x) / 2;
+            if (idx >= self.pixels.len) {
+                self.oob_writes += 1;
+                return;
+            }
             if ((x & 1) == 0) {
                 self.pixels[idx] = (self.pixels[idx] & 0x0F) | (@as(u8, color) << 4);
             } else {
@@ -244,9 +257,9 @@ const TestFbCanvas = struct {
         pub fn strokeRect(self: *Canvas, r: Rect, thickness: u16, color: u4) void {
             const t = @max(thickness, 1);
             self.fillRect(.{ .x = r.x, .y = r.y, .w = r.w, .h = @min(t, r.h) }, color);
-            self.fillRect(.{ .x = r.x, .y = r.y + r.h -| t, .w = r.w, .h = @min(t, r.h) }, color);
+            self.fillRect(.{ .x = r.x, .y = (r.y +| r.h) -| t, .w = r.w, .h = @min(t, r.h) }, color);
             self.fillRect(.{ .x = r.x, .y = r.y, .w = @min(t, r.w), .h = r.h }, color);
-            self.fillRect(.{ .x = r.x + r.w -| t, .y = r.y, .w = @min(t, r.w), .h = r.h }, color);
+            self.fillRect(.{ .x = (r.x +| r.w) -| t, .y = r.y, .w = @min(t, r.w), .h = r.h }, color);
         }
         pub fn drawHLine(self: *Canvas, x: u16, y: u16, len: u16, color: u4) void {
             self.fillRect(.{ .x = x, .y = y, .w = len, .h = 1 }, color);
@@ -257,7 +270,7 @@ const TestFbCanvas = struct {
         pub fn drawText(self: *Canvas, x: u16, y: u16, text: []const u8, color: u4, scale: u8) void {
             const s: u16 = @max(scale, 1);
             for (text, 0..) |ch, i| {
-                const gx: u16 = x +| @as(u16, @intCast(i)) * (6 * s);
+                const gx: u16 = x +| @as(u16, @intCast(@min(i, std.math.maxInt(u16)))) *| (6 * s);
                 if (gx >= self.w) break;
                 if (ch != ' ') {
                     self.fillRect(.{ .x = gx, .y = y, .w = 4 * s, .h = 6 * s }, color);
@@ -302,4 +315,43 @@ test "camera renderer produces distinct framebuffers for viewfinder, af-lock, ga
     try std.testing.expect(crc_vf != crc_af);
     try std.testing.expect(crc_af != crc_gal);
     try std.testing.expect(crc_gal != crc_del);
+}
+
+test "camera renderer handles narrow canvases and out-of-range EV/AF ROI without panicking" {
+    const R = Renderer(TestFbCanvas);
+    var cam = cam_app.CameraApp.init();
+    cam.onEnter();
+    cam.notice = .flash_thermal_locked;
+
+    const dims = [_]struct { w: u16, h: u16 }{
+        .{ .w = 0, .h = 0 },
+        .{ .w = 16, .h = 16 },
+        .{ .w = 64, .h = 64 },
+        .{ .w = 200, .h = 200 },
+    };
+
+    for (dims) |d| {
+        const buf_len = (@as(usize, d.w) * d.h + 1) / 2;
+        const buf = try std.testing.allocator.alloc(u8, buf_len);
+        defer std.testing.allocator.free(buf);
+        var canvas = TestFbCanvas.Canvas{ .w = d.w, .h = d.h, .pixels = buf };
+
+        cam.screen = .viewfinder;
+        cam.sensor_ctrl.ev_thirds = std.math.minInt(i8);
+        cam.sensor_ctrl.af_roi = .{ .x_pct = 255, .y_pct = 255 };
+        _ = R.draw(&cam, &canvas);
+
+        cam.sensor_ctrl.ev_thirds = std.math.maxInt(i8);
+        _ = R.draw(&cam, &canvas);
+
+        cam.sensor_ctrl.ev_thirds = 0;
+        cam.handleAction(.{ .shutter_press = 100 });
+        cam.handleAction(.open_gallery);
+        _ = R.draw(&cam, &canvas);
+        cam.handleAction(.gallery_request_delete);
+        _ = R.draw(&cam, &canvas);
+        cam.handleAction(.gallery_cancel_delete);
+        cam.handleAction(.open_viewfinder);
+        try std.testing.expectEqual(@as(u32, 0), canvas.oob_writes);
+    }
 }

@@ -45,14 +45,14 @@ pub const TouchController = struct {
                 return .shade_closed;
             }
             const sw: u16 = vw -| 184;
-            if (sw > 0 and input.x >= 148 and input.x <= 148 + sw) {
-                if (input.y + 12 >= 148 and input.y <= 192) {
-                    const pct: u8 = @intCast((@as(u32, input.x - 148) * 100) / sw);
+            if (sw > 0 and input.x >= 148 and input.x <= 148 +| sw) {
+                if (input.y +| 12 >= 148 and input.y <= 192) {
+                    const pct: u8 = @intCast(@min((@as(u32, input.x - 148) * 100) / sw, 100));
                     app.handleAction(.{ .shade_set_warm = pct });
                     return .shade_warm_slider;
                 }
-                if (input.y + 12 >= 220 and input.y <= 264) {
-                    const pct: u8 = @intCast((@as(u32, input.x - 148) * 100) / sw);
+                if (input.y +| 12 >= 220 and input.y <= 264) {
+                    const pct: u8 = @intCast(@min((@as(u32, input.x - 148) * 100) / sw, 100));
                     app.handleAction(.{ .shade_set_cool = pct });
                     return .shade_cool_slider;
                 }
@@ -79,9 +79,9 @@ pub const TouchController = struct {
         for (0..@min(app.reg.count, 4)) |i| {
             const col: u16 = @intCast(i % 2);
             const row: u16 = @intCast(i / 2);
-            const cx: u16 = card_gap + col * (card_w + card_gap);
-            const cy: u16 = 32 + row * (card_h + card_gap);
-            if (input.x >= cx and input.x < cx + card_w and input.y >= cy and input.y < cy + card_h) {
+            const cx: u16 = card_gap +| col *| (card_w +| card_gap);
+            const cy: u16 = 32 +| row *| (card_h +| card_gap);
+            if (input.x >= cx and input.x < cx +| card_w and input.y >= cy and input.y < cy +| card_h) {
                 app.handleAction(.{ .select_tile_index = i });
                 app.handleAction(.launch_selected);
                 return .core_card_launch;
@@ -96,8 +96,8 @@ pub const TouchController = struct {
             for (app.reg.entries[0..app.reg.count], 0..) |*entry, idx| {
                 if (entry.kind != .third_party_fwapp) continue;
                 if (slot_idx >= 3) break;
-                const tx: u16 = 28 + @as(u16, @intCast(slot_idx)) * (tile_w + 28);
-                if (input.x >= tx and input.x < tx + tile_w) {
+                const tx: u16 = 28 +| @as(u16, @intCast(slot_idx)) *| (tile_w +| 28);
+                if (input.x >= tx and input.x < tx +| tile_w) {
                     app.handleAction(.{ .select_tile_index = idx });
                     app.handleAction(.launch_selected);
                     return .fwapp_tile_launch;
@@ -108,8 +108,9 @@ pub const TouchController = struct {
 
         // Recent Activity rows: recent_y = (vh * 68) / 100, items at recent_y + 56 + i*72
         const recent_y: u16 = @intCast((@as(u32, vh) * 68) / 100);
-        if (input.y >= recent_y + 56 and input.x >= 28 and input.x < vw -| 28) {
-            const ridx = (input.y - (recent_y + 56)) / 72;
+        const recent_top: u16 = recent_y +| 56;
+        if (input.y >= recent_top and input.x >= 28 and input.x < vw -| 28) {
+            const ridx = (input.y - recent_top) / 72;
             if (ridx < app.recent_feed.count and ridx < 4) {
                 app.handleAction(.{ .launch_recent_index = ridx });
                 return .recent_item_launch;
@@ -261,14 +262,16 @@ test "launcher interaction handles swipe quick shade, 2x2 core cards, fwapp stri
         .x = 700,
         .y = 120,
     }));
-    try std.testing.expectEqualStrings("dap", home.consumeLaunchIntent().?);
+    const dap_intent = home.consumeLaunchIntent() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("dap", dap_intent);
 
     try std.testing.expectEqual(HitResult.fwapp_tile_launch, TouchController.handleTouch(&home, 1072, 1408, .{
         .kind = .tap,
         .x = 120,
         .y = 640,
     }));
-    try std.testing.expectEqualStrings("notes.fwapp", home.consumeLaunchIntent().?);
+    const notes_intent = home.consumeLaunchIntent() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("notes.fwapp", notes_intent);
 
     // Hall cover closes -> sleeps & saves frontlight; opens -> wakes & restores frontlight.
     var hall = HallCoverController{};
