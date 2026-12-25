@@ -317,6 +317,8 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
 
         const id_val = extractAttr(tag, "id") orelse continue;
         const href_val = extractAttr(tag, "href") orelse continue;
+        if (id_val.len == 0 or href_val.len == 0) continue;
+        if (pkg.findManifestById(id_val) != null) continue;
         pkg.total_manifest_count += 1;
         if (pkg.manifest_count >= MAX_MANIFEST_ITEMS) {
             pkg.truncated = true;
@@ -349,11 +351,16 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
     while (cursor < xml.len) {
         const rel = std.mem.indexOf(u8, xml[cursor..], "<itemref") orelse break;
         const start = cursor + rel;
+        if (start + 8 < xml.len and !isTagDelimiter(xml[start + 8])) {
+            cursor = start + 8;
+            continue;
+        }
         const end_rel = std.mem.indexOfScalar(u8, xml[start..], '>') orelse return error.MalformedTag;
         const tag = xml[start .. start + end_rel + 1];
         cursor = start + end_rel + 1;
 
         const idref = extractAttr(tag, "idref") orelse continue;
+        if (idref.len == 0) continue;
         pkg.total_spine_count += 1;
         if (pkg.spine_count >= MAX_SPINE_ITEMS) {
             pkg.truncated = true;
@@ -438,10 +445,14 @@ pub fn decodeEntity(body: []const u8, out: []u8) usize {
     if (std.mem.eql(u8, body, "hellip")) return writeSlice(out, "...");
 
     if (body[0] == '#' and body.len >= 2) {
-        const cp_opt: ?u21 = if (body[1] == 'x' or body[1] == 'X')
-            std.fmt.parseInt(u21, body[2..], 16) catch null
-        else
-            std.fmt.parseInt(u21, body[1..], 10) catch null;
+        const is_hex = (body[1] == 'x' or body[1] == 'X');
+        const digits = if (is_hex) body[2..] else body[1..];
+        if (digits.len == 0) return 0;
+        for (digits) |ch| {
+            const ok = if (is_hex) std.ascii.isHex(ch) else std.ascii.isDigit(ch);
+            if (!ok) return 0;
+        }
+        const cp_opt: ?u21 = std.fmt.parseInt(u21, digits, if (is_hex) 16 else 10) catch null;
         if (cp_opt) |cp| {
             if (cp == 0 or cp == 0x7F or (cp < 0x20 and cp != '\t' and cp != '\n' and cp != '\r')) return 0;
             if (!std.unicode.utf8ValidCodepoint(cp)) return 0;
@@ -486,7 +497,7 @@ pub fn streamReflowXhtml(
             const tag = xhtml[i .. i + gt_rel + 1];
             const tag_end: u32 = @intCast(i + gt_rel + 1);
 
-            if (isSkippedContainerOpen(tag)) {
+            if (isSkippedContainerOpen(tag) and !isSelfClosingTag(tag)) {
                 if (skip_depth < MAX_XML_NESTING_DEPTH) skip_depth += 1;
             } else if (isSkippedContainerClose(tag)) {
                 if (skip_depth > 0) skip_depth -= 1;
@@ -531,10 +542,17 @@ pub fn streamReflowXhtml(
             }
         }
 
-        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch 1;
-        const step = if (i + seq_len <= xhtml.len) seq_len else 1;
-        appendWordBytes(&line, &word_buf, &word_len, &word_start_byte, xhtml[i .. i + step], @intCast(i + step), max_cols, sink, &emitted);
-        i += step;
+        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch 0;
+        if (seq_len == 1) {
+            appendWordBytes(&line, &word_buf, &word_len, &word_start_byte, xhtml[i .. i + 1], @intCast(i + 1), max_cols, sink, &emitted);
+            i += 1;
+        } else if (seq_len > 1 and i + seq_len <= xhtml.len and (std.unicode.utf8Decode(xhtml[i .. i + seq_len]) catch null) != null) {
+            appendWordBytes(&line, &word_buf, &word_len, &word_start_byte, xhtml[i .. i + seq_len], @intCast(i + seq_len), max_cols, sink, &emitted);
+            i += seq_len;
+        } else {
+            appendWordBytes(&line, &word_buf, &word_len, &word_start_byte, "?", @intCast(i + 1), max_cols, sink, &emitted);
+            i += 1;
+        }
     }
 
     flushWord(&line, &word_buf, &word_len, word_start_byte, @intCast(xhtml.len), max_cols, sink, &emitted);
@@ -681,6 +699,13 @@ fn isSkippedContainerOpen(tag: []const u8) bool {
 
 fn isSkippedContainerClose(tag: []const u8) bool {
     return startsWithTag(tag, "</head") or startsWithTag(tag, "</style") or startsWithTag(tag, "</script");
+}
+
+fn isSelfClosingTag(tag: []const u8) bool {
+    if (tag.len < 3 or tag[tag.len - 1] != '>') return false;
+    var j: usize = tag.len - 1;
+    while (j > 0 and isAsciiSpace(tag[j - 1])) : (j -= 1) {}
+    return j > 0 and tag[j - 1] == '/';
 }
 
 fn isBlockBreakTag(tag: []const u8) bool {

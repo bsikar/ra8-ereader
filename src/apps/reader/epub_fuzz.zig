@@ -347,3 +347,130 @@ test "deterministic PRNG fuzzing across ZIP, DEFLATE, OPF, NCX, XHTML, OPDS, JSO
         }
     }
 }
+
+test "adversarial EPUB3 entities, self-closing skipped containers, deeply nested XHTML, and malformed UTF-8" {
+    // 1. Strict XML 1.0 numeric entity validation rejects signs, underscores, empty hex, surrogates, and control chars.
+    var ent_out: [8]u8 = undefined;
+    const bad_entities = [_][]const u8{
+        "",       "#",      "#x",       "#X",
+        "#+65",   "#-65",   "#6_5",     "#x+41",
+        "#x4_1",  "#0",     "#x1F",     "#x7F",
+        "#xD800", "#xDFFF", "#x110000", "unknown",
+    };
+    for (bad_entities) |ent| {
+        try std.testing.expectEqual(@as(usize, 0), epub_mod.decodeEntity(ent, &ent_out));
+    }
+    try std.testing.expectEqual(@as(usize, 1), epub_mod.decodeEntity("#x41", &ent_out));
+    try std.testing.expectEqual(@as(u8, 'A'), ent_out[0]);
+    try std.testing.expectEqual(@as(usize, 3), epub_mod.decodeEntity("#x2014", &ent_out));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(ent_out[0..3]));
+
+    // 2. Self-closing <script/> / <style/> / <head/> must NOT swallow the remaining chapter text.
+    const self_closing_xhtml = "<html><head/><script src=\"reader.js\"/><style/><body><p>Body survives self-closing tags.</p></body></html>";
+    const sc_idx = epub_mod.indexChapterPages(self_closing_xhtml, 0, .{});
+    try std.testing.expectEqual(@as(usize, 1), sc_idx.page_count);
+    var sc_lines: [8]epub_mod.ReflowLine = undefined;
+    const sc_cnt = try epub_mod.extractPageLines(self_closing_xhtml, &sc_idx, 0, .{}, &sc_lines);
+    try std.testing.expect(sc_cnt >= 1);
+    try std.testing.expectEqualStrings("Body survives self-closing tags.", sc_lines[0].text());
+
+    // 3. Malformed UTF-8 lead bytes before `<p>` must NOT swallow tags and output stays valid UTF-8.
+    const bad_utf8_xhtml = "<html><body><p>pre\xE2<p>after\x80\xC0\xAFok</p></body></html>";
+    const u_idx = epub_mod.indexChapterPages(bad_utf8_xhtml, 0, .{});
+    try std.testing.expectEqual(@as(usize, 1), u_idx.page_count);
+    var u_lines: [8]epub_mod.ReflowLine = undefined;
+    const u_cnt = try epub_mod.extractPageLines(bad_utf8_xhtml, &u_idx, 0, .{}, &u_lines);
+    try std.testing.expect(u_cnt >= 2);
+    for (u_lines[0..u_cnt]) |l| {
+        try std.testing.expect(std.unicode.utf8ValidateSlice(l.text()));
+    }
+    try std.testing.expect(std.mem.indexOf(u8, u_lines[1].text(), "after") != null);
+
+    // 4. Deeply nested XHTML (128 levels of <div><span>) reflows cleanly in O(N) time without stack overflow.
+    var nested_buf: [4096]u8 = undefined;
+    var npos: usize = 0;
+    for (0..128) |_| {
+        const open = "<div><span>";
+        @memcpy(nested_buf[npos .. npos + open.len], open);
+        npos += open.len;
+    }
+    const core_txt = "Deep Leaf";
+    @memcpy(nested_buf[npos .. npos + core_txt.len], core_txt);
+    npos += core_txt.len;
+    for (0..128) |_| {
+        const close = "</span></div>";
+        @memcpy(nested_buf[npos .. npos + close.len], close);
+        npos += close.len;
+    }
+    const n_idx = epub_mod.indexChapterPages(nested_buf[0..npos], 0, .{});
+    try std.testing.expectEqual(@as(usize, 1), n_idx.page_count);
+    const n_cnt = try epub_mod.extractPageLines(nested_buf[0..npos], &n_idx, 0, .{}, &u_lines);
+    try std.testing.expectEqual(@as(usize, 1), n_cnt);
+    try std.testing.expectEqualStrings("Deep Leaf", u_lines[0].text());
+}
+
+test "adversarial OPF duplicate manifest IDs, invalid spine refs, zero-byte and huge-page-count chapters" {
+    // 1. 70 duplicate manifest IDs must not evict real chapters; invalid/dangling spine idrefs leave manifest_index null.
+    var opf_buf: [8192]u8 = undefined;
+    var pos: usize = 0;
+    const pre = "<package><metadata><dc:title>DupTest</dc:title></metadata><manifest>";
+    @memcpy(opf_buf[pos .. pos + pre.len], pre);
+    pos += pre.len;
+    for (0..70) |_| {
+        const dup = "<item id=\"dup\" href=\"dup.xhtml\" media-type=\"application/xhtml+xml\"/>";
+        @memcpy(opf_buf[pos .. pos + dup.len], dup);
+        pos += dup.len;
+    }
+    const tail =
+        "<item id=\"\" href=\"empty.xhtml\" media-type=\"application/xhtml+xml\"/>" ++
+        "<item id=\"real1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/>" ++
+        "</manifest><spine>" ++
+        "<itemref_bogus idref=\"dup\"/>" ++
+        "<itemref idref=\"\"/>" ++
+        "<itemref idref=\"missing_id\"/>" ++
+        "<itemref idref=\"real1\"/>" ++
+        "</spine></package>";
+    @memcpy(opf_buf[pos .. pos + tail.len], tail);
+    pos += tail.len;
+
+    const pkg = try epub_mod.parseOpf(opf_buf[0..pos]);
+    try std.testing.expectEqual(@as(usize, 2), pkg.manifest_count);
+    try std.testing.expect(!pkg.truncated);
+    try std.testing.expectEqual(@as(usize, 2), pkg.spine_count);
+    try std.testing.expectEqual(@as(?u16, null), pkg.spine[0].manifest_index);
+    try std.testing.expectEqualStrings("", pkg.spine[0].href());
+    try std.testing.expect(pkg.spine[1].manifest_index != null);
+    try std.testing.expectEqualStrings("ch1.xhtml", pkg.spine[1].href());
+
+    // 2. Zero-byte and whitespace/tag-only chapters produce 0 pages and return PageOutOfRange cleanly.
+    const empty_idx = epub_mod.indexChapterPages("", 0, .{});
+    try std.testing.expectEqual(@as(usize, 0), empty_idx.page_count);
+    try std.testing.expectEqual(@as(u32, 0), empty_idx.pageForByteOffset(0));
+    try std.testing.expectError(error.PageOutOfRange, empty_idx.locationForPage(0));
+
+    const ws_idx = epub_mod.indexChapterPages("<html><body><p>   \t\r\n  </p></body></html>", 0, .{});
+    try std.testing.expectEqual(@as(usize, 0), ws_idx.page_count);
+
+    // 3. Huge chapter exceeding MAX_CHAPTER_PAGES truncates deterministically without OOB writes.
+    const big_p = "<p>Alpha beta gamma delta epsilon zeta eta theta iota kappa.</p>";
+    const reps: usize = 350;
+    const huge_xhtml = try std.testing.allocator.alloc(u8, big_p.len * reps);
+    defer std.testing.allocator.free(huge_xhtml);
+    for (0..reps) |r| {
+        @memcpy(huge_xhtml[r * big_p.len .. (r + 1) * big_p.len], big_p);
+    }
+    const tiny_page_cfg = epub_mod.ReflowConfig{
+        .viewport_w = 240,
+        .viewport_h = 80,
+        .margins = .{ .top = 4, .bottom = 4, .left = 4, .right = 4 },
+        .font_size_pt = 24,
+        .line_spacing_pct = 150,
+    };
+    const huge_idx = epub_mod.indexChapterPages(huge_xhtml, 0, tiny_page_cfg);
+    try std.testing.expect(huge_idx.truncated);
+    try std.testing.expectEqual(epub_mod.MAX_CHAPTER_PAGES, huge_idx.page_count);
+    try std.testing.expectEqual(
+        @as(u32, @intCast(epub_mod.MAX_CHAPTER_PAGES - 1)),
+        huge_idx.pageForByteOffset(@intCast(huge_xhtml.len)),
+    );
+}

@@ -439,3 +439,116 @@ test "Bounded-memory SyncQueue preserves all protected annotations under 64-book
     try std.testing.expectEqual(@as(usize, 16), q.protectedCount());
     try std.testing.expectEqual(@as(u32, 48), q.evicted_count);
 }
+
+fn buildMultiEntryStoredZip(out: []u8, entries: []const struct { name: []const u8, body: []const u8 }) usize {
+    var pos: usize = 0;
+    var lfh_offsets: [8]u32 = @splat(0);
+    for (entries, 0..) |e, idx| {
+        lfh_offsets[idx] = @intCast(pos);
+        const crc = reader.zip_reader.ieeeCrc32(e.body);
+        std.mem.writeInt(u32, out[pos..][0..4], 0x0403_4b50, .little);
+        std.mem.writeInt(u16, out[pos + 4 ..][0..2], 20, .little);
+        std.mem.writeInt(u16, out[pos + 6 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 8 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 10 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 12 ..][0..2], 0, .little);
+        std.mem.writeInt(u32, out[pos + 14 ..][0..4], crc, .little);
+        std.mem.writeInt(u32, out[pos + 18 ..][0..4], @intCast(e.body.len), .little);
+        std.mem.writeInt(u32, out[pos + 22 ..][0..4], @intCast(e.body.len), .little);
+        std.mem.writeInt(u16, out[pos + 26 ..][0..2], @intCast(e.name.len), .little);
+        std.mem.writeInt(u16, out[pos + 28 ..][0..2], 0, .little);
+        pos += 30;
+        @memcpy(out[pos .. pos + e.name.len], e.name);
+        pos += e.name.len;
+        @memcpy(out[pos .. pos + e.body.len], e.body);
+        pos += e.body.len;
+    }
+
+    const cd_offset: u32 = @intCast(pos);
+    for (entries, 0..) |e, idx| {
+        const crc = reader.zip_reader.ieeeCrc32(e.body);
+        std.mem.writeInt(u32, out[pos..][0..4], 0x0201_4b50, .little);
+        std.mem.writeInt(u16, out[pos + 4 ..][0..2], 20, .little);
+        std.mem.writeInt(u16, out[pos + 6 ..][0..2], 20, .little);
+        std.mem.writeInt(u16, out[pos + 8 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 10 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 12 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 14 ..][0..2], 0, .little);
+        std.mem.writeInt(u32, out[pos + 16 ..][0..4], crc, .little);
+        std.mem.writeInt(u32, out[pos + 20 ..][0..4], @intCast(e.body.len), .little);
+        std.mem.writeInt(u32, out[pos + 24 ..][0..4], @intCast(e.body.len), .little);
+        std.mem.writeInt(u16, out[pos + 28 ..][0..2], @intCast(e.name.len), .little);
+        std.mem.writeInt(u16, out[pos + 30 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 32 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 34 ..][0..2], 0, .little);
+        std.mem.writeInt(u16, out[pos + 36 ..][0..2], 0, .little);
+        std.mem.writeInt(u32, out[pos + 38 ..][0..4], 0, .little);
+        std.mem.writeInt(u32, out[pos + 42 ..][0..4], lfh_offsets[idx], .little);
+        pos += 46;
+        @memcpy(out[pos .. pos + e.name.len], e.name);
+        pos += e.name.len;
+    }
+
+    const cd_size: u32 = @intCast(pos - cd_offset);
+    std.mem.writeInt(u32, out[pos..][0..4], 0x0605_4b50, .little);
+    std.mem.writeInt(u16, out[pos + 4 ..][0..2], 0, .little);
+    std.mem.writeInt(u16, out[pos + 6 ..][0..2], 0, .little);
+    std.mem.writeInt(u16, out[pos + 8 ..][0..2], @intCast(entries.len), .little);
+    std.mem.writeInt(u16, out[pos + 10 ..][0..2], @intCast(entries.len), .little);
+    std.mem.writeInt(u32, out[pos + 12 ..][0..4], cd_size, .little);
+    std.mem.writeInt(u32, out[pos + 16 ..][0..4], cd_offset, .little);
+    std.mem.writeInt(u16, out[pos + 20 ..][0..2], 0, .little);
+    pos += 22;
+    return pos;
+}
+
+test "Adversarial synthetic EPUB3 archives fail closed on corrupt ZIP/container/OPF and recover cleanly on valid UTF-8 RTL EPUB3" {
+    var zip_buf: [4096]u8 = @splat(0);
+    var scratch: [4096]u8 = undefined;
+
+    // 1. Zip-slip rootfile path inside META-INF/container.xml fails closed.
+    const z_slip_len = buildMultiEntryStoredZip(&zip_buf, &.{
+        .{ .name = "META-INF/container.xml", .body = "<container><rootfiles><rootfile full-path=\"../escape.opf\"/></rootfiles></container>" },
+    });
+    try std.testing.expectError(error.MissingRootfile, reader.catalog_scanner.scanEpubBytes(zip_buf[0..z_slip_len], &scratch));
+
+    // 2. Valid container pointing to missing OPF fails closed with EntryNotFound.
+    const z_miss_len = buildMultiEntryStoredZip(&zip_buf, &.{
+        .{ .name = "META-INF/container.xml", .body = "<container><rootfiles><rootfile full-path=\"OEBPS/missing.opf\"/></rootfiles></container>" },
+    });
+    try std.testing.expectError(error.EntryNotFound, reader.catalog_scanner.scanEpubBytes(zip_buf[0..z_miss_len], &scratch));
+
+    // 3. OPF with empty spine fails closed with InvalidOpf.
+    const z_empty_spine = buildMultiEntryStoredZip(&zip_buf, &.{
+        .{ .name = "META-INF/container.xml", .body = "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>" },
+        .{ .name = "OEBPS/content.opf", .body = "<package><metadata><dc:title>NoSpine</dc:title></metadata><manifest/><spine/></package>" },
+    });
+    try std.testing.expectError(error.InvalidOpf, reader.catalog_scanner.scanEpubBytes(zip_buf[0..z_empty_spine], &scratch));
+
+    // 4. Valid synthetic EPUB3 with entities, RTL progression, and chapters scans cleanly into LibraryShelf.
+    const valid_opf =
+        "<package version=\"3.0\"><metadata>" ++
+        "<dc:title>Waves &amp; Light &#x2014; Vol. 1</dc:title>" ++
+        "<dc:creator>Ada Lovelace</dc:creator>" ++
+        "<dc:language>ja</dc:language>" ++
+        "</metadata><manifest>" ++
+        "<item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/>" ++
+        "</manifest><spine page-progression-direction=\"rtl\"><itemref idref=\"c1\"/></spine></package>";
+    const z_ok_len = buildMultiEntryStoredZip(&zip_buf, &.{
+        .{ .name = "mimetype", .body = "application/epub+zip" },
+        .{ .name = "META-INF/container.xml", .body = "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>" },
+        .{ .name = "OEBPS/content.opf", .body = valid_opf },
+        .{ .name = "OEBPS/ch1.xhtml", .body = "<html><head/><script src=\"x.js\"/><body><p>Hello EPUB3</p></body></html>" },
+    });
+    const info = try reader.catalog_scanner.scanEpubBytes(zip_buf[0..z_ok_len], &scratch);
+    try std.testing.expectEqualStrings("Waves & Light \xE2\x80\x94 Vol. 1", info.title());
+    try std.testing.expectEqualStrings("Ada Lovelace", info.author());
+    try std.testing.expect(info.rtl_progression);
+    try std.testing.expectEqual(@as(u32, 1), info.spine_count);
+    try std.testing.expectEqual(@as(u32, 4), info.zip_file_count);
+
+    var shelf = reader.LibraryShelf{};
+    const added = try shelf.addBook(info.toLibraryBookInput("/books/synth.epub", 1_766_700_000));
+    try std.testing.expectEqual(info.bookId32(), added.id);
+    try std.testing.expectEqual(@as(usize, 1), shelf.book_count);
+}
