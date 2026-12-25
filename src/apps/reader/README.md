@@ -1,0 +1,33 @@
+# E-Reader App (`src/apps/reader/`)
+
+First-party E-Reader application module for `bsikar/ra8-ereader`, built on `libs/fw_os/` with zero heap allocation in the steady-state tick loop and freestanding Cortex-M85 compatibility.
+
+## Module Layout
+
+| File | Responsibility |
+| --- | --- |
+| `library.zig` | Book shelf, grid/list layout metrics, bitmask collections, sort/filter, reading progress %, and `FullTextSearchProvider` contract for `libs/fw_library`. |
+| `reader.zig` | EPUB/CBZ/CBR/Manga (RTL)/Longstrip reader state machine, tap-zone/swipe/hardware-button navigation, pinch & double-tap zoom with pan clamping, TOC jump + return stack, progress save/resume, and E-Ink refresh hinting. |
+| `annotations.zig` | Bookmarks, highlights, notes, CRC-32 binary round-trip serialization, and zero-heap Markdown/JSON export. |
+| `translate_overlay.zig` | Offline Ethos-U55 NPU manga speech-bubble translation overlay state machine, source/target language switching, confidence badges, per-bubble original-text peek, and graceful fallback when NPU is unavailable or thermal-throttled. |
+| `sync.zig` | OPDS 1.2 Atom catalog browser, Calibre/LAN drop upload session state, KOSync bi-directional conflict resolution policies, and USB-MSC host-mount lock & safe-eject rescan hook. |
+| `settings.zig` | Typography (font family/size, margins, line spacing), dual cool/warm frontlight presets with gamma PWM duty mixing, GC16 cadence policy, RTL default, and CRC-32 binary persistence. |
+| `controller.zig` | Screen router and unified E-Reader controller coordinating shelf, reader engine, annotations, NPU overlay, sync, and settings. |
+| `app.zig` | `fw_os.App` vtable adapter (`ReaderApp`) mapping `fw_os.Event` inputs, syncing frontlight & GC16 cadence to `fw_os.AppContext`, and rendering 16-gray E-Ink screens onto `fw_os.Canvas`. |
+| `root.zig` | Package facade re-exporting all sub-modules and `ReaderApp`. |
+
+## Testing
+
+Every domain sub-module is standalone-testable on host with `zig test`:
+
+```sh
+zig test src/apps/reader/settings.zig
+zig test src/apps/reader/library.zig
+zig test src/apps/reader/annotations.zig
+zig test src/apps/reader/translate_overlay.zig
+zig test src/apps/reader/sync.zig
+zig test src/apps/reader/reader.zig
+zig test src/apps/reader/controller.zig
+```
+
+Full `fw_os.App` integration tests run with `fw_os` wired via `zig build test` in `bsikar/ra8-ereader`.
