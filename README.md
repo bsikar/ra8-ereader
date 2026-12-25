@@ -20,6 +20,7 @@ Pure-Zig dual-core product firmware, RA8P1 board BSP, first-party `fw_os` apps, 
 | `src/apps/` | First-party `fw_os` apps: `launcher`, `reader`, `dap`, `camera`, `settings` |
 | `emu/` | Custom `ereader` `BoardRegistry` plugin (15 virtual RIIC ICs, `1072x1448` EPD, `history_frames=240` rewind, `ra8-ereader-mcp` stdio & `--mcp-http`) |
 | `verify.zon` | Dual-core RA8P1 EIL verification contract for `ra8_verify` / `ra8_eil` |
+| `tools/` | Hardware parity, hygiene, deterministic SBOM, and EPUB library verification scripts (`--selftest`) |
 | `content/library/` | Bundled 64 public-domain EPUB library (Git LFS) |
 
 ### Reusable Platform Libraries (`-Dfw-root=<ra8-firmware>`)
@@ -33,7 +34,7 @@ Pure-Zig dual-core product firmware, RA8P1 board BSP, first-party `fw_os` apps, 
 
 <img src="docs/audio_signal_path.svg" alt="Audio signal path: digital I2S source mux, CPU1 zero-heap DSP pipeline, ES9039Q2M DAC, dual portable/desktop analog stages, Omron break-before-make output relays, and TLV320ADC5120 capture path" width="100%">
 
-Hardware and firmware interlocks (relay break-before-make, 3.5 mm SE HV lockout, USB-PD >= 20 W desktop gate, thermal tiers, 2S LiPo clamps, wet-port/wet-jack inhibits, camera reverse-order shutdown, EPD HV sequencing, and `LTC2954` `KILL#` latch) are specified in [`docs/safety_invariants.md`](docs/safety_invariants.md).
+Hardware and firmware interlocks (relay break-before-make, 3.5 mm SE HV lockout, USB-PD >= 20 W desktop gate, thermal tiers, 2S LiPo clamps, wet-port/wet-jack inhibits, camera reverse-order shutdown, EPD HV sequencing, and `LTC2954` `KILL#` latch) are specified in [`docs/safety_invariants.md`](docs/safety_invariants.md); cold-boot sequencing, I2C isolation, and live emulator fault knobs are detailed in [`docs/bringup_and_debug.md`](docs/bringup_and_debug.md).
 
 ## Building & Verification
 
@@ -52,6 +53,12 @@ zig build freestanding -Dfw-root=../ra8-firmware
 zig build test-emu -Dwith-emu=true --fork=../ra8-emulator
 zig build mcp -Dwith-emu=true --fork=../ra8-emulator
 zig build mcp-http -Dwith-emu=true --fork=../ra8-emulator
+
+# Hardware parity, hygiene, deterministic SBOM, and EPUB library gates
+python3 tools/check_driver_parity.py --root . --fw-root ../ra8-firmware
+python3 tools/check_ereader_hygiene.py --root .
+python3 tools/gen_release_sbom.py --root . --selftest
+python3 tools/verify_library_manifest.py --root .
 ```
 
 ## License

@@ -14,7 +14,7 @@ CPU0 (`Cortex-M85` @ 1 GHz, `src/main.zig`, MRAM `0x0201_0000`) executes `board_
 | 2 | `initSdram` | 64 MiB 16-bit `IS42S16320F-6BLI` (`0x6800_0000`) SDRAMC init + walk-1 / alias test |
 | 3 | `initOspiNor` | 64 MiB `IS25LX512M-JHLE` on `OSPI0 CS1` (`0x9000_0000`), verify JEDEC `0x9D 0x5A 0x1A` + XIP |
 | 4 | `holdPowerLatch` | Drive `LTC2954` `POWER_KILL_N` (`P207`) HIGH to latch `MAIN_PWR_EN` |
-| 5 | `probeI2cAndIsolators` | Initialize `RIIC0/1/2` (`ICE=1`, `BBSY=0`); confirm `PCA9306` isolators (`U301`, `U328`, `U404`, `U424`) |
+| 5 | `probeI2cAndIsolators` | Initialize `RIIC0/1/2` (`ICE=1`, `BBSY=0`); confirm `PCA9306` isolators (`U301`, `U304`, `U328`, `U404`, `U424`) |
 | 6 | `probePdChargerProxy` | Probe `TPS25751S` (`0x20`/`0x21`) and verify `BQ25798` (`0x6B`) via `I2Cr`/`I2Cw` 4CC proxy |
 | 7 | `checkFuelGaugePor` | Read `MAX17261` (`0x36`), handle POR recovery, enforce minimum `VBAT` boot floor |
 | 8 | `checkThermalGate` | Sample `TMP1075` (`0x49`); refuse boot and release `KILL#` if above critical thermal limit |
@@ -68,7 +68,7 @@ Always unlock with `PRCR = 0xA502` and `VBTBER.VBAE = 0x08` before accessing `VB
 | :--- | :--- | :--- | :--- |
 | `I2C_PD_LOCAL` | `TPS25751` Port A `I2Cc` | `CAT24C512` (`0x50`), `BQ25798` (`0x6B`) | Private bus; MCU accesses `0x6B` ONLY via `0x20` `I2Cr`/`I2Cw` 4CC proxy |
 | `I2C_PWR` | `RA8P1 IIC2_A` (`P709`/`P708`) | `TPS25751` A (`0x20`), B (`0x21`), `TPS61052` (`0x33`), `MAX17261` (`0x36`), `TMP1075` (`0x49`), `TPS651851` (`0x68`) | `U301 PCA9306` isolates `0x68` until `PERIPH_5V_EN` rises |
-| `I2C_SENS` | `RA8P1 IIC0_A` (`P410`/`P409`) | `LIS2DTW12` (`0x18`), `TT21100` (`0x24`), `XU316` (`0x42`), `OPT4001` (`0x44`), `ES9039Q2M` (`0x48`), `TLV320ADC5120` (`0x4E`) | `U404`/`U424 PCA9306` isolate audio ICs when `AUDIO_DIG_EN` / `AUDIO_AUX_EN` off |
+| `I2C_SENS` | `RA8P1 IIC0_A` (`P410`/`P409`) | `LIS2DTW12` (`0x18`), `TT21100` (`0x24`), `XU316` (`0x42`), `OPT4001` (`0x44`), `ES9039Q2M` (`0x48`), `TLV320ADC5120` (`0x4E`) | `U304 PCA9306` isolates `0x24` (`TP_PWR_EN`); `U404`/`U424` isolate audio ICs (`AUDIO_DIG_EN`/`AUDIO_AUX_EN`) |
 | `IIC1_CAM` | `RA8P1 IIC1_A` (`P512`/`P511`) | `DW9807` VCM (`0x0C`), `IMX708` (`0x1A`) | `U328 PCA9306` (`VREF2=EN` tied to `CAM_3V3`); `OV5640` (`0x3C`) unpopulated |
 | `I2C_PDB_LOCAL` | `TPS25751` Port B `I2Cc` | `CAT24C512` (`0x50`) | Private patch EEPROM for Port B |
 
@@ -106,6 +106,12 @@ zig build test-emu -Dwith-emu=true --fork /path/to/ra8-emulator
 # 5. Launch MCP server for interactive register/EPD/fault inspection
 zig build mcp -Dwith-emu=true --fork /path/to/ra8-emulator
 zig build mcp-http -Dwith-emu=true --fork /path/to/ra8-emulator
+
+# 6. Run repository parity, hygiene, SBOM, and EPUB library verification gates (plus --selftest)
+python3 tools/check_driver_parity.py --root . --fw-root /path/to/ra8-firmware
+python3 tools/check_ereader_hygiene.py --root .
+python3 tools/gen_release_sbom.py --root . --selftest
+python3 tools/verify_library_manifest.py --root .
 ```
 
 ### Live Virtual-Board Fault Injection (`emu/board.zig` `Mounted.control`)
@@ -116,16 +122,20 @@ Use `ra8-ereader-mcp` (stdio or Mode-3 `--mcp-http` with Bearer auth and SSE kee
 | :--- | :--- | :--- |
 | `pd.contract` | `<mv>,<ma>` (`0,0` unplug) | Negotiate `>= 20 W` desktop gate (`15000,3000`) or inject sudden PD drop |
 | `pd.wet` | `0` or `1` | Trigger `WET_PORT_FAULT_N` (`P006`) SBU liquid lockout |
-| `thermal.temp_mc` | milli-Celsius (`i32`) | Trip `TMP1075` foldback (`50000`) or critical `KILL#` (`62000`) |
+| `thermal.temp_mc` / `thermal.stuck_low` | milli-Celsius (`i32`) / `0\|1` | Trip `TMP1075` foldback (`50000`), critical `KILL#` (`62000`), or stuck-low bus fault |
+| `pmic.nack` / `als.crc_fault` | `0\|1` | Inject `TPS651851` (`0x68`) I2C NACK or `OPT4001` 4-bit CRC corruption |
 | `battery.set` | `<soc>,<pack_mv>,<ma>` | Simulate low/critical battery hysteresis or high discharge current |
+| `frontlight.set` | `<cool>,<warm>` | Drive dual `TPS61165` cool/warm frontlight brightness channels |
+| `epd.fill` / `epd.refresh` | `<gray4>` / `<mode>` | Fill `1072x1448` Carta 1300 framebuffer and trigger virtual EPD refresh |
 | `amp.moisture` | `<jack35_mv>,<jack44_mv>` | Inject wet headphone jack ADC (`1500` mV) -> `MoistureLockout` |
+| `cam.af_target` | `0..1023` | Set `IMX708`/`DW9807` focus target for contrast-sweep AF testing |
 | `als.lux` | `<lux>` | Drive `OPT4001` (`0x44`) ambient-light curve & `ALS_INT_N` (`P011`) |
 | `accel.orientation` | `portrait\|landscape_cw\|...` | Rotate `LIS2DTW12` (`0x18`) orientation state |
 | `accel.drop` | `freefall\|impact\|clear` | Inject accelerometer freefall/impact interrupt |
 | `cover.set` | `open\|closed` | Toggle `DRV5032` Hall cover (`COVER_INT_N` `P412` / `IRQ20-DS`) |
 | `xu316.stream` | `<format>,<rate>` | Switch `XU316` (`0x42`) PCM / DoP / `dsd_native,dsd512` stream state |
 | `xu316.volume` | `<half_db>,<muted>` | Sync UAC2 host volume & mute to `ES9039Q2M` |
-| `power.button_ms` | `<duration_ms>` | Test short wake press vs long-press graceful shutdown / timeout kill |
+| `power.button_ms` / `power.cycle` | `<duration_ms>` / *(empty)* | Test wake press, graceful shutdown / timeout kill, or cold power-cycle |
 | `sd.present` / `wifi.fault` | `0\|1` / `timeout\|drop\|clear` | Test microSD hot-remove and `ESP32-C6` reconnect/captive-portal backoff |
 | `faults.clear` | *(empty)* | Reset latched emulator fault counters between test phases |
 

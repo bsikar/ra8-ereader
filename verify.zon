@@ -70,7 +70,7 @@
                 .name = "i2c_thermal_tmp1075_bus_low",
                 .checkpoint = .{ .at_virtual_ms = 50 },
                 .actions = .{
-                    .{ .at_offset_ms = 5, .kind = .{ .i2c_bus_low = .{ .bus = 0, .duration_ms = 20 } } },
+                    .{ .at_offset_ms = 5, .kind = .{ .i2c_bus_low = .{ .bus = 2, .duration_ms = 20 } } },
                 },
                 .expect = .{
                     .no_crash = true,
