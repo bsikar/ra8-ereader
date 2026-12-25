@@ -1,0 +1,233 @@
+---
+name: ci
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ra8-ereader-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+  security-events: write
+
+env:
+  ZIG_VERSION: "0.17.0"
+  ZIG_LINUX_X86_64_SHA256: "1cbe9df94a990f459160a8a3d521164a3b55f4a531a5d58c5d999850c3f6f466"
+
+jobs:
+  build-and-test:
+    name: Zig fmt, unit tests, tools & corpus gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository with LFS library corpus
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Run Python verification tool selftests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/verify_library_manifest.py --selftest
+          python3 tools/check_ereader_hygiene.py --selftest
+          python3 tools/check_driver_parity.py --selftest
+          python3 tools/gen_release_sbom.py --selftest
+          python3 tools/epub_compile/src/epub_compile.py --selftest
+
+      - name: Enforce hygiene, EPUB manifest, parity & deterministic SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/check_ereader_hygiene.py --root .
+          python3 tools/verify_library_manifest.py --root . --expected-count 64
+          python3 tools/check_driver_parity.py --root .
+          sbom_path="${RUNNER_TEMP}/ra8-ereader-sbom.json"
+          python3 tools/gen_release_sbom.py --root . --out "${sbom_path}"
+          python3 tools/gen_release_sbom.py --root . --check "${sbom_path}"
+
+      - name: Install pinned Zig toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          url="https://ziglang.org/download/${ZIG_VERSION}/${tarball}"
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${tmp}/${tarball}"
+          printf '%s  %s\n' "${ZIG_LINUX_X86_64_SHA256}" "${tmp}/${tarball}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/zig"
+          tar -xJf "${tmp}/${tarball}" --strip-components=1 -C "${RUNNER_TEMP}/zig"
+          rm -rf "${tmp}"
+          echo "${RUNNER_TEMP}/zig" >> "${GITHUB_PATH}"
+
+      - name: Check Zig formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          zig version
+          zig build fmt-check
+          test "$(find . -name '*_test.zig' -not -path '*/.git*' | wc -l)" -eq 0
+          if [ -f verify.zon ]; then
+            zig fmt --check verify.zon
+          fi
+
+      - name: Run standalone host unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          zig build test --summary all
+
+  freestanding-and-verify:
+    name: Full 12-lib + 7 E2E, freestanding ELFs & EIL
+    needs: [build-and-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout ra8-ereader
+        uses: actions/checkout@v4
+        with:
+          path: ra8-ereader
+          lfs: false
+
+      - name: Checkout ra8-firmware (8-domain libs + tools/host_ar + ra8_verify + ra8_eil)
+        uses: actions/checkout@v4
+        with:
+          repository: bsikar/ra8-firmware
+          ref: dev
+          path: ra8-firmware
+          lfs: false
+
+      - name: Enforce cross-repo hardware parity with ra8-firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          fw_root="$(pwd)/ra8-firmware"
+          cd ra8-ereader
+          python3 tools/check_driver_parity.py --root . --fw-root "${fw_root}"
+
+      - name: Install pinned Zig toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          url="https://ziglang.org/download/${ZIG_VERSION}/${tarball}"
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${tmp}/${tarball}"
+          printf '%s  %s\n' "${ZIG_LINUX_X86_64_SHA256}" "${tmp}/${tarball}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/zig"
+          tar -xJf "${tmp}/${tarball}" --strip-components=1 -C "${RUNNER_TEMP}/zig"
+          rm -rf "${tmp}"
+          echo "${RUNNER_TEMP}/zig" >> "${GITHUB_PATH}"
+
+      - name: Run 12-lib + 7 E2E suites and build freestanding MRAM ELFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          fw_root="$(pwd)/ra8-firmware"
+          cd ra8-ereader
+          for suite in \
+            tests/security_ota_e2e.zig \
+            tests/library_stress.zig \
+            tests/ui_shell_e2e.zig \
+            tests/media_dsp_e2e.zig \
+            tests/comms_opds_e2e.zig \
+            tests/dual_core_ipc_e2e.zig \
+            tests/power_thermal_e2e.zig; do
+            test -f "${suite}"
+            grep -Fq "\"${suite}\"" build.zig
+          done
+          zig build test -Dfw-root="${fw_root}" --summary all
+          zig build freestanding -Dfw-root="${fw_root}" --summary all
+          python3 "${fw_root}/scripts/checks/check_freestanding_runtime.py" \
+            --elf zig-out/bin/ra8_ereader_cpu0_m85.elf \
+            --elf zig-out/bin/ra8_ereader_cpu1_m33.elf
+
+      - name: Verify imported book packages and host tools against ra8-firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in fw_book fw_zoom fw_reflow; do
+            (cd "ra8-ereader/packages/${pkg}" && zig build test -j1 --summary all)
+          done
+          for tool in image_pyramid rabook_imagepack; do
+            (cd "ra8-ereader/tools/${tool}" && zig build test -j1 --summary all)
+          done
+
+      - name: Validate verify.zon and run dual-core ra8_eil verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d ra8-firmware/tools/ra8_verify ] && [ -f ra8-ereader/verify.zon ]; then
+            zig build --build-file ra8-firmware/tools/ra8_verify/build.zig --release=safe
+            ./ra8-firmware/tools/ra8_verify/zig-out/bin/ra8_verify \
+              validate ra8-ereader/verify.zon
+            ./ra8-firmware/tools/ra8_verify/zig-out/bin/ra8_verify manifest export-json \
+              --repo-root ra8-ereader \
+              --out ra8-ereader/zig-out/verify/manifest.json
+          fi
+          if [ -d ra8-firmware/tools/eil_harness ] && \
+            [ -f ra8-ereader/zig-out/verify/manifest.json ]; then
+            zig build --build-file ra8-firmware/tools/eil_harness/build.zig \
+              --release=safe -Demu-optimize=ReleaseFast
+            ./ra8-firmware/tools/eil_harness/zig-out/bin/ra8_eil run \
+              --manifest ra8-ereader/zig-out/verify/manifest.json \
+              --repo-root ra8-ereader \
+              --artifacts ra8-ereader/zig-out/eil-artifacts \
+              -j 2
+          fi
+
+      - name: Upload EIL SARIF report
+        if: always() && hashFiles('ra8-ereader/zig-out/eil-artifacts/eil-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ra8-ereader/zig-out/eil-artifacts/eil-results.sarif
+
+  test-emu:
+    name: Custom BoardRegistry plugin & MCP probe (test-emu)
+    needs: [build-and-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout ra8-ereader
+        uses: actions/checkout@v4
+        with:
+          path: ra8-ereader
+          lfs: false
+
+      - name: Checkout ra8-emulator
+        uses: actions/checkout@v4
+        with:
+          repository: bsikar/ra8-emulator
+          ref: dev
+          path: ra8-emulator
+          lfs: false
+
+      - name: Install pinned Zig toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          url="https://ziglang.org/download/${ZIG_VERSION}/${tarball}"
+          tmp="$(mktemp -d)"
+          curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${tmp}/${tarball}"
+          printf '%s  %s\n' "${ZIG_LINUX_X86_64_SHA256}" "${tmp}/${tarball}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/zig"
+          tar -xJf "${tmp}/${tarball}" --strip-components=1 -C "${RUNNER_TEMP}/zig"
+          rm -rf "${tmp}"
+          echo "${RUNNER_TEMP}/zig" >> "${GITHUB_PATH}"
+
+      - name: Run virtual ereader emulator suite and MCP probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          emu_root="$(pwd)/ra8-emulator"
+          cd ra8-ereader
+          zig build test-emu -Dwith-emu=true --fork "${emu_root}" --summary all
+          zig build -Dwith-emu=true --fork "${emu_root}"
+          ./zig-out/bin/ra8-ereader-mcp --probe
