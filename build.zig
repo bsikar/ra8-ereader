@@ -116,6 +116,89 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "fw_os", .module = fw_os_mod.? }},
         });
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = reader_mod })).step);
+
+        // Cross-subsystem E2E suites covering all 12 reusable libs, BSP, and apps.
+        const board_e2e_mod = b.createModule(.{
+            .root_source_file = b.path("src/board/root.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        const launcher_e2e_mod = b.createModule(.{
+            .root_source_file = b.path("src/apps/launcher/root.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        const e2e_specs = [_]struct { path: []const u8, imports: []const std.Build.Module.Import }{
+            .{
+                .path = "tests/security_ota_e2e_test.zig",
+                .imports = &.{
+                    .{ .name = "fw_os_security", .module = fw_os_security_mod.? },
+                    .{ .name = "fw_os_sync", .module = fw_os_sync_mod.? },
+                    .{ .name = "fw_os_diagnostics", .module = fw_os_diagnostics_mod.? },
+                },
+            },
+            .{
+                .path = "tests/library_stress_test.zig",
+                .imports = &.{
+                    .{ .name = "reader", .module = reader_mod },
+                    .{ .name = "fw_drv_display", .module = fw_drv_display_mod.? },
+                    .{ .name = "fw_os_sync", .module = fw_os_sync_mod.? },
+                    .{ .name = "fw_os_security", .module = fw_os_security_mod.? },
+                },
+            },
+            .{
+                .path = "tests/ui_shell_e2e_test.zig",
+                .imports = &.{
+                    .{ .name = "fw_os", .module = fw_os_mod.? },
+                    .{ .name = "fw_drv_display", .module = fw_drv_display_mod.? },
+                    .{ .name = "launcher", .module = launcher_e2e_mod },
+                },
+            },
+            .{
+                .path = "tests/media_dsp_e2e_test.zig",
+                .imports = &.{
+                    .{ .name = "fw_drv_audio", .module = fw_drv_audio_mod.? },
+                    .{ .name = "fw_drv_camera", .module = fw_drv_camera_mod.? },
+                    .{ .name = "fw_drv_display", .module = fw_drv_display_mod.? },
+                },
+            },
+            .{
+                .path = "tests/comms_opds_e2e_test.zig",
+                .imports = &.{
+                    .{ .name = "fw_drv_comms", .module = fw_drv_comms_mod.? },
+                    .{ .name = "fw_os_sync", .module = fw_os_sync_mod.? },
+                    .{ .name = "fw_os_security", .module = fw_os_security_mod.? },
+                },
+            },
+            .{
+                .path = "tests/dual_core_ipc_e2e_test.zig",
+                .imports = &.{
+                    .{ .name = "board", .module = board_e2e_mod },
+                    .{ .name = "fw_drv_power", .module = fw_drv_power_mod.? },
+                    .{ .name = "fw_drv_audio", .module = fw_drv_audio_mod.? },
+                    .{ .name = "fw_drv_rtc", .module = fw_drv_rtc_mod.? },
+                    .{ .name = "fw_drv_comms", .module = fw_drv_comms_mod.? },
+                },
+            },
+            .{
+                .path = "tests/power_thermal_e2e_test.zig",
+                .imports = &.{
+                    .{ .name = "board", .module = board_e2e_mod },
+                    .{ .name = "fw_drv_power", .module = fw_drv_power_mod.? },
+                    .{ .name = "fw_os_diagnostics", .module = fw_os_diagnostics_mod.? },
+                    .{ .name = "fw_drv_rtc", .module = fw_drv_rtc_mod.? },
+                },
+            },
+        };
+        for (e2e_specs) |spec| {
+            const e2e_mod = b.createModule(.{
+                .root_source_file = b.path(spec.path),
+                .target = target,
+                .optimize = optimize,
+                .imports = spec.imports,
+            });
+            test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = e2e_mod })).step);
+        }
     }
 
     const cpu0_mod = b.createModule(.{
@@ -269,6 +352,7 @@ pub fn build(b: *std.Build) void {
             b.path("build.zig.zon"),
             b.path("src"),
             b.path("emu"),
+            b.path("tests"),
         },
         .check = true,
     });
