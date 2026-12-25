@@ -55,9 +55,35 @@ pub fn bootCpu1() callconv(.c) noreturn {
     while (true) {}
 }
 
+fn faultSpin() callconv(.c) noreturn {
+    while (true) {}
+}
+
+const cpu1_initial_sp: usize = board.linker_contract.sram_cpu1_audio.base + board.linker_contract.sram_cpu1_audio.size;
+
+const cpu1_vector_table = [16]*const anyopaque{
+    @ptrFromInt(cpu1_initial_sp),
+    @ptrCast(&bootCpu1),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+};
+
 comptime {
     if (builtin.os.tag == .freestanding) {
         @export(&bootCpu1, .{ .name = "_start" });
+        @export(&cpu1_vector_table, .{ .name = "g_cpu1_vectors", .section = ".vectors" });
     }
 }
 

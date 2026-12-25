@@ -27,6 +27,41 @@ const MinimalSystem = struct {
     pub fn deinit(_: *MinimalSystem) void {}
 };
 
+fn initDefaultsInPlace(comptime T: type, ptr: *T) void {
+    @memset(std.mem.asBytes(ptr), 0);
+    initNonZeroDefaults(T, ptr);
+}
+
+fn initNonZeroDefaults(comptime T: type, ptr: *T) void {
+    const info = @typeInfo(T);
+    switch (info) {
+        .@"struct" => |st| {
+            inline for (st.field_names, st.field_types, st.field_attrs) |fname, FType, fattr| {
+                if (fattr.defaultValue(FType)) |val| {
+                    const bytes = std.mem.asBytes(&val);
+                    const all_zero = comptime blk: {
+                        @setEvalBranchQuota(500_000);
+                        for (bytes) |b| {
+                            if (b != 0) break :blk false;
+                        }
+                        break :blk true;
+                    };
+                    if (!all_zero) {
+                        if (@typeInfo(FType) == .@"struct" and @sizeOf(FType) > 128) {
+                            initNonZeroDefaults(FType, &@field(ptr.*, fname));
+                        } else {
+                            @field(ptr.*, fname) = val;
+                        }
+                    }
+                } else if (@typeInfo(FType) == .@"struct") {
+                    initNonZeroDefaults(FType, &@field(ptr.*, fname));
+                }
+            }
+        },
+        else => {},
+    }
+}
+
 const FullSystem = struct {
     pub const fw_os = @import("fw_os");
     pub const fw_os_audio = @import("fw_os_audio");
@@ -78,9 +113,8 @@ const FullSystem = struct {
     shared_audio: fw_os_audio.SharedSnapshot = .{},
 
     pub fn init(self: *FullSystem) !void {
-        self.* = .{
-            .runtime = fw_os.Os.init(.{}),
-        };
+        initDefaultsInPlace(FullSystem, self);
+        self.runtime = fw_os.Os.init(.{});
         _ = try self.runtime.registerApp(self.launcher_app.asApp());
         _ = try self.runtime.registerApp(self.reader_app.asApp());
         _ = try self.runtime.registerApp(self.dap_app.asApp());
@@ -114,9 +148,35 @@ pub fn bootCpu0() callconv(.c) noreturn {
     while (true) {}
 }
 
+fn faultSpin() callconv(.c) noreturn {
+    while (true) {}
+}
+
+const cpu0_initial_sp: usize = board.linker_contract.dtcm_stack_hot.base + board.linker_contract.dtcm_stack_hot.size;
+
+const cpu0_vector_table = [16]*const anyopaque{
+    @ptrFromInt(cpu0_initial_sp),
+    @ptrCast(&bootCpu0),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+    @ptrCast(&faultSpin),
+};
+
 comptime {
     if (builtin.os.tag == .freestanding) {
         @export(&bootCpu0, .{ .name = "_start" });
+        @export(&cpu0_vector_table, .{ .name = "g_cpu0_vectors", .section = ".vectors" });
     }
 }
 

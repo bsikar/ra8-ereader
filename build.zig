@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Brighton Sikarskie
 
 const std = @import("std");
+const linker_scripts = @import("src/board/linker_scripts.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -52,6 +53,12 @@ pub fn build(b: *std.Build) void {
         const fw_audio_dsp_mod = b.createModule(.{
             .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/dsp/root.zig" }) },
         });
+        const fw_audio_lossless_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/lossless/root.zig" }) },
+        });
+        const fw_audio_lossy_mod = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/lossy/root.zig" }) },
+        });
         fw_os_mod = b.createModule(.{
             .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os/src/fw_os.zig" }) },
         });
@@ -60,6 +67,8 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "fw_rpc", .module = fw_rpc_mod },
                 .{ .name = "fw_audio_dsp", .module = fw_audio_dsp_mod },
+                .{ .name = "fw_audio_lossless", .module = fw_audio_lossless_mod },
+                .{ .name = "fw_audio_lossy", .module = fw_audio_lossy_mod },
             },
         });
         fw_drv_audio_mod = b.createModule(.{
@@ -149,16 +158,28 @@ pub fn build(b: *std.Build) void {
         cpu1_m33_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
         cpu1_m33_mod.addImport("fw_drv_audio", fw_drv_audio_mod.?);
     }
+    const ld_files = b.addWriteFiles();
+    const cpu0_ld = ld_files.add("ra8p1_cpu0_m85.ld", linker_scripts.ra8p1_cpu0_m85_ld);
+    const cpu1_ld = ld_files.add("ra8p1_cpu1_m33.ld", linker_scripts.ra8p1_cpu1_m33_ld);
+
     const cpu0_elf = b.addExecutable(.{
         .name = "ra8_ereader_cpu0_m85.elf",
         .root_module = cpu0_m85_mod,
     });
     cpu0_elf.entry = .{ .symbol_name = "_start" };
+    cpu0_elf.setLinkerScript(cpu0_ld);
+    cpu0_elf.link_gc_sections = true;
+    cpu0_elf.link_function_sections = true;
+    cpu0_elf.link_data_sections = true;
     const cpu1_elf = b.addExecutable(.{
         .name = "ra8_ereader_cpu1_m33.elf",
         .root_module = cpu1_m33_mod,
     });
     cpu1_elf.entry = .{ .symbol_name = "_start" };
+    cpu1_elf.setLinkerScript(cpu1_ld);
+    cpu1_elf.link_gc_sections = true;
+    cpu1_elf.link_function_sections = true;
+    cpu1_elf.link_data_sections = true;
     const fs_step = b.step("freestanding", "Build freestanding Cortex-M85 (cpu0) and Cortex-M33 (cpu1) ELFs");
     fs_step.dependOn(&b.addInstallArtifact(cpu0_elf, .{}).step);
     fs_step.dependOn(&b.addInstallArtifact(cpu1_elf, .{}).step);
