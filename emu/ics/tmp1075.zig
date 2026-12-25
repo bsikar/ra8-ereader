@@ -66,7 +66,7 @@ pub const Tmp1075 = struct {
     }
 
     pub fn encodeTemp12(temp_mc: i32) u16 {
-        const counts: i32 = @divTrunc(temp_mc * 16, 1000);
+        const counts: i64 = @divTrunc(@as(i64, temp_mc) * 16, 1000);
         const clamped: i16 = @intCast(std.math.clamp(counts, -2048, 2047));
         const shifted: i16 = clamped << 4;
         return @bitCast(shifted);
@@ -80,10 +80,13 @@ pub const Tmp1075 = struct {
 
     pub fn i2cWrite(self: *Tmp1075, data: []const u8) i2c.I2cError!void {
         if (data.len == 0) return error.InvalidLength;
+        if (data.len > 1 and (data.len - 1) % 2 != 0) return error.InvalidLength;
         self.reg_ptr = data[0];
-        if (data.len >= 3) {
-            const word: u16 = (@as(u16, data[1]) << 8) | @as(u16, data[2]);
-            switch (self.reg_ptr) {
+        var off: usize = 1;
+        var r = self.reg_ptr;
+        while (off + 1 < data.len) : (off += 2) {
+            const word: u16 = (@as(u16, data[off]) << 8) | @as(u16, data[off + 1]);
+            switch (r) {
                 reg.cfgr => self.reg_cfgr = word,
                 reg.llim => {
                     self.llim_mc = decodeTemp12(word);
@@ -95,6 +98,7 @@ pub const Tmp1075 = struct {
                 },
                 else => {},
             }
+            r +%= 1;
         }
     }
 
@@ -159,4 +163,39 @@ test "TMP1075 encodes 12-bit temperature and trips AUDIO_THERM_ALERT_N with hyst
     try std.testing.expectEqual(@as(u16, 0x0000), (@as(u16, buf[0]) << 8) | buf[1]);
     therm.setStuckLowFault(false);
     try std.testing.expect(therm.alertNPin());
+}
+
+test "TMP1075 extreme i32 temp clamping, hysteresis polarity, stuck-low fault, and invalid lengths" {
+    // Extreme i32 values must clamp cleanly without signed overflow.
+    try std.testing.expectEqual(@as(u16, 0x7FF0), Tmp1075.encodeTemp12(std.math.maxInt(i32)));
+    try std.testing.expectEqual(@as(u16, 0x8000), Tmp1075.encodeTemp12(std.math.minInt(i32)));
+
+    var t = Tmp1075{};
+    // Active-high polarity bit (CFGR bit 10 = 0x0400) + hysteresis band LLIM=50C, HLIM=60C.
+    try t.i2cWrite(&.{ reg.cfgr, 0x04, 0x00, 0x32, 0x00, 0x3C, 0x00 });
+    t.setTempMilliC(55_000);
+    try std.testing.expect(!t.alert_active);
+    try std.testing.expect(!t.alertNPin());
+
+    t.setTempMilliC(61_000);
+    try std.testing.expect(t.alert_active);
+    try std.testing.expect(t.alertNPin());
+
+    // Inside hysteresis band (55C) stays asserted until <= LLIM (50C).
+    t.setTempMilliC(55_000);
+    try std.testing.expect(t.alert_active);
+    t.setTempMilliC(49_000);
+    try std.testing.expect(!t.alert_active);
+
+    // Stuck-low fault forces 0x0000 readback and ALERT=low; invalid lengths rejected.
+    t.fault_stuck_low = true;
+    try std.testing.expect(!t.alertNPin());
+    var rbuf: [2]u8 = undefined;
+    try t.i2cWrite(&.{reg.temp});
+    try std.testing.expectEqual(@as(usize, 2), try t.i2cRead(&rbuf));
+    try std.testing.expectEqual(@as(u16, 0x0000), std.mem.readInt(u16, &rbuf, .big));
+    try std.testing.expectError(error.InvalidLength, t.i2cWrite(&.{}));
+    try std.testing.expectError(error.InvalidLength, t.i2cWrite(&.{ reg.cfgr, 0x04 }));
+    var one: [1]u8 = undefined;
+    try std.testing.expectError(error.InvalidLength, t.i2cRead(&one));
 }

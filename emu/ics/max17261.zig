@@ -91,10 +91,14 @@ pub const Max17261 = struct {
 
     pub fn i2cWrite(self: *Max17261, data: []const u8) i2c.I2cError!void {
         if (data.len == 0) return error.InvalidLength;
+        if (data.len > 1 and (data.len - 1) % 2 != 0) return error.InvalidLength;
         self.reg_ptr = data[0];
-        if (data.len >= 3) {
-            const word: u16 = @as(u16, data[1]) | (@as(u16, data[2]) << 8);
-            self.writeWord(self.reg_ptr, word);
+        var off: usize = 1;
+        var r = self.reg_ptr;
+        while (off + 1 < data.len) : (off += 2) {
+            const word: u16 = @as(u16, data[off]) | (@as(u16, data[off + 1]) << 8);
+            self.writeWord(r, word);
+            r +%= 1;
         }
     }
 
@@ -130,8 +134,8 @@ pub const Max17261 = struct {
         const vcell_raw: u16 = @intCast(@min((cell_mv * 1000) * 8 / 625, 0xFFFF));
         const curr_raw_i32: i32 = @divTrunc(@as(i32, self.current_ma) * 64, 10);
         const curr_raw: u16 = @bitCast(@as(i16, @intCast(std.math.clamp(curr_raw_i32, -32768, 32767))));
-        const temp_raw_i32: i32 = @divTrunc(self.temp_mc * 256, 1000);
-        const temp_raw: u16 = @bitCast(@as(i16, @intCast(std.math.clamp(temp_raw_i32, -32768, 32767))));
+        const temp_raw_i64: i64 = @divTrunc(@as(i64, self.temp_mc) * 256, 1000);
+        const temp_raw: u16 = @bitCast(@as(i16, @intCast(std.math.clamp(temp_raw_i64, -32768, 32767))));
         const rem_mah: u16 = @intCast((@as(u32, self.design_cap_mah) * self.soc_pct) / 100);
 
         return switch (addr) {
@@ -146,7 +150,7 @@ pub const Max17261 = struct {
             reg.current, reg.avg_current => curr_raw,
             reg.full_cap_rep, reg.design_cap => self.design_cap_mah * 2,
             reg.tte => if (self.current_ma < 0)
-                @intCast(@min((@as(u32, rem_mah) * 3600) / (@as(u32, @intCast(-self.current_ma)) * 6), 0xFFFF))
+                @intCast(@min((@as(u32, rem_mah) * 3600) / (@as(u32, @intCast(-@as(i32, self.current_ma))) * 6), 0xFFFF))
             else
                 0xFFFF,
             reg.ttf => if (self.current_ma > 0)
@@ -191,4 +195,42 @@ test "MAX17261 encodes SoC, cell voltage, current, and J201 discharge limit" {
     fg.setBattery(5, 6500, -3400, 32_000);
     try std.testing.expect(!fg.alertNPin());
     try std.testing.expect(fg.exceedsJ201DischargeLimit());
+}
+
+test "MAX17261 handles minInt(i16) discharge TTE, multi-word writes, odd-length error, and W0C status" {
+    var fg = Max17261{};
+
+    // Extreme minInt(i16) (-32768 mA) discharge must not overflow when computing TTE.
+    fg.setBattery(50, 7400, std.math.minInt(i16), 25_000);
+    try std.testing.expect(fg.exceedsJ201DischargeLimit());
+    try fg.i2cWrite(&.{reg.tte});
+    var tte_buf: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try fg.i2cRead(&tte_buf));
+
+    // Multi-word burst write across VALRT_TH (0x01), TALRT_TH (0x02), SALRT_TH (0x03).
+    try fg.i2cWrite(&.{ reg.valrt_th, 0x10, 0xA0, 0x20, 0xB0, 0x55, 0xFF });
+    try fg.i2cWrite(&.{reg.valrt_th});
+    var th_buf: [6]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 6), try fg.i2cRead(&th_buf));
+    try std.testing.expectEqual(@as(u16, 0xA010), std.mem.readInt(u16, th_buf[0..2], .little));
+    try std.testing.expectEqual(@as(u16, 0xB020), std.mem.readInt(u16, th_buf[2..4], .little));
+    try std.testing.expectEqual(@as(u16, 0xFF55), std.mem.readInt(u16, th_buf[4..6], .little));
+    // SoC (50%) < min_soc (0x55 = 85%) -> alert bit 10 asserted; W0C clears status bit.
+    try std.testing.expect(fg.alertActive());
+    try std.testing.expect((fg.reg_status & 0x0400) != 0);
+    try fg.i2cWrite(&.{ reg.status, 0xFF, 0xFB });
+    try std.testing.expectEqual(@as(u16, 0), fg.reg_status & 0x0400);
+    // Raising SoC above threshold clears alertActive().
+    fg.setBattery(90, 8100, -100, 25_000);
+    try std.testing.expect(!fg.alertActive());
+
+    // Odd payload length, empty write, short read, and invalid register boundary checks.
+    try std.testing.expectError(error.InvalidLength, fg.i2cWrite(&.{}));
+    try std.testing.expectError(error.InvalidLength, fg.i2cWrite(&.{ reg.valrt_th, 0x11 }));
+    var one_byte: [1]u8 = undefined;
+    try std.testing.expectError(error.InvalidLength, fg.i2cRead(&one_byte));
+    try fg.i2cWrite(&.{0xFE});
+    var inv: [2]u8 = undefined;
+    _ = try fg.i2cRead(&inv);
+    try std.testing.expectEqual(@as(u16, 0x0000), std.mem.readInt(u16, &inv, .little));
 }

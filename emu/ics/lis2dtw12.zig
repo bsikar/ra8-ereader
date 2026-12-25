@@ -101,7 +101,7 @@ pub const Telemetry = struct {
 /// Encode milli-g into 14-bit left-justified signed LIS2DTW12 word.
 /// Byte-identical to `fw_drv_sensors.accel.encodeAxisRaw`.
 pub fn encodeAxisRaw(mg: i32, fs: FullScale) u16 {
-    const counts_14: i32 = @divTrunc(mg * 1000, fs.ugPerLsb());
+    const counts_14: i64 = @divTrunc(@as(i64, mg) * 1000, fs.ugPerLsb());
     const clamped: i16 = @intCast(std.math.clamp(counts_14, -8192, 8191));
     return @bitCast(clamped << 2);
 }
@@ -227,19 +227,30 @@ pub const Lis2dtw12 = struct {
     pub fn i2cWrite(self: *Lis2dtw12, data: []const u8) i2c.I2cError!void {
         if (data.len == 0) return error.InvalidLength;
         self.reg_ptr = data[0];
-        const auto_inc = (self.ctrl2 & 0x04) != 0;
         var ptr = self.reg_ptr;
         for (data[1..]) |val| {
             switch (ptr) {
                 reg.ctrl1 => self.ctrl1 = val,
-                reg.ctrl2 => self.ctrl2 = val,
+                reg.ctrl2 => {
+                    if ((val & 0x40) != 0) {
+                        // DS12107 s7.5: SOFT_RESET restores control registers and self-clears bit 6.
+                        self.ctrl1 = 0x44;
+                        self.ctrl2 = 0x0C;
+                        self.ctrl3 = 0x00;
+                        self.ctrl4_int1 = 0x00;
+                        self.ctrl5_int2 = 0x00;
+                        self.ctrl6 = 0x14;
+                    } else {
+                        self.ctrl2 = val;
+                    }
+                },
                 reg.ctrl3 => self.ctrl3 = val,
                 reg.ctrl4_int1 => self.ctrl4_int1 = val,
                 reg.ctrl5_int2 => self.ctrl5_int2 = val,
                 reg.ctrl6 => self.ctrl6 = val,
                 else => {},
             }
-            if (auto_inc) ptr +%= 1;
+            if ((self.ctrl2 & 0x04) != 0) ptr +%= 1;
         }
     }
 
@@ -312,4 +323,32 @@ test "LIS2DTW12 orientation and drop injection knobs update axes and status" {
     acc.clearDrop();
     try std.testing.expectEqual(DropPhase.none, acc.drop);
     try std.testing.expectEqual(@as(i32, 1000), acc.x_mg);
+}
+
+test "LIS2DTW12 extreme i32 encoding, CTRL2 SOFT_RESET self-clear, and IF_ADD_INC=0 burst behavior" {
+    try std.testing.expectEqual(@as(u16, 0x7FFC), encodeAxisRaw(std.math.maxInt(i32), .g4));
+    try std.testing.expectEqual(@as(u16, 0x8000), encodeAxisRaw(std.math.minInt(i32), .g4));
+
+    var acc = Lis2dtw12{};
+    try std.testing.expectError(error.InvalidLength, acc.i2cWrite(&.{}));
+
+    // Disable IF_ADD_INC (bit 2 = 0): repeated read of WHO_AM_I must not auto-increment.
+    try acc.i2cWrite(&.{ reg.ctrl2, 0x08 });
+    try acc.i2cWrite(&.{reg.who_am_i});
+    var who: [3]u8 = undefined;
+    _ = try acc.i2cRead(&who);
+    try std.testing.expectEqualSlices(u8, &.{ 0x44, 0x44, 0x44 }, &who);
+
+    // Modify CTRL6 then issue CTRL2 SOFT_RESET (0x40): restores defaults and self-clears bit 6.
+    try acc.i2cWrite(&.{ reg.ctrl6, 0x34 });
+    try std.testing.expectEqual(FullScale.g16, acc.fullScale());
+    try acc.i2cWrite(&.{ reg.ctrl2, 0x40 });
+    try std.testing.expectEqual(@as(u8, 0x0C), acc.ctrl2);
+    try std.testing.expectEqual(FullScale.g4, acc.fullScale());
+
+    // Invalid register reads 0x00.
+    try acc.i2cWrite(&.{0x7F});
+    var inv: [1]u8 = undefined;
+    _ = try acc.i2cRead(&inv);
+    try std.testing.expectEqual(@as(u8, 0x00), inv[0]);
 }

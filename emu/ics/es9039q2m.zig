@@ -136,9 +136,10 @@ pub const Es9039q2m = struct {
     pub fn i2cWrite(self: *Es9039q2m, data: []const u8) i2c.I2cError!void {
         if (self.isIsolated()) return error.BusIsolated;
         if (data.len == 0) return error.InvalidLength;
-        self.reg_ptr = data[0];
+        const base_reg = data[0];
+        self.reg_ptr = base_reg;
         for (data[1..], 0..) |byte, idx| {
-            const target: u8 = self.reg_ptr +% @as(u8, @truncate(idx));
+            const target: u8 = base_reg +% @as(u8, @truncate(idx));
             self.writeReg(target, byte);
         }
     }
@@ -253,4 +254,35 @@ test "ES9039Q2M exposes sample rate, filter, volume, mute and isolator gating" {
     try std.testing.expectEqual(@as(i16, -20), t.volume_ch1_half_db);
     try std.testing.expectEqual(@as(i16, -22), t.volume_ch2_half_db);
     try std.testing.expect(!t.all_muted);
+}
+
+test "ES9039Q2M burst soft-reset preserves pointer/rails, partial rail isolation, and DSD/DoP lock status" {
+    var dac = Es9039q2m{};
+
+    // Partial rail loss (only one of AUDIO_DIG_EN / AUDIO_AUX_EN high) must isolate I2C.
+    dac.setPowerRails(true, false);
+    try std.testing.expect(dac.isIsolated());
+    try std.testing.expectError(error.BusIsolated, dac.i2cWrite(&.{ reg.sys_config, 0x02 }));
+    var st: [1]u8 = undefined;
+    try std.testing.expectError(error.BusIsolated, dac.i2cRead(&st));
+
+    dac.setPowerRails(true, true);
+    dac.setMclkFamily(.family_44k1);
+    try std.testing.expectError(error.InvalidLength, dac.i2cWrite(&.{}));
+
+    // Burst write across SYS_CONFIG (soft reset 0x80) into SYS_MODE_CONFIG (0x01 = DSD 0x02).
+    try dac.i2cWrite(&.{ reg.sys_config, 0x80, 0x02 });
+    try std.testing.expectEqual(MclkFamily.family_44k1, dac.mclk_family);
+    try std.testing.expectEqual(@as(u8, 0x02), dac.reg_sys_mode);
+
+    // Enable DAC (0x02) -> STATUS (0xE0) reports locked + DSD bit (0x09).
+    try dac.i2cWrite(&.{ reg.sys_config, 0x02 });
+    try dac.i2cWrite(&.{reg.status_read});
+    _ = try dac.i2cRead(&st);
+    try std.testing.expectEqual(@as(u8, 0x09), st[0]);
+
+    // Invalid register reads 0x00.
+    try dac.i2cWrite(&.{0xDF});
+    _ = try dac.i2cRead(&st);
+    try std.testing.expectEqual(@as(u8, 0x00), st[0]);
 }

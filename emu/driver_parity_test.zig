@@ -118,3 +118,57 @@ test "Phase 4 virtual ICs (OPT4001, LIS2DTW12, XU316, Hall cover) mount on ra8p1
     try std.testing.expectEqual(@as(u64, 22_579_200), sinfo.telemetry.find("xu316", "sample_rate_hz").?.value.uint);
     try std.testing.expectEqual(true, sinfo.telemetry.find("xu316", "host_muted").?.value.boolean);
 }
+
+test "Board RIIC/GPIO parity: TPS651851 PWRUP standby, TPS25751S INT_MASK1/4CC/BQ25798 clamp, and U328 isolation" {
+    var reg = try mcp_main.buildRegistry();
+    const cpu0_elf = try e2e.loadBootElf(
+        std.testing.allocator,
+        std.testing.io,
+        e2e.cpu0_elf_path,
+        e2e.cpu0_vector_vaddr,
+        e2e.cpu0_initial_sp,
+    );
+    defer std.testing.allocator.free(cpu0_elf.bytes);
+
+    var opened = try ra8.session.openWithRegistry(
+        std.testing.allocator,
+        std.testing.io,
+        .{ .elf_bytes = cpu0_elf.bytes, .history_frames = 0 },
+        &reg,
+        board.part_name,
+    );
+    defer opened.deinit();
+
+    const brd = opened.board();
+    const st = board.EreaderState.fromBoard(brd).?;
+
+    // 1. TPS651851 (0x68): drive PERIPH_5V_EN + EPD_WAKEUP + EPD_PWRUP via board state,
+    //    verify PWRGOOD=high, then drop EPD_PWRUP=low -> HV drops cleanly while I2C stays awake.
+    st.pmic.setPins(true, true, true, true);
+    st.syncInputsToGpio(&brd.pins);
+    try std.testing.expect(brd.pins.pinLevel(pins.epd_pwrgood.port, pins.epd_pwrgood.pin));
+
+    st.pmic.setPins(true, true, false, false);
+    st.syncInputsToGpio(&brd.pins);
+    try std.testing.expect(!brd.pins.pinLevel(pins.epd_pwrgood.port, pins.epd_pwrgood.pin));
+    var rev: [1]u8 = undefined;
+    try riicWriteRead(brd, ics.tps651851.address, &.{ics.tps651851.reg.revid}, &rev);
+    try std.testing.expectEqual(ics.tps651851.default_rev_id, rev[0]);
+
+    // 2. TPS25751S (0x20): INT_MASK1 readback + 4CC I2Cw proxy clamping BQ25798 ICHG (2560 -> 2000 mA).
+    try riicWriteRead(brd, ics.tps25751s.port_a_address, &.{ ics.tps25751s.reg.int_mask1, 4, 0x05, 0x00, 0x00, 0x00 }, &.{});
+    var mask_rx: [5]u8 = undefined;
+    try riicWriteRead(brd, ics.tps25751s.port_a_address, &.{ics.tps25751s.reg.int_mask1}, &mask_rx);
+    try std.testing.expectEqual(@as(u32, 0x0000_0005), std.mem.readInt(u32, mask_rx[1..5], .little));
+
+    try riicWriteRead(brd, ics.tps25751s.port_a_address, &.{
+        ics.tps25751s.reg.data1, 5, ics.bq25798.address, 3, ics.bq25798.reg.ichg_hi, 0x01, 0x00,
+    }, &.{});
+    try riicWriteRead(brd, ics.tps25751s.port_a_address, &.{ ics.tps25751s.reg.cmd1, 4, 'I', '2', 'C', 'w' }, &.{});
+    try std.testing.expectEqual(@as(u16, 2000), st.charger.ichg_limit_ma);
+
+    // 3. Camera U328 PCA9306 isolation: accessing IMX708 (0x1A) while CAM_PWR_EN=low must NACK & flag violation.
+    var imx_id: [2]u8 = undefined;
+    try std.testing.expectError(error.Nack, riicWriteRead(brd, ics.camera.imx708_address, &.{ 0x00, 0x16 }, &imx_id));
+    try std.testing.expect(st.cam_iso.hasViolation());
+}

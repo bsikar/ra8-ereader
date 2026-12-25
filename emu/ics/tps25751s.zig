@@ -233,6 +233,11 @@ pub const Tps25751s = struct {
                 std.mem.writeInt(u32, tmp[1..5], self.int_event1, .little);
                 break :blk 5;
             },
+            reg.int_mask1 => blk: {
+                tmp[0] = 4;
+                std.mem.writeInt(u32, tmp[1..5], self.int_mask1, .little);
+                break :blk 5;
+            },
             reg.status => blk: {
                 var st: u32 = 0;
                 if (self.connected) st |= 0x0000_0001 | 0x0000_0020; // PlugPresent | PortRole=Sink
@@ -282,6 +287,9 @@ pub const Tps25751s = struct {
                     self.data1[0] = 0x01; // NACK / error
                     self.data1_len = 1;
                 }
+            } else {
+                self.data1[0] = 0x01;
+                self.data1_len = 1;
             }
             self.cmd1 = .{ 0, 0, 0, 0 };
         } else if (std.mem.eql(u8, &self.cmd1, "I2Cw")) {
@@ -298,7 +306,13 @@ pub const Tps25751s = struct {
                         self.data1[0] = 0x01;
                     }
                     self.data1_len = 1;
+                } else {
+                    self.data1[0] = 0x01;
+                    self.data1_len = 1;
                 }
+            } else {
+                self.data1[0] = 0x01;
+                self.data1_len = 1;
             }
             self.cmd1 = .{ 0, 0, 0, 0 };
         } else {
@@ -348,4 +362,46 @@ test "TPS25751S toggles portable vs desktop PD contracts and proxies BQ25798 ove
     pd.setWetPortFault(true);
     try std.testing.expect(!pd.wetPortFaultNPin());
     try std.testing.expectEqual(PowerMode.wet_port_locked, pd.powerMode());
+}
+
+test "TPS25751S INT_MASK1 readback, INT_CLEAR1, malformed 4CC errors, and wet-port lockout" {
+    var pd = Tps25751s{};
+
+    // INT_MASK1 write + readback round-trip (bit 3 = PlugInsertOrRemoval / NewContract).
+    try pd.i2cWrite(&.{ reg.int_mask1, 4, 0x08, 0x00, 0x00, 0x00 });
+    try pd.i2cWrite(&.{reg.int_mask1});
+    var mask_buf: [5]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 5), try pd.i2cRead(&mask_buf));
+    try std.testing.expectEqual(@as(u8, 4), mask_buf[0]);
+    try std.testing.expectEqual(@as(u32, 0x0000_0008), std.mem.readInt(u32, mask_buf[1..5], .little));
+
+    // Contract sets int_event1 bit 3; mask bit 3 asserts PD_INT_N until INT_CLEAR1 clears it.
+    pd.setPdContract(15_000, 3_000);
+    try std.testing.expect(!pd.intNPin());
+    try pd.i2cWrite(&.{ reg.int_clear1, 4, 0x08, 0x00, 0x00, 0x00 });
+    try std.testing.expect(pd.intNPin());
+
+    // Malformed short 4CC I2Cr and zero-length I2Cw must report error status 0x01 in DATA1.
+    try pd.i2cWrite(&.{ reg.data1, 1, 0x6B });
+    try pd.i2cWrite(&.{ reg.cmd1, 4, 'I', '2', 'C', 'r' });
+    try pd.i2cWrite(&.{reg.data1});
+    var d1: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try pd.i2cRead(&d1));
+    try std.testing.expectEqual(@as(u8, 0x01), d1[1]);
+
+    try pd.i2cWrite(&.{ reg.data1, 3, 0x6B, 0x00, 0x01 });
+    try pd.i2cWrite(&.{ reg.cmd1, 4, 'I', '2', 'C', 'w' });
+    try pd.i2cWrite(&.{reg.data1});
+    try std.testing.expectEqual(@as(usize, 2), try pd.i2cRead(&d1));
+    try std.testing.expectEqual(@as(u8, 0x01), d1[1]);
+
+    // Wet-port fault disconnects contract and blocks PD_PWR_GOOD; invalid reg returns 1 byte [0].
+    pd.setWetPortFault(true);
+    try std.testing.expect(!pd.connected);
+    try std.testing.expect(!pd.pdPwrGoodPin());
+    try pd.i2cWrite(&.{0x7E});
+    var inv: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try pd.i2cRead(&inv));
+    try std.testing.expectEqual(@as(u8, 0x00), inv[0]);
+    try std.testing.expectError(error.InvalidLength, pd.i2cWrite(&.{}));
 }

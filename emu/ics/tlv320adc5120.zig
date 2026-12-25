@@ -94,9 +94,10 @@ pub const Tlv320adc5120 = struct {
     pub fn i2cWrite(self: *Tlv320adc5120, data: []const u8) i2c.I2cError!void {
         if (!self.audio_dig_en) return error.BusIsolated;
         if (data.len == 0) return error.InvalidLength;
-        self.reg_ptr = data[0];
+        const base_reg = data[0];
+        self.reg_ptr = base_reg;
         for (data[1..], 0..) |byte, idx| {
-            const target: u8 = self.reg_ptr +% @as(u8, @truncate(idx));
+            const target: u8 = base_reg +% @as(u8, @truncate(idx));
             self.writeReg(target, byte);
         }
     }
@@ -193,4 +194,30 @@ test "TLV320ADC5120 configures CTIA/MEMS capture and headset button IRQ" {
     try std.testing.expectEqual(@as(u8, 18), t.ch1_gain_db);
     try std.testing.expectEqual(@as(u32, 96_000), t.sample_rate_hz);
     try std.testing.expect(!adc.intNPin());
+}
+
+test "TLV320ADC5120 preserves burst address across SW_RESET and enforces page/power isolation" {
+    var adc = Tlv320adc5120{};
+    adc.setPower(false);
+    try std.testing.expect(!adc.i2cAck());
+    try std.testing.expectError(error.BusIsolated, adc.i2cWrite(&.{ reg.sleep_cfg, 0x81 }));
+    var dummy: [1]u8 = undefined;
+    try std.testing.expectError(error.BusIsolated, adc.i2cRead(&dummy));
+
+    adc.setPower(true);
+    try std.testing.expectError(error.InvalidLength, adc.i2cWrite(&.{}));
+
+    // Burst starting at SW_RESET (0x01) into SLEEP_CFG (0x02) must not clobber pointer back to 0x00.
+    try adc.i2cWrite(&.{ reg.sw_reset, 0x01, 0x81 });
+    try std.testing.expect(adc.isAwake());
+    try std.testing.expectEqual(@as(u8, 0x81), adc.reg_sleep_cfg);
+
+    // Non-zero page ignores page-0 writes and returns 0x00 for non-page registers.
+    try adc.i2cWrite(&.{ reg.page_cfg, 0x02 });
+    try adc.i2cWrite(&.{ reg.sleep_cfg, 0x00 });
+    try adc.i2cWrite(&.{reg.sleep_cfg});
+    _ = try adc.i2cRead(&dummy);
+    try std.testing.expectEqual(@as(u8, 0x00), dummy[0]);
+    try adc.i2cWrite(&.{ reg.page_cfg, 0x00 });
+    try std.testing.expectEqual(@as(u8, 0x81), adc.reg_sleep_cfg);
 }

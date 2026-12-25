@@ -44,6 +44,7 @@ pub const FscBt1058 = struct {
 
     rx_line: [96]u8 = @splat(0),
     rx_len: usize = 0,
+    rx_overflow: bool = false,
     tx_buf: [160]u8 = @splat(0),
     tx_len: usize = 0,
 
@@ -67,6 +68,7 @@ pub const FscBt1058 = struct {
         self.sys_ctrl = sys_ctrl;
         if (!pwr_en or !reset_n) {
             self.rx_len = 0;
+            self.rx_overflow = false;
             self.tx_len = 0;
         }
     }
@@ -84,6 +86,11 @@ pub const FscBt1058 = struct {
     pub fn feedByte(self: *FscBt1058, byte: u8) []const u8 {
         if (!self.isReady()) return &.{};
         if (byte == '\r' or byte == '\n') {
+            if (self.rx_overflow) {
+                self.rx_len = 0;
+                self.rx_overflow = false;
+                return "\r\nERROR\r\n";
+            }
             if (self.rx_len == 0) return &.{};
             const cmd = self.rx_line[0..self.rx_len];
             self.rx_len = 0;
@@ -92,6 +99,8 @@ pub const FscBt1058 = struct {
         if (self.rx_len < self.rx_line.len) {
             self.rx_line[self.rx_len] = byte;
             self.rx_len += 1;
+        } else {
+            self.rx_overflow = true;
         }
         return &.{};
     }
@@ -206,4 +215,25 @@ test "FSC-BT1058 answers AT commands and enforces 100ms SYS_CTRL sequencing" {
     try std.testing.expect(std.mem.indexOf(u8, out[0..n2], "OK") != null);
     bt.setStreamState(.streaming, 96_000);
     try std.testing.expectEqual(@as(u32, 96_000), bt.telemetry().sample_rate_hz);
+}
+
+test "FSC-BT1058 rejects overlong AT lines with ERROR and recovers for next command" {
+    var bt = FscBt1058{};
+    bt.setControlPins(true, true, false, 0);
+    bt.setControlPins(true, true, true, 120_000_000);
+    try std.testing.expectEqual(@as(u32, 0), bt.seq_violation_count);
+
+    var long_cmd: [120]u8 = @splat('A');
+    long_cmd[0] = 'A';
+    long_cmd[1] = 'T';
+    long_cmd[118] = '\r';
+    long_cmd[119] = '\n';
+
+    var out: [64]u8 = undefined;
+    const n1 = bt.feedSlice(&long_cmd, &out);
+    try std.testing.expectEqualStrings("\r\nERROR\r\n", out[0..n1]);
+
+    // Subsequent normal AT command succeeds cleanly.
+    const n2 = bt.feedSlice("AT\r\n", &out);
+    try std.testing.expectEqualStrings("\r\nOK\r\n", out[0..n2]);
 }

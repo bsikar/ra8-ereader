@@ -110,9 +110,10 @@ pub const Ov5640 = struct {
         }
         if (!self.cam_pwr_en) return error.BusIsolated;
         if (data.len < 2) return error.InvalidLength;
-        self.reg_ptr = (@as(u16, data[0]) << 8) | @as(u16, data[1]);
+        const base_reg: u16 = (@as(u16, data[0]) << 8) | @as(u16, data[1]);
+        self.reg_ptr = base_reg;
         for (data[2..], 0..) |byte, idx| {
-            self.writeReg(self.reg_ptr +% @as(u16, @truncate(idx)), byte);
+            self.writeReg(base_reg +% @as(u16, @truncate(idx)), byte);
         }
     }
 
@@ -273,6 +274,7 @@ pub const Dw9807 = struct {
 
     pub fn setPower(self: *Dw9807, cam_pwr_en: bool) void {
         self.cam_pwr_en = cam_pwr_en;
+        if (!cam_pwr_en) self.powered_down = true;
     }
 
     pub fn attachIsolator(self: *Dw9807, iso: *pca9306.Pca9306) void {
@@ -292,12 +294,21 @@ pub const Dw9807 = struct {
         }
         if (!self.cam_pwr_en) return error.BusIsolated;
         if (data.len == 0) return error.InvalidLength;
-        self.reg_ptr = data[0];
-        if (self.reg_ptr == 0x02 and data.len >= 2) {
-            self.powered_down = (data[1] & 0x01) != 0;
-        } else if (self.reg_ptr == 0x03 and data.len >= 3) {
-            const raw: u16 = (@as(u16, data[1] & 0x03) << 8) | @as(u16, data[2]);
-            self.vcm_position = @truncate(raw);
+        const base_reg = data[0];
+        self.reg_ptr = base_reg;
+        for (data[1..], 0..) |byte, idx| {
+            const r: u8 = base_reg +% @as(u8, @truncate(idx));
+            switch (r) {
+                0x02 => self.powered_down = (byte & 0x01) != 0,
+                0x03 => {
+                    const hi: u10 = @as(u10, byte & 0x03) << 8;
+                    self.vcm_position = hi | (self.vcm_position & 0x00FF);
+                },
+                0x04 => {
+                    self.vcm_position = (self.vcm_position & 0x0300) | @as(u10, byte);
+                },
+                else => {},
+            }
         }
     }
 
@@ -416,4 +427,53 @@ test "OV5640 and Rev 1.1 IMX708 + DW9807 + TPS61052 support AF sweep peak and te
     var flash = Tps61052{};
     try flash.i2cWrite(&.{ 0x00, 0x45 });
     try std.testing.expect(flash.torchEnabled());
+}
+
+test "Camera ICs handle DW9807 burst/split writes, power-loss reset, OV5640 soft-reset burst, and invalid lengths" {
+    var iso = pca9306.Pca9306{};
+    iso.setGate(true, true, 0);
+
+    var vcm = Dw9807{};
+    vcm.attachIsolator(&iso);
+    vcm.setPower(true);
+
+    // Burst write from 0x02 (active=0x00) through 0x03 (hi=0x02) and 0x04 (lo=0x6C) -> 620.
+    try vcm.i2cWrite(&.{ 0x02, 0x00, 0x02, 0x6C });
+    try std.testing.expect(!vcm.powered_down);
+    try std.testing.expectEqual(@as(u10, 620), vcm.vcm_position);
+
+    // Split single-byte updates to 0x03 and 0x04 preserve the other byte.
+    try vcm.i2cWrite(&.{ 0x03, 0x03 });
+    try vcm.i2cWrite(&.{ 0x04, 0x10 });
+    try std.testing.expectEqual(@as(u10, 0x310), vcm.vcm_position);
+
+    // Power loss forces powered_down=true and blocks I2C.
+    vcm.setPower(false);
+    try std.testing.expect(vcm.powered_down);
+    try std.testing.expectError(error.BusIsolated, vcm.i2cWrite(&.{ 0x02, 0x00 }));
+
+    // IMX708 burst exposure/gain + short address guard + power-off stops streaming.
+    var imx = Imx708{};
+    imx.attachIsolator(&iso);
+    imx.setPower(true);
+    try std.testing.expectError(error.InvalidLength, imx.i2cWrite(&.{0x01}));
+    try imx.i2cWrite(&.{ 0x01, 0x00, 0x01 });
+    try std.testing.expect(imx.streaming);
+    imx.setPower(false);
+    try std.testing.expect(!imx.streaming);
+
+    // OV5640 short write guard & soft-reset preserves isolator/power.
+    var ov = Ov5640{};
+    ov.attachIsolator(&iso);
+    try std.testing.expectError(error.InvalidLength, ov.i2cWrite(&.{0x30}));
+    try ov.i2cWrite(&.{ 0x30, 0x08, 0x80 });
+    try std.testing.expect(ov.i2cAck());
+
+    // TPS61052 empty write rejected and invalid register reads 0x00.
+    var flash = Tps61052{};
+    try std.testing.expectError(error.InvalidLength, flash.i2cWrite(&.{}));
+    try flash.i2cWrite(&.{0x10});
+    var fbuf: [1]u8 = undefined;
+    _ = try flash.i2cRead(&fbuf);
+    try std.testing.expectEqual(@as(u8, 0x00), fbuf[0]);
 }
