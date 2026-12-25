@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Brighton Sikarskie
+.{
+    .name = .ra8_ereader,
+    .version = "0.1.0",
+    .fingerprint = 0x4e70fdedeb02cab0,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .ra8_firmware = .{
+            .url = "https://github.com/bsikar/ra8-firmware/archive/6f7ac4bc17c77dd5d7b88a639e13bb8674204ba6.tar.gz",
+            .hash = "ra8_firmware-0.1.0-HagwjUchdwmrgGTxNtlFtLJyh7j7i2RBPY2eWAYZRgib",
+            .lazy = true,
+        },
+        .ra8_emulator = .{
+            .url = "https://github.com/bsikar/ra8-emulator/archive/e0bebad02dea8efa38222b4794c2593fe00e72d8.tar.gz",
+            .hash = "ra8_emulator-0.0.0-6kUoU6KoZQFJhQNjXmtgLnb7HzFkXbHeQBdgrrzP4b9i",
+            .lazy = true,
+        },
+        .fw_rpc = .{
+            .url = "https://github.com/bsikar/fw-rpc/archive/60d778d5cb6b7fb1805764ffa97de42a7718a3e3.tar.gz",
+            .hash = "fw_rpc-0.1.0-FrPYnWJGAwCxcIV_jWIIMR6riwqD4pinU8uxdxjekNox",
+            .lazy = true,
+        },
+        .ra8_target_model = .{
+            .url = "https://github.com/bsikar/ra8-target-model/archive/521f68d8b920e1308ceab27cd9c1ec526f668983.tar.gz",
+            .hash = "ra8_target_model-0.1.0-Pd-ljctFAABgjgygeIw518k8iNelW8WZ0wZASc28LElN",
+            .lazy = true,
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "emu",
+        "LICENSE",
+        "README.md",
+    },
+}
