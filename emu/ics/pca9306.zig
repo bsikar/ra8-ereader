@@ -50,7 +50,7 @@ pub const Pca9306 = struct {
     /// violation with `addr` and returns false.
     pub fn checkAccess(self: *Pca9306, addr: u7) bool {
         if (!self.isPassThrough()) {
-            self.isolated_access_count += 1;
+            self.isolated_access_count +|= 1;
             self.last_violating_addr = addr;
             return false;
         }
@@ -60,7 +60,7 @@ pub const Pca9306 = struct {
     pub fn checkSettledAccess(self: *Pca9306, addr: u7, now_ns: u64) bool {
         if (!self.checkAccess(addr)) return false;
         if ((now_ns -| self.enabled_since_ns) < self.min_settle_ns) {
-            self.settle_violation_count += 1;
+            self.settle_violation_count +|= 1;
         }
         return true;
     }
@@ -94,4 +94,21 @@ test "PCA9306 flags isolated I2C access violations and passes once powered" {
     try std.testing.expect(iso.isPassThrough());
     try std.testing.expect(iso.checkSettledAccess(0x1A, 70_000_000));
     try std.testing.expectEqual(@as(u32, 0), iso.settle_violation_count);
+}
+
+test "PCA9306 flags premature settle violations, clears faults, and saturates counters" {
+    var iso = Pca9306{};
+    iso.isolated_access_count = std.math.maxInt(u32);
+    try std.testing.expect(!iso.checkAccess(0x0C));
+    try std.testing.expectEqual(std.math.maxInt(u32), iso.isolated_access_count);
+
+    iso.setGate(true, true, 100_000_000);
+    iso.settle_violation_count = std.math.maxInt(u32);
+    try std.testing.expect(iso.checkSettledAccess(0x1A, 110_000_000));
+    try std.testing.expectEqual(std.math.maxInt(u32), iso.settle_violation_count);
+
+    iso.clearFaults();
+    try std.testing.expectEqual(@as(u32, 0), iso.isolated_access_count);
+    try std.testing.expectEqual(@as(u32, 0), iso.settle_violation_count);
+    try std.testing.expect(!iso.hasViolation());
 }

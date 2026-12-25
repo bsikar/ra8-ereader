@@ -43,6 +43,12 @@ pub fn StreamBridge(comptime DeviceType: type) type {
             self.attached = true;
         }
 
+        /// Clear buffered TX bytes and overflow state after a bus abort or arbitration loss.
+        pub fn reset(self: *Self) void {
+            self.tx_len = 0;
+            self.tx_overflow = false;
+        }
+
         pub fn onWriteByte(ctx: *anyopaque, byte: u8) void {
             const self: *Self = @ptrCast(@alignCast(ctx));
             if (!self.attached) return;
@@ -138,4 +144,60 @@ test "StreamBridge drops oversized write payloads cleanly and recovers for subse
     try std.testing.expectEqual(@as(u32, 1), dev.writes);
     try std.testing.expectEqual(@as(usize, 2), dev.last_len);
     try std.testing.expectEqualSlices(u8, &.{ 0x5A, 0x5A }, &dst);
+}
+
+test "StreamBridge handles unattached, NACK/error recovery, read-overflow, and explicit bus reset" {
+    const FaultyDev = struct {
+        fail_write: bool = false,
+        fail_read: bool = false,
+        ack: bool = true,
+        writes: u32 = 0,
+        last_first_byte: u8 = 0,
+
+        pub fn i2cAck(self: *const @This()) bool {
+            return self.ack;
+        }
+        pub fn i2cWrite(self: *@This(), data: []const u8) I2cError!void {
+            if (self.fail_write) return error.Nack;
+            self.writes += 1;
+            self.last_first_byte = data[0];
+        }
+        pub fn i2cRead(self: *@This(), dst: []u8) I2cError!usize {
+            if (self.fail_read) return error.BusIsolated;
+            @memset(dst, 0xA5);
+            return dst.len;
+        }
+    };
+
+    // 1. Unattached bridge fails closed cleanly.
+    var br = StreamBridge(FaultyDev){};
+    var dst: [4]u8 = @splat(0);
+    try std.testing.expect(!StreamBridge(FaultyDev).onAck(@ptrCast(&br)));
+    StreamBridge(FaultyDev).onWriteByte(@ptrCast(&br), 0x12);
+    try std.testing.expectEqual(@as(usize, 0), StreamBridge(FaultyDev).onRead(@ptrCast(&br), &dst));
+    StreamBridge(FaultyDev).onStop(@ptrCast(&br));
+
+    // 2. NACK on repeated-start write clears tx_len so subsequent transfer is uncorrupted.
+    var dev = FaultyDev{ .fail_write = true };
+    br.bind(&dev);
+    StreamBridge(FaultyDev).onWriteByte(@ptrCast(&br), 0xEE);
+    try std.testing.expectEqual(@as(usize, 0), StreamBridge(FaultyDev).onRead(@ptrCast(&br), &dst));
+    try std.testing.expectEqual(@as(usize, 0), br.tx_len);
+
+    dev.fail_write = false;
+    dev.fail_read = true;
+    StreamBridge(FaultyDev).onWriteByte(@ptrCast(&br), 0x42);
+    try std.testing.expectEqual(@as(usize, 0), StreamBridge(FaultyDev).onRead(@ptrCast(&br), &dst));
+    try std.testing.expectEqual(@as(u32, 1), dev.writes);
+    try std.testing.expectEqual(@as(u8, 0x42), dev.last_first_byte);
+
+    // 3. Explicit reset() discards partial TX frame before next valid bus transfer.
+    dev.fail_read = false;
+    StreamBridge(FaultyDev).onWriteByte(@ptrCast(&br), 0x99);
+    br.reset();
+    try std.testing.expectEqual(@as(usize, 0), br.tx_len);
+    StreamBridge(FaultyDev).onWriteByte(@ptrCast(&br), 0x77);
+    try std.testing.expectEqual(@as(usize, 4), StreamBridge(FaultyDev).onRead(@ptrCast(&br), &dst));
+    try std.testing.expectEqual(@as(u8, 0x77), dev.last_first_byte);
+    try std.testing.expectEqualSlices(u8, &.{ 0xA5, 0xA5, 0xA5, 0xA5 }, &dst);
 }

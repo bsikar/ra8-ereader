@@ -50,6 +50,7 @@ pub const Telemetry = struct {
 pub const Ltc2954 = struct {
     state: PowerState = .boot_blanking,
     boot_start_ns: u64 = 0,
+    last_tick_ns: u64 = 0,
     boot_hold_window_ns: u64 = default_boot_hold_window_ns,
     debounce_ns: u64 = default_debounce_ns,
     long_press_ns: u64 = default_long_press_ns,
@@ -79,24 +80,24 @@ pub const Ltc2954 = struct {
     pub fn injectPress(self: *Ltc2954, duration_ms: u32) PressKind {
         const dur_ns: u64 = @as(u64, duration_ms) * 1_000_000;
         if (dur_ns < self.debounce_ns) {
-            self.glitch_rejected_count += 1;
+            self.glitch_rejected_count +|= 1;
             return .none;
         }
         if (self.state == .powered_off_clean or self.state == .emergency_kill_latched) {
-            self.powerCycle(0);
+            self.powerCycle(self.last_tick_ns);
             return .short_press;
         }
         self.int_n_pin = false; // assert active-low INT#
         if (dur_ns >= self.long_press_ns) {
             self.last_press = .long_press;
-            self.long_press_count += 1;
+            self.long_press_count +|= 1;
             if (self.state == .running or self.state == .boot_blanking) {
                 self.state = .soft_shutdown_pending;
             }
             return .long_press;
         }
         self.last_press = .short_press;
-        self.short_press_count += 1;
+        self.short_press_count +|= 1;
         return .short_press;
     }
 
@@ -129,6 +130,7 @@ pub const Ltc2954 = struct {
 
     /// Advance virtual clock to enforce the 512 ms KILL# boot-blanking timer.
     pub fn tick(self: *Ltc2954, now_ns: u64) void {
+        self.last_tick_ns = now_ns;
         if (self.state == .boot_blanking and !self.kill_n_high) {
             if ((now_ns -| self.boot_start_ns) >= self.boot_hold_window_ns) {
                 self.boot_hold_expired = true;
@@ -141,6 +143,7 @@ pub const Ltc2954 = struct {
     pub fn powerCycle(self: *Ltc2954, now_ns: u64) void {
         self.state = .boot_blanking;
         self.boot_start_ns = now_ns;
+        self.last_tick_ns = now_ns;
         self.kill_n_high = false;
         self.kill_ever_held = false;
         self.int_n_pin = true;
@@ -192,4 +195,40 @@ test "LTC2954 debounces INT#, completes soft-shutdown, and latches emergency KIL
     pwr.setKillPin(false);
     try std.testing.expectEqual(PowerState.emergency_kill_latched, pwr.state);
     try std.testing.expect(pwr.isEmergencyLatched());
+}
+
+test "LTC2954 wake press anchors boot-hold timer to last_tick_ns and saturates counters" {
+    var pwr = Ltc2954{};
+    pwr.setKillPin(true);
+    pwr.tick(1_000_000_000);
+
+    // Clean shutdown at t = 1.0 s.
+    try std.testing.expectEqual(PressKind.long_press, pwr.injectPress(2000));
+    pwr.setKillPin(false);
+    try std.testing.expectEqual(PowerState.powered_off_clean, pwr.state);
+
+    // Button wake at t = 1.0 s must anchor boot_start_ns = 1.0 s, NOT 0.
+    try std.testing.expectEqual(PressKind.short_press, pwr.injectPress(100));
+    try std.testing.expectEqual(PowerState.boot_blanking, pwr.state);
+    pwr.tick(1_200_000_000);
+    try std.testing.expectEqual(PowerState.boot_blanking, pwr.state);
+    try std.testing.expect(!pwr.boot_hold_expired);
+
+    // Missing KILL# past the full 512 ms boot window (1.512 s) latches emergency shutdown.
+    pwr.tick(1_512_000_000);
+    try std.testing.expectEqual(PowerState.emergency_kill_latched, pwr.state);
+    try std.testing.expect(pwr.boot_hold_expired);
+
+    // Counters saturate without panicking.
+    pwr.powerCycle(2_000_000_000);
+    pwr.setKillPin(true);
+    pwr.glitch_rejected_count = std.math.maxInt(u32);
+    pwr.short_press_count = std.math.maxInt(u32);
+    pwr.long_press_count = std.math.maxInt(u32);
+    try std.testing.expectEqual(PressKind.none, pwr.injectPress(5));
+    try std.testing.expectEqual(PressKind.short_press, pwr.injectPress(100));
+    try std.testing.expectEqual(PressKind.long_press, pwr.injectPress(2000));
+    try std.testing.expectEqual(std.math.maxInt(u32), pwr.glitch_rejected_count);
+    try std.testing.expectEqual(std.math.maxInt(u32), pwr.short_press_count);
+    try std.testing.expectEqual(std.math.maxInt(u32), pwr.long_press_count);
 }

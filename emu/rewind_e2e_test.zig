@@ -126,3 +126,66 @@ test "verify.zon contract aligns with emu ELF paths, TPS651851 address, and rela
     try std.testing.expect(std.mem.indexOf(u8, raw, ics.amp_relay.FaultKind.hv_on_se_violation.code()) != null);
     try std.testing.expect(std.mem.indexOf(u8, raw, "0x68") != null);
 }
+
+test "e2e rewind ring wrap: small history_frames wraps cleanly, rejects OOB back indices, and preserves custom devices" {
+    if (!has_custom_part_history_fix) return;
+
+    var reg = try mcp_main.buildRegistry();
+    const cpu0_elf = try e2e.loadBootElf(
+        std.testing.allocator,
+        std.testing.io,
+        e2e.cpu0_elf_path,
+        e2e.cpu0_vector_vaddr,
+        e2e.cpu0_initial_sp,
+    );
+    defer std.testing.allocator.free(cpu0_elf.bytes);
+
+    const ring_cap: u32 = 4;
+    var opened = try ra8.session.openWithRegistry(
+        std.testing.allocator,
+        std.testing.io,
+        .{ .elf_bytes = cpu0_elf.bytes, .history_frames = ring_cap },
+        &reg,
+        board.part_name,
+    );
+    defer opened.deinit();
+
+    const brd = opened.board();
+    const sess = opened.session();
+    const hist = opened.history();
+
+    board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
+    board.driveGpioOutput(&brd.pins, pins.epd_wakeup, true);
+    board.driveGpioOutput(&brd.pins, pins.audio_dig_en, true);
+    board.driveGpioOutput(&brd.pins, pins.audio_aux_en, true);
+
+    // Step 10 times so the 4-frame ring wraps more than twice.
+    for (0..10) |_| {
+        _ = try sess.step(.cpu0);
+    }
+    try std.testing.expectEqual(ring_cap, hist.len());
+
+    // Out-of-bounds frame/restore indices fail closed with NotRecorded.
+    try std.testing.expectError(error.NotRecorded, hist.frame(ring_cap));
+    try std.testing.expectError(error.NotRecorded, hist.restore(ring_cap));
+    try std.testing.expectError(error.NotRecorded, hist.frame(ring_cap + 10));
+
+    // Restoring the oldest retained frame after wrap matches its recorded PC cleanly.
+    const oldest = try hist.frame(ring_cap - 1);
+    try hist.restore(ring_cap - 1);
+    try std.testing.expectEqual(oldest.pc, try sess.register(.cpu0, .pc));
+
+    // Stepping forward after wrapped restore keeps custom RIIC devices and telemetry intact.
+    _ = try sess.step(.cpu0);
+    const dac_dev = brd.wire.controller.devices.find(ics.es9039q2m.address).?;
+    try std.testing.expect(dac_dev.acks());
+    dac_dev.write(ics.es9039q2m.reg.chip_id);
+    var rx: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), dac_dev.read(&rx));
+    try std.testing.expectEqual(ics.es9039q2m.default_chip_id, rx[0]);
+    dac_dev.stop();
+
+    const sinfo = ra8.session.custom_part.sessionInfo(brd);
+    try std.testing.expect(sinfo.is_custom);
+    try std.testing.expectEqual(@as(u32, 0), sinfo.telemetry.dropped);
+}

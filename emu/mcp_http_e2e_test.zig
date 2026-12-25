@@ -93,6 +93,26 @@ fn validateSseHygiene(raw_sse: []const u8) !void {
     if (std.mem.indexOf(u8, raw_sse, ": keepalive\n\n") == null) return error.MissingKeepalive;
 }
 
+fn validateToolListSchemaJson(gpa: std.mem.Allocator, body: []const u8) !usize {
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, body, .{});
+    defer parsed.deinit();
+    if (parsed.value != .object) return error.InvalidToolSchema;
+    const result_val = parsed.value.object.get("result") orelse return error.InvalidToolSchema;
+    if (result_val != .object) return error.InvalidToolSchema;
+    const tools_val = result_val.object.get("tools") orelse return error.InvalidToolSchema;
+    if (tools_val != .array) return error.InvalidToolSchema;
+    for (tools_val.array.items) |item| {
+        if (item != .object) return error.InvalidToolSchema;
+        const name_val = item.object.get("name") orelse return error.InvalidToolSchema;
+        if (name_val != .string or name_val.string.len == 0) return error.InvalidToolSchema;
+        const schema_val = item.object.get("inputSchema") orelse return error.InvalidToolSchema;
+        if (schema_val != .object) return error.InvalidToolSchema;
+        const type_val = schema_val.object.get("type") orelse return error.InvalidToolSchema;
+        if (type_val != .string or !std.mem.eql(u8, type_val.string, "object")) return error.InvalidToolSchema;
+    }
+    return tools_val.array.items.len;
+}
+
 fn readSseKeepalivePrefix(gpa: std.mem.Allocator, io: std.Io, port: u16, sid: []const u8) ![]u8 {
     const addr: std.Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     const stream = try addr.connect(io, .{ .mode = .stream });
@@ -279,6 +299,7 @@ test "e2e mode-3 --mcp-http: live PR #2358 server serves well-known, 401 auth, i
     defer list_resp.deinit(gpa);
     try std.testing.expectEqual(@as(u16, 200), list_resp.status);
     try std.testing.expect(std.mem.indexOf(u8, list_resp.body, "ra8_capture_display") != null);
+    try std.testing.expect((try validateToolListSchemaJson(gpa, list_resp.body)) >= 1);
 
     // 3b. Adversarial: wrong Bearer token -> 401
     const bad_tok_req = try std.fmt.allocPrint(
@@ -381,5 +402,28 @@ test "parseHttpResponse and validateSseHygiene reject truncated, malformed, and 
     try std.testing.expectError(
         error.MissingKeepalive,
         validateSseHygiene("Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n"),
+    );
+}
+
+test "validateToolListSchemaJson validates MCP tool schema structure and rejects malformed entries" {
+    const gpa = std.testing.allocator;
+
+    const valid =
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[" ++
+        "{\"name\":\"ra8_capture_display\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ++
+        "]}}";
+    try std.testing.expectEqual(@as(usize, 1), try validateToolListSchemaJson(gpa, valid));
+
+    try std.testing.expectError(
+        error.InvalidToolSchema,
+        validateToolListSchemaJson(gpa, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"\",\"inputSchema\":{\"type\":\"object\"}}]}}"),
+    );
+    try std.testing.expectError(
+        error.InvalidToolSchema,
+        validateToolListSchemaJson(gpa, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"ra8_step\",\"inputSchema\":{\"type\":\"array\"}}]}}"),
+    );
+    try std.testing.expectError(
+        error.InvalidToolSchema,
+        validateToolListSchemaJson(gpa, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"ra8_step\"}]}}"),
     );
 }

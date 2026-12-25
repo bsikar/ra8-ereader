@@ -66,7 +66,7 @@ pub const Tt21100 = struct {
             .pressure = if (active) pressure else 0,
         };
         self.timestamp +%= 1;
-        self.total_events += 1;
+        self.total_events +|= 1;
         self.report_pending = true;
         return true;
     }
@@ -150,4 +150,33 @@ test "TT21100 clamps 1072x1448 multi-touch, drives TP_INT_N, and serializes I2C 
     try std.testing.expectEqual(@as(u16, panel_width - 1), x1);
     try std.testing.expectEqual(@as(u16, panel_height - 1), y1);
     try std.testing.expect(tp.intNPin());
+}
+
+test "TT21100 enforces power/reset I2C faults, empty reads, IRQ clear, and event saturation" {
+    var tp = Tt21100{};
+    var short_buf: [4]u8 = undefined;
+    try std.testing.expectError(error.InvalidLength, tp.i2cRead(&short_buf));
+
+    // No pending report returns 2-byte zero length header without asserting TP_INT_N.
+    var pkt: [16]u8 = @splat(0xAA);
+    try std.testing.expectEqual(@as(usize, 2), try tp.i2cRead(&pkt));
+    try std.testing.expectEqual(@as(u8, 0), pkt[0]);
+    try std.testing.expectEqual(@as(u8, 0), pkt[1]);
+
+    // Held in reset -> Nack; powered off -> BusIsolated and clears pending contacts/IRQ.
+    tp.total_events = std.math.maxInt(u32);
+    try std.testing.expect(tp.injectTouch(0, 100, 100, 90, true));
+    try std.testing.expectEqual(std.math.maxInt(u32), tp.total_events);
+    try std.testing.expect(!tp.intNPin());
+
+    tp.setPowerPins(true, false);
+    try std.testing.expect(tp.intNPin());
+    try std.testing.expectEqual(@as(usize, 0), tp.activeCount());
+    try std.testing.expectError(error.Nack, tp.i2cWrite(&.{0x00}));
+    try std.testing.expectError(error.Nack, tp.i2cRead(&pkt));
+
+    tp.setPowerPins(false, true);
+    try std.testing.expectError(error.BusIsolated, tp.i2cWrite(&.{0x00}));
+    try std.testing.expectError(error.BusIsolated, tp.i2cRead(&pkt));
+    try std.testing.expect(!tp.injectTouch(0, 50, 50, 50, true));
 }

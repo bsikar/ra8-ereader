@@ -37,11 +37,16 @@ pub const Rect = struct {
     pub fn unionWith(self: Rect, other: Rect) Rect {
         if (self.isEmpty()) return other;
         if (other.isEmpty()) return self;
-        const x0 = @min(self.x, other.x);
-        const y0 = @min(self.y, other.y);
-        const x1 = @max(self.x + self.w, other.x + other.w);
-        const y1 = @max(self.y + self.h, other.y + other.h);
-        return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
+        const x0: u32 = @min(self.x, other.x);
+        const y0: u32 = @min(self.y, other.y);
+        const x1: u32 = @max(@as(u32, self.x) + self.w, @as(u32, other.x) + other.w);
+        const y1: u32 = @max(@as(u32, self.y) + self.h, @as(u32, other.y) + other.h);
+        return .{
+            .x = @intCast(x0),
+            .y = @intCast(y0),
+            .w = @intCast(@min(x1 - x0, std.math.maxInt(u16))),
+            .h = @intCast(@min(y1 - y0, std.math.maxInt(u16))),
+        };
     }
 };
 
@@ -161,34 +166,36 @@ pub const EpdPanel = struct {
     pub fn commitRefresh(self: *EpdPanel, mode: RefreshMode, pmic_hv_ready: bool) bool {
         if (mode == .none) return true;
         if (!pmic_hv_ready) {
-            self.hv_not_ready_faults += 1;
+            self.hv_not_ready_faults +|= 1;
             return false;
         }
         if (self.dirty.isEmpty()) {
             self.dirty = .{ .x = 0, .y = 0, .w = width, .h = height };
         }
-        const x0: usize = self.dirty.x;
-        const y0: usize = self.dirty.y;
+        const x0: usize = @min(@as(usize, self.dirty.x), width);
+        const y0: usize = @min(@as(usize, self.dirty.y), height);
         const x1: usize = @min(@as(usize, self.dirty.x) + self.dirty.w, width);
         const y1: usize = @min(@as(usize, self.dirty.y) + self.dirty.h, height);
 
         if (x0 == 0 and y0 == 0 and x1 == width and y1 == height) {
             @memcpy(self.visible, self.staging);
-            self.full_refresh_count += 1;
-        } else {
+            self.full_refresh_count +|= 1;
+        } else if (x0 < x1 and y0 < y1) {
             var y = y0;
             while (y < y1) : (y += 1) {
                 const row_start_byte = (y * width + x0) >> 1;
                 const row_end_byte = (y * width + x1 + 1) >> 1;
                 @memcpy(self.visible[row_start_byte..row_end_byte], self.staging[row_start_byte..row_end_byte]);
             }
-            self.partial_refresh_count += 1;
+            self.partial_refresh_count +|= 1;
+        } else {
+            self.partial_refresh_count +|= 1;
         }
 
         self.last_dirty = self.dirty;
         self.dirty = .{};
         self.last_mode = mode;
-        self.refresh_count += 1;
+        self.refresh_count +|= 1;
         return true;
     }
 
@@ -219,4 +226,42 @@ test "EpdPanel drives 1072x1448 16-gray framebuffer, enforces HV readiness, and 
     try std.testing.expect(panel.frontlight.enabled());
     try std.testing.expectEqual(@as(u16, 500), panel.frontlight.brightnessPermille());
     try std.testing.expectEqual(@as(u16, 5550), panel.frontlight.cctKelvin());
+}
+
+test "EpdPanel Rect.unionWith and commitRefresh handle u16 overflow, OOB dirty rects, and counter saturation" {
+    const a: Rect = .{ .x = 60000, .y = 60000, .w = 10000, .h = 10000 };
+    const b: Rect = .{ .x = 65000, .y = 65000, .w = 5000, .h = 5000 };
+    const u = a.unionWith(b);
+    try std.testing.expectEqual(@as(u16, 60000), u.x);
+    try std.testing.expectEqual(@as(u16, 10000), u.w);
+
+    const wide = (Rect{ .x = 0, .y = 0, .w = 60000, .h = 10 }).unionWith(.{ .x = 60000, .y = 0, .w = 60000, .h = 10 });
+    try std.testing.expectEqual(std.math.maxInt(u16), wide.w);
+
+    var panel = try EpdPanel.init(std.testing.allocator);
+    defer panel.deinit(std.testing.allocator);
+
+    // Zero-length copies and RefreshMode.none are clean no-ops.
+    var empty: [0]u8 = .{};
+    try std.testing.expectEqual(@as(usize, 0), panel.writePackedGray4(&empty));
+    try std.testing.expectEqual(@as(usize, 0), panel.copyVisibleFrame(&empty));
+    try std.testing.expect(panel.commitRefresh(.none, false));
+    try std.testing.expectEqual(@as(u32, 0), panel.hv_not_ready_faults);
+
+    // Corrupted OOB dirty rectangle does not panic on commitRefresh.
+    panel.dirty = .{ .x = width + 50, .y = height + 50, .w = 20, .h = 20 };
+    try std.testing.expect(panel.commitRefresh(.a2, true));
+    try std.testing.expect(panel.dirty.isEmpty());
+
+    // Counters saturate at maxInt(u32) without integer overflow panics.
+    panel.hv_not_ready_faults = std.math.maxInt(u32);
+    try std.testing.expect(!panel.commitRefresh(.gc16, false));
+    try std.testing.expectEqual(std.math.maxInt(u32), panel.hv_not_ready_faults);
+
+    panel.refresh_count = std.math.maxInt(u32);
+    panel.full_refresh_count = std.math.maxInt(u32);
+    panel.clear(0x7);
+    try std.testing.expect(panel.commitRefresh(.gc16, true));
+    try std.testing.expectEqual(std.math.maxInt(u32), panel.refresh_count);
+    try std.testing.expectEqual(std.math.maxInt(u32), panel.full_refresh_count);
 }
