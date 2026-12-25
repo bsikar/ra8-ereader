@@ -27,6 +27,12 @@ for `bsikar/ra8-emulator` built against `ra8.board.CustomPart` and
   instructions on both cores, verifying `1072x1448` EPD framebuffer, telemetry,
   `faultReport`, and `mcp_main.zig` compatibility with `RA8EMU-1508`
   (`runWithRegistry`) and `RA8EMU-1509` (`serveWithRegistry`).
+- `emu/rewind_e2e_test.zig`: Live `history_frames = 240` capture, rewind, and
+  restore E2E test against `ra8-emulator` PR `#2359` (`CustomPart` SDK v2),
+  plus `verify.zon` contract alignment checks.
+- `emu/mcp_http_e2e_test.zig`: Live Mode-3 `--mcp-http` E2E test against
+  `ra8-emulator` PR `#2358` verifying RFC 9728 well-known metadata, Bearer 401,
+  `initialize`, `tools/list`, Cloudflare SSE `: keepalive`, and `DELETE /mcp`.
 - `emu/mcp_main.zig`: Entrypoint (`zig build mcp` / `zig build mcp-http`)
   registering `ereader` in `ra8.board.BoardRegistry`.
 
