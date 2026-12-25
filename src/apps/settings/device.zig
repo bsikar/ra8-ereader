@@ -128,6 +128,7 @@ pub const PowerStatus = struct {
     }
 
     pub fn allowsOtaUpdate(self: *const PowerStatus) bool {
+        if (self.charge_state == .fault) return false;
         return self.soc_pct >= 20 or self.charge_state.isCharging();
     }
 
@@ -205,7 +206,7 @@ pub const ThermalTelemetry = struct {
 
     pub fn formatTempC(temp_dc: i16, out: []u8) []const u8 {
         const neg = temp_dc < 0;
-        const abs_dc: u16 = @intCast(if (neg) -temp_dc else temp_dc);
+        const abs_dc: u16 = @abs(temp_dc);
         const whole = abs_dc / 10;
         const frac = abs_dc % 10;
         if (neg) {
@@ -256,4 +257,18 @@ test "display, 2S power/PD health, SD/NOR storage math, and thermal formatting" 
     const th = ThermalTelemetry{ .amp_temp_dc = 582 };
     var tbuf: [16]u8 = undefined;
     try std.testing.expectEqualStrings("58.2 C", ThermalTelemetry.formatTempC(th.peakTempDc(), &tbuf));
+}
+
+test "device boundary hardening: charger fault blocks OTA and formatTempC handles minInt(i16)" {
+    const fault_pwr = PowerStatus{
+        .soc_pct = 95,
+        .charge_state = .fault,
+    };
+    try std.testing.expect(!fault_pwr.allowsOtaUpdate());
+
+    var buf: [24]u8 = undefined;
+    try std.testing.expectEqualStrings("-3276.8 C", ThermalTelemetry.formatTempC(std.math.minInt(i16), &buf));
+    try std.testing.expectEqualStrings("3276.7 C", ThermalTelemetry.formatTempC(std.math.maxInt(i16), &buf));
+    try std.testing.expectEqualStrings("-0.5 C", ThermalTelemetry.formatTempC(-5, &buf));
+    try std.testing.expectEqualStrings("", ThermalTelemetry.formatTempC(std.math.minInt(i16), buf[0..3]));
 }

@@ -121,6 +121,12 @@ pub const OtaController = struct {
         self.state = .ready_to_reboot;
     }
 
+    pub fn onTransferFailed(self: *OtaController, reason: OtaErrorReason) void {
+        if (self.state != .downloading and self.state != .verifying_signature) return;
+        self.state = .failed;
+        self.last_error = reason;
+    }
+
     pub fn commitAndReboot(self: *OtaController, power: *const device.PowerStatus) bool {
         if (self.state != .ready_to_reboot) return false;
         if (!power.allowsOtaUpdate()) {
@@ -288,4 +294,30 @@ test "system ota and factory reset fault injection: out-of-order transitions and
     try std.testing.expect(fr.confirmErase());
     fr.cancel();
     try std.testing.expectEqual(FactoryResetStage.reboot_pending, fr.stage);
+}
+
+test "ota onTransferFailed unwedges active downloads and allows clean retry" {
+    var ota = OtaController.init();
+    const ok_pwr = device.PowerStatus{ .soc_pct = 85, .charge_state = .discharging };
+
+    // Ignored when idle.
+    ota.onTransferFailed(.download_error);
+    try std.testing.expectEqual(OtaState.idle, ota.state);
+
+    try std.testing.expect(ota.checkForUpdate(true));
+    ota.onCheckComplete(true, "1.3.0", 1024);
+    try std.testing.expect(ota.startDownloadAndApply(&ok_pwr, true));
+    ota.onDownloadProgress(35);
+    ota.onTransferFailed(.download_error);
+    try std.testing.expectEqual(OtaState.failed, ota.state);
+    try std.testing.expectEqual(OtaErrorReason.download_error, ota.last_error);
+
+    // Retry must succeed after transfer failure (not wedged in .downloading).
+    try std.testing.expect(ota.checkForUpdate(true));
+    ota.onCheckComplete(true, "1.3.0", 1024);
+    try std.testing.expect(ota.startDownloadAndApply(&ok_pwr, true));
+    ota.onDownloadProgress(100);
+    ota.onTransferFailed(.flash_write_error);
+    try std.testing.expectEqual(OtaState.failed, ota.state);
+    try std.testing.expectEqual(OtaErrorReason.flash_write_error, ota.last_error);
 }

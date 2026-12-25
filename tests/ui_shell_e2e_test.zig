@@ -595,3 +595,182 @@ test "E2E: out-of-bounds touch coordinates, modal overflow/cancel recovery, and 
     _ = buttons.update(0, 1_000_000);
     try std.testing.expect(buttons.pendingCount() >= 1);
 }
+
+test "E2E: multi-app switching under thermal and low-battery pressure preserves audio and desktop-amp lockout" {
+    const StressApp = struct {
+        suspends: u32 = 0,
+        resumes: u32 = 0,
+        frames: u32 = 0,
+        pub fn onSuspend(self: *@This(), _: *os.AppContext) void {
+            self.suspends += 1;
+        }
+        pub fn onResume(self: *@This(), _: *os.AppContext) void {
+            self.resumes += 1;
+        }
+        pub fn onFrame(self: *@This(), _: *os.AppContext, _: *os.Canvas) void {
+            self.frames += 1;
+        }
+    };
+
+    var os_inst = os.Os.init(.{});
+    var reader_app = StressApp{};
+    var dap_app = StressApp{};
+    var camera_app = StressApp{};
+    var settings_app = StressApp{};
+    _ = try os_inst.registerApp(os.App.from(StressApp, &reader_app, .{ .id = "reader", .title = "Reader", .icon = .book, .kind = .first_party }));
+    _ = try os_inst.registerApp(os.App.from(StressApp, &dap_app, .{ .id = "dap", .title = "Music", .icon = .music, .kind = .first_party }));
+    _ = try os_inst.registerApp(os.App.from(StressApp, &camera_app, .{ .id = "camera", .title = "Camera", .icon = .camera, .kind = .first_party }));
+    _ = try os_inst.registerApp(os.App.from(StressApp, &settings_app, .{ .id = "settings", .title = "Settings", .icon = .settings, .kind = .first_party }));
+
+    // Start background DAP playback on desktop amp while PD is healthy and board is cool.
+    _ = os_inst.services.power.updateStatus(.{
+        .battery_pct = 80,
+        .voltage_mv = 7800,
+        .charging = true,
+        .usb_connected = true,
+        .pd_desktop_ready = true,
+    });
+    _ = os_inst.services.thermal.updateStatus(os.ThermalStatus.classify(320, 310, 350));
+    try os_inst.services.audio.setOutputRoute(.bal_4_4mm);
+    try os_inst.services.audio.play();
+    try os_inst.services.audio.setAmpModeGuarded(.desktop, os_inst.services.power.status(), os_inst.services.thermal.status());
+    try std.testing.expectEqual(os.AmpMode.desktop, os_inst.services.audio.status().amp_mode);
+
+    var policy = os.PowerPolicy.init(.{
+        .low_batt_warn_pct = 15,
+        .low_batt_critical_pct = 8,
+    });
+    var ov = os.OverlayController.init(.{});
+    const app_ids = [_][]const u8{ "reader", "dap", "camera", "settings" };
+
+    // Escalate thermal & battery pressure while rapidly switching across all 4 first-party apps.
+    var step: usize = 0;
+    while (step < 16) : (step += 1) {
+        try os_inst.launchApp(app_ids[step % app_ids.len]);
+        const batt: u8 = @intCast(20 -| step);
+        const amp_temp: i16 = @intCast(380 + step * 22);
+        const pwr = os.PowerStatus{
+            .battery_pct = batt,
+            .voltage_mv = 6900,
+            .charging = false,
+            .usb_connected = false,
+            .pd_desktop_ready = false,
+        };
+        const th = os.ThermalStatus.classify(360 + @as(i16, @intCast(step * 15)), 340, amp_temp);
+        _ = os_inst.services.power.updateStatus(pwr);
+        _ = os_inst.services.thermal.updateStatus(th);
+        _ = os_inst.services.audio.enforceSafety(pwr, th);
+        var ctx = os_inst.makeContext();
+        _ = os_inst.apps.handleMemoryPressure(.critical, &ctx, &os_inst.bus);
+        _ = os_inst.runTick(50);
+
+        const dec = policy.tick(50, pwr, th, .{ .warm = 60, .cool = 40 }, false);
+        if (dec.nag == .low_warning or dec.nag == .critical_warning) {
+            _ = ov.pushAlert("Low Battery", "Plug in USB-C PD", .{ .priority = .critical });
+        }
+    }
+
+    // Background audio survives app switching, desktop amp folded down safely, and all apps cycled cleanly.
+    try std.testing.expect(os_inst.services.audio.isMiniPlayerActive());
+    try std.testing.expectEqual(os.AmpMode.portable, os_inst.services.audio.status().amp_mode);
+    try std.testing.expectEqual(@as(u32, 3), reader_app.resumes);
+    try std.testing.expectEqual(@as(u32, 4), reader_app.suspends);
+    try std.testing.expectEqual(@as(u32, 3), dap_app.resumes);
+    try std.testing.expectEqual(@as(u32, 4), dap_app.suspends);
+    try std.testing.expectEqual(@as(u32, 3), camera_app.resumes);
+    try std.testing.expectEqual(@as(u32, 4), camera_app.suspends);
+    try std.testing.expectEqual(@as(u32, 3), settings_app.resumes);
+    try std.testing.expectEqual(@as(u32, 3), settings_app.suspends);
+    try std.testing.expect(reader_app.frames >= 4 and settings_app.frames >= 4);
+    try std.testing.expect(ov.activeModal() != null);
+}
+
+test "E2E: fw_os OtaManager A/B trial-boot rollback, downgrade veto, and mid-write power-loss recovery" {
+    const FakeVerifier = struct {
+        accept: bool = true,
+        fn verify(raw: *anyopaque, _: *const [32]u8, _: *const [64]u8, _: *const os.ota_manager_mod.OtaImageHeader) bool {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            return self.accept;
+        }
+        fn iface(self: *@This()) os.ota_manager_mod.OtaSignatureVerifier {
+            return .{ .ptr = @ptrCast(self), .verify = verify };
+        }
+    };
+
+    var flash = os.ota_manager_mod.MemoryOtaFlash(2048){};
+    var verifier = FakeVerifier{ .accept = true };
+    var ota = os.ota_manager_mod.OtaManager.init(flash.ops(), verifier.iface(), true);
+    const boot0 = try ota.onBoot(null);
+    try std.testing.expectEqual(os.ota_manager_mod.OtaSlot.slot_a, boot0.active_slot);
+    try std.testing.expect(!boot0.rolled_back);
+
+    const healthy_pwr = os.PowerStatus{ .battery_pct = 75, .charging = false };
+
+    // 1. Mid-write simulated power loss fails chunk write and preserves slot A cleanly.
+    var image_v11: [512]u8 = undefined;
+    for (&image_v11, 0..) |*b, i| b.* = @truncate((i * 13) ^ 0xA5);
+    var hash_v11: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(&image_v11, &hash_v11, .{});
+    const hdr_v11 = os.ota_manager_mod.OtaImageHeader{
+        .version = .{ .major = 1, .minor = 1, .patch = 0 },
+        .security_epoch = 2,
+        .image_size = image_v11.len,
+        .expected_sha256 = hash_v11,
+        .signature = @splat(0x55),
+    };
+
+    flash.fail_after_writes = 1;
+    try ota.beginUpdate(hdr_v11, healthy_pwr);
+    try ota.writeChunk(0, image_v11[0..256]);
+    try std.testing.expectError(os.ota_manager_mod.OtaManagerError.FlashFailed, ota.writeChunk(256, image_v11[256..512]));
+    ota.abortUpdate();
+    flash.fail_after_writes = null;
+    flash.write_calls = 0;
+
+    // Reboot after aborted flash must stay on slot A without rollback penalty.
+    var ota_after_loss = os.ota_manager_mod.OtaManager.init(flash.ops(), verifier.iface(), true);
+    const boot_loss = try ota_after_loss.onBoot(null);
+    try std.testing.expectEqual(os.ota_manager_mod.OtaSlot.slot_a, boot_loss.active_slot);
+    try std.testing.expect(!boot_loss.rolled_back);
+
+    // 2. Stage valid v1.1 into slot B and exhaust trial boot budget without confirm -> automatic rollback to slot A.
+    try ota_after_loss.beginUpdate(hdr_v11, healthy_pwr);
+    try ota_after_loss.writeChunk(0, image_v11[0..256]);
+    try ota_after_loss.writeChunk(256, image_v11[256..512]);
+    try ota_after_loss.finalizeAndArmTrialBoot();
+
+    var trial1 = os.ota_manager_mod.OtaManager.init(flash.ops(), verifier.iface(), true);
+    const b1 = try trial1.onBoot(null);
+    try std.testing.expectEqual(os.ota_manager_mod.OtaSlot.slot_b, b1.active_slot);
+    try std.testing.expect(b1.trial_in_progress);
+
+    var trial2 = os.ota_manager_mod.OtaManager.init(flash.ops(), verifier.iface(), true);
+    const b2 = try trial2.onBoot(null);
+    try std.testing.expectEqual(os.ota_manager_mod.OtaSlot.slot_b, b2.active_slot);
+    try std.testing.expect(b2.trial_in_progress);
+
+    // Third boot exceeds max_trial_boots=2 and automatically rolls back to slot A.
+    var trial3 = os.ota_manager_mod.OtaManager.init(flash.ops(), verifier.iface(), true);
+    const b3 = try trial3.onBoot(null);
+    try std.testing.expectEqual(os.ota_manager_mod.OtaSlot.slot_a, b3.active_slot);
+    try std.testing.expect(b3.rolled_back);
+    try std.testing.expectEqual(@as(u32, 1), trial3.meta.rollbacks_performed);
+
+    // 3. Stage v1.1 again, confirm trial boot -> epoch advances to 2 -> downgrade to epoch 1 vetoed.
+    try trial3.beginUpdate(hdr_v11, healthy_pwr);
+    try trial3.writeChunk(0, &image_v11);
+    try trial3.finalizeAndArmTrialBoot();
+    var good_boot = os.ota_manager_mod.OtaManager.init(flash.ops(), verifier.iface(), true);
+    const bg = try good_boot.onBoot(null);
+    try std.testing.expectEqual(os.ota_manager_mod.OtaSlot.slot_b, bg.active_slot);
+    try good_boot.confirmTrialBoot();
+    try std.testing.expectEqual(@as(u32, 1), good_boot.meta.updates_confirmed);
+
+    var downgrade_hdr = hdr_v11;
+    downgrade_hdr.version = .{ .major = 1, .minor = 0, .patch = 9 };
+    downgrade_hdr.security_epoch = 1;
+    try std.testing.expectError(
+        os.ota_manager_mod.OtaManagerError.RollbackRejected,
+        good_boot.beginUpdate(downgrade_hdr, healthy_pwr),
+    );
+}

@@ -146,7 +146,7 @@ pub const HallCoverController = struct {
         now_ms: u64,
     ) CoverAction {
         if (magnet_detected == self.cover_closed) return .none;
-        if (now_ms < self.last_transition_ms + debounce_ms and (self.sleep_count + self.wake_count) > 0) {
+        if (now_ms < (self.last_transition_ms +| debounce_ms) and (self.sleep_count +| self.wake_count) > 0) {
             return .none;
         }
         self.cover_closed = magnet_detected;
@@ -159,14 +159,14 @@ pub const HallCoverController = struct {
             app.handleAction(.{ .shade_set_cool = 0 });
             app.handleAction(.shade_close);
             self.asleep = true;
-            self.sleep_count += 1;
+            self.sleep_count +|= 1;
             return .enter_sleep;
         } else {
             app.handleAction(.{ .shade_set_warm = self.saved_warm_pct });
             app.handleAction(.{ .shade_set_cool = self.saved_cool_pct });
             app.dirty_refresh = .quality_gc16;
             self.asleep = false;
-            self.wake_count += 1;
+            self.wake_count +|= 1;
             return .wake_resume;
         }
     }
@@ -289,4 +289,18 @@ test "launcher interaction handles swipe quick shade, 2x2 core cards, fwapp stri
     orient.setLocked(true);
     try std.testing.expect(!orient.updateFromAccelMg(-980, 0));
     try std.testing.expectEqual(ScreenAngle.deg180, orient.angle);
+}
+
+test "hall cover controller handles u64 timestamp saturation and extreme bounce storms" {
+    var home = launcher_app.LauncherApp.init();
+    var hall = HallCoverController{};
+    hall.sleep_count = std.math.maxInt(u32);
+    hall.wake_count = std.math.maxInt(u32);
+
+    const near_max = std.math.maxInt(u64) - 20;
+    try std.testing.expectEqual(CoverAction.enter_sleep, hall.onHallSensor(&home, true, near_max));
+    try std.testing.expectEqual(std.math.maxInt(u32), hall.sleep_count);
+    // Still inside debounce window even at maxInt(u64) without overflow.
+    try std.testing.expectEqual(CoverAction.none, hall.onHallSensor(&home, false, std.math.maxInt(u64) - 1));
+    try std.testing.expect(hall.asleep);
 }

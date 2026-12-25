@@ -9,6 +9,7 @@
 const std = @import("std");
 const app_mod = @import("app.zig");
 const connectivity = @import("connectivity.zig");
+const system = @import("system.zig");
 
 pub const SettingsApp = app_mod.SettingsApp;
 
@@ -255,6 +256,11 @@ pub fn SettingsHardwareWorkflow(
             if (!s.ota.startDownloadAndApply(&s.power, s.wifi.state == .connected)) {
                 return WorkflowError.OtaDownloadBlocked;
             }
+            errdefer {
+                if (s.ota.state == .downloading or s.ota.state == .verifying_signature) {
+                    s.ota.onTransferFailed(.download_error);
+                }
+            }
             try ota_mgr.beginUpdate(header, os_power);
             errdefer ota_mgr.abortUpdate();
 
@@ -268,7 +274,7 @@ pub fn SettingsHardwareWorkflow(
                 .path = path,
             }, 2);
             if (head.status_code != 200 and head.status_code != 206) {
-                s.ota.onSignatureVerified(false);
+                s.ota.onTransferFailed(.download_error);
                 return WorkflowError.HttpUnexpectedStatus;
             }
 
@@ -277,20 +283,30 @@ pub fn SettingsHardwareWorkflow(
             while (true) {
                 const n = try http.readBody(&chunk);
                 if (n == 0) break;
+                const remaining = header.image_size - offset;
+                if (n > remaining) {
+                    s.ota.onTransferFailed(.download_error);
+                    return WorkflowError.OtaSizeMismatch;
+                }
                 try ota_mgr.writeChunk(offset, chunk[0..n]);
                 offset += @intCast(n);
                 s.ota.onDownloadProgress(ota_mgr.progressPct());
             }
 
             if (offset != header.image_size) {
-                s.ota.onSignatureVerified(false);
+                s.ota.onTransferFailed(.download_error);
                 return WorkflowError.OtaSizeMismatch;
             }
 
             ota_mgr.finalizeAndArmTrialBoot() catch |err| {
-                s.ota.onSignatureVerified(false);
+                if (s.ota.state == .verifying_signature) {
+                    s.ota.onSignatureVerified(false);
+                } else {
+                    s.ota.onTransferFailed(.signature_invalid);
+                }
                 return err;
             };
+            s.ota.onDownloadProgress(100);
             s.ota.onSignatureVerified(true);
             _ = s.ota.commitAndReboot(&s.power);
             s.dirty_refresh = .quality_gc16;
@@ -645,4 +661,146 @@ test "SettingsHardwareWorkflow: Wi-Fi scan/connect, SDHI+FsService sync, HTTP OT
     try std.testing.expectEqual(@as(i8, 12), cal.balance_half_db);
     try std.testing.expectEqual(@as(u16, 300), cal.impedance_ohm);
     try std.testing.expectEqualStrings("ACAL", acal_raw[0..4]);
+}
+
+test "settings workflow OTA transfer faults unwedge controller and reject excess bytes" {
+    const FakeFaultOs = struct {
+        pub const PowerStatus = struct {
+            battery_pct: u8 = 0,
+            voltage_mv: u16 = 0,
+            current_ma: i16 = 0,
+            charging: bool = false,
+            usb_connected: bool = false,
+            pd_desktop_ready: bool = false,
+        };
+        pub const SemVer = struct { major: u8 = 1, minor: u8 = 0, patch: u16 = 0 };
+        pub const OtaImageHeader = struct {
+            version: SemVer = .{ .major = 1, .minor = 2, .patch = 0 },
+            security_epoch: u32 = 2,
+            image_size: u32 = 0,
+            expected_sha256: [32]u8 = @splat(0),
+            signature: [64]u8 = @splat(0),
+        };
+        pub const OtaManager = struct {
+            aborted: u32 = 0,
+            written: u32 = 0,
+            expected: u32 = 1,
+            meta: Meta = .{},
+            pub const Meta = struct {
+                trial_boot_pending: u8 = 0,
+                updates_confirmed: u32 = 0,
+                rollbacks_performed: u32 = 0,
+                pub fn activeSlotEnum(_: *const @This()) enum { slot_a, slot_b } {
+                    return .slot_a;
+                }
+                pub fn activeVersion(_: *const @This()) SemVer {
+                    return .{ .major = 1, .minor = 0, .patch = 0 };
+                }
+            };
+            pub fn beginUpdate(self: *@This(), hdr: OtaImageHeader, _: PowerStatus) !void {
+                self.written = 0;
+                self.expected = @max(hdr.image_size, 1);
+            }
+            pub fn writeChunk(self: *@This(), _: u32, data: []const u8) !void {
+                self.written += @intCast(data.len);
+            }
+            pub fn progressPct(self: *const @This()) u8 {
+                return @intCast(@min((@as(u64, self.written) * 100) / self.expected, 100));
+            }
+            pub fn finalizeAndArmTrialBoot(_: *@This()) !void {
+                return error.SignatureInvalid;
+            }
+            pub fn abortUpdate(self: *@This()) void {
+                self.aborted += 1;
+            }
+        };
+    };
+
+    const FakeFaultComms = struct {
+        pub const Esp32C6 = struct {
+            status_code: u16 = 503,
+            payload: []const u8 = "0123456789ABCDEF",
+            read_pos: usize = 0,
+            tls_open: bool = false,
+            pub fn openTlsSocket(self: *@This(), _: []const u8, _: u16, _: bool) !void {
+                self.tls_open = true;
+                self.read_pos = 0;
+            }
+            pub fn closeTlsSocket(self: *@This()) !void {
+                self.tls_open = false;
+            }
+            pub fn asHttpTransport(self: *@This()) *@This() {
+                return self;
+            }
+        };
+        pub const HttpClient = struct {
+            wifi: *Esp32C6,
+            pub fn init(wifi: *Esp32C6) @This() {
+                return .{ .wifi = wifi };
+            }
+            pub fn sendFollowingRedirects(self: *@This(), _: anytype, _: u8) !struct { status_code: u16 } {
+                return .{ .status_code = self.wifi.status_code };
+            }
+            pub fn readBody(self: *@This(), out: []u8) !usize {
+                if (self.wifi.read_pos >= self.wifi.payload.len) return 0;
+                const rem = self.wifi.payload.len - self.wifi.read_pos;
+                const n = @min(rem, out.len);
+                @memcpy(out[0..n], self.wifi.payload[self.wifi.read_pos .. self.wifi.read_pos + n]);
+                self.wifi.read_pos += n;
+                return n;
+            }
+        };
+    };
+
+    const Dummy = struct {
+        pub const self_test = struct {
+            pub const PostInputs = struct {};
+        };
+        pub const UnitCalibration = struct {};
+    };
+    const Wf = SettingsHardwareWorkflow(FakeFaultComms, Dummy, FakeFaultOs);
+    var s = app_mod.SettingsApp.init();
+    s.wifi.setEnabled(true);
+    try s.wifi.addScanResult("Lab", -50, 1, .wpa2, true);
+    try std.testing.expect(s.wifi.connectSelected());
+    s.wifi.onConnected("192.0.2.50");
+    s.power.soc_pct = 85;
+
+    var wifi = FakeFaultComms.Esp32C6{ .status_code = 503 };
+    var ota_mgr = FakeFaultOs.OtaManager{};
+
+    // 1. HTTP 503 fails download cleanly (not stuck in .downloading) and aborts ota_mgr.
+    try std.testing.expect(s.ota.checkForUpdate(true));
+    s.ota.onCheckComplete(true, "1.2.0", 16);
+    try std.testing.expectError(
+        WorkflowError.HttpUnexpectedStatus,
+        Wf.fetchAndStageOtaOverHttp(&s, &wifi, &ota_mgr, "ota.example.invalid", 443, "/fw.bin", .{ .image_size = 16 }, true),
+    );
+    try std.testing.expectEqual(system.OtaState.failed, s.ota.state);
+    try std.testing.expectEqual(system.OtaErrorReason.download_error, s.ota.last_error);
+    try std.testing.expectEqual(@as(u32, 1), ota_mgr.aborted);
+    try std.testing.expect(!wifi.tls_open);
+
+    // 2. Excess bytes beyond declared header.image_size rejected before writeChunk and retryable.
+    wifi.status_code = 200;
+    try std.testing.expect(s.ota.checkForUpdate(true));
+    s.ota.onCheckComplete(true, "1.2.0", 8);
+    try std.testing.expectError(
+        WorkflowError.OtaSizeMismatch,
+        Wf.fetchAndStageOtaOverHttp(&s, &wifi, &ota_mgr, "ota.example.invalid", 443, "/fw.bin", .{ .image_size = 8 }, true),
+    );
+    try std.testing.expectEqual(system.OtaState.failed, s.ota.state);
+    try std.testing.expectEqual(@as(u32, 0), ota_mgr.written);
+    try std.testing.expectEqual(@as(u32, 2), ota_mgr.aborted);
+
+    // 3. Signature failure transitions to .failed with .signature_invalid.
+    try std.testing.expect(s.ota.checkForUpdate(true));
+    s.ota.onCheckComplete(true, "1.2.0", 16);
+    try std.testing.expectError(
+        error.SignatureInvalid,
+        Wf.fetchAndStageOtaOverHttp(&s, &wifi, &ota_mgr, "ota.example.invalid", 443, "/fw.bin", .{ .image_size = 16 }, true),
+    );
+    try std.testing.expectEqual(system.OtaState.failed, s.ota.state);
+    try std.testing.expectEqual(system.OtaErrorReason.signature_invalid, s.ota.last_error);
+    try std.testing.expectEqual(@as(u32, 3), ota_mgr.aborted);
 }

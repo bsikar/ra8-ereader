@@ -114,7 +114,7 @@ pub const WifiSettings = struct {
         self.aps[self.ap_count] = ap;
         self.ap_count += 1;
         if (self.state == .scanning) {
-            self.state = if (self.connected_ssid_len > 0) .connected else .disconnected;
+            self.state = if (self.connected_ssid_len > 0 and self.ipv4_len > 0) .connected else .disconnected;
         }
     }
 
@@ -141,6 +141,7 @@ pub const WifiSettings = struct {
         self.state = .auth_failed;
         self.connected_ssid_len = 0;
         self.ipv4_len = 0;
+        self.connected_rssi_dbm = 0;
     }
 
     pub fn disconnect(self: *WifiSettings) void {
@@ -250,6 +251,12 @@ pub const BluetoothSettings = struct {
             if (d.id == id) return error.DuplicateId;
         }
         if (self.device_count >= max_bt_devices) return error.DeviceListFull;
+        if (state == .connected) {
+            for (self.devices[0..self.device_count]) |*existing| {
+                if (existing.state == .connected) existing.state = .paired;
+            }
+            self.active_codec = codec;
+        }
         var dev: BtDevice = .{
             .id = id,
             .preferred_codec = codec,
@@ -280,13 +287,30 @@ pub const BluetoothSettings = struct {
             if (i == idx) {
                 dev.state = .connected;
                 dev.preferred_codec = negotiated_codec;
-                dev.battery_pct = battery_pct;
+                dev.battery_pct = if (battery_pct) |pct| @min(pct, 100) else null;
                 self.active_codec = negotiated_codec;
             } else if (dev.state == .connected) {
                 dev.state = .paired;
             }
         }
         return true;
+    }
+
+    pub fn onDisconnected(self: *BluetoothSettings, device_id: u32) bool {
+        for (self.devices[0..self.device_count]) |*dev| {
+            if (dev.id == device_id) {
+                if (dev.state == .connected) {
+                    dev.state = .paired;
+                    return true;
+                }
+                if (dev.state == .pairing) {
+                    dev.state = .discovered;
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
     }
 
     pub fn unpairSelected(self: *BluetoothSettings) bool {
@@ -410,4 +434,58 @@ test "connectivity fault injection: scan/device limits, stray wifi callbacks, un
         try bt.addDevice(@intCast(100 + i), "Dev", .sbc, .discovered);
     }
     try std.testing.expectError(error.DeviceListFull, bt.addDevice(9999, "Over", .sbc, .discovered));
+}
+
+test "connectivity disconnect storms preserve wifi ipv4/rssi and single-connected BT invariants" {
+    var wifi = WifiSettings.init();
+    wifi.setEnabled(true);
+    try wifi.addScanResult("CafeNet", -58, 6, .wpa2, false);
+
+    // Scan initiated mid-connecting (no IPv4 yet) must NOT falsely report .connected.
+    try std.testing.expect(wifi.connectSelected());
+    try std.testing.expectEqual(WifiState.connecting, wifi.state);
+    try std.testing.expect(wifi.startScan());
+    try wifi.addScanResult("CafeNet", -57, 6, .wpa2, false);
+    try std.testing.expectEqual(WifiState.disconnected, wifi.state);
+
+    // 30-cycle Wi-Fi auth-fail / connect / disconnect storm never leaks stale RSSI or IP.
+    var cycle: usize = 0;
+    while (cycle < 30) : (cycle += 1) {
+        try std.testing.expect(wifi.connectSelected());
+        if ((cycle % 3) == 0) {
+            wifi.onAuthFailed();
+            try std.testing.expectEqual(WifiState.auth_failed, wifi.state);
+            try std.testing.expectEqual(@as(i8, 0), wifi.connected_rssi_dbm);
+            try std.testing.expectEqualStrings("", wifi.connectedSsid());
+            try std.testing.expectEqualStrings("", wifi.ipv4());
+        } else {
+            wifi.onConnected("192.0.2.77");
+            try std.testing.expectEqual(WifiState.connected, wifi.state);
+            wifi.disconnect();
+            try std.testing.expectEqual(WifiState.disconnected, wifi.state);
+            try std.testing.expectEqual(@as(i8, 0), wifi.connected_rssi_dbm);
+        }
+    }
+
+    // BT single-connected invariant across addDevice, connect, battery clamp, and disconnect storm.
+    var bt = BluetoothSettings.init();
+    bt.setEnabled(true);
+    try bt.addDevice(1, "Headphones-A", .ldac, .connected);
+    try bt.addDevice(2, "IEM-B", .aptx_hd, .connected);
+    var connected_count: usize = 0;
+    for (bt.devices[0..bt.device_count]) |d| {
+        if (d.state == .connected) connected_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), connected_count);
+    try std.testing.expectEqual(@as(u32, 2), bt.connectedDevice().?.id);
+    try std.testing.expectEqual(BtCodec.aptx_hd, bt.active_codec);
+
+    for (0..25) |i| {
+        const target: u32 = if ((i % 2) == 0) 1 else 2;
+        try std.testing.expect(bt.completePairAndConnect(target, .ldac, 250));
+        try std.testing.expectEqual(@as(?u8, 100), bt.connectedDevice().?.battery_pct);
+        try std.testing.expect(bt.onDisconnected(target));
+        try std.testing.expect(bt.connectedDevice() == null);
+        try std.testing.expect(!bt.onDisconnected(target));
+    }
 }
