@@ -1,7 +1,7 @@
 //! STMicro LIS2DTW12TR virtual 3-axis accelerometer (`I2C_SENS` @ 0x18).
 //!
 //! Register map and 14-bit signed left-justified little-endian axis encoding
-//! byte-identical with `libs/fw_drv_sensors/src/accel.zig`: `0x44` WHO_AM_I,
+//! byte-identical with `libs/drivers/fw_drv_sensors/src/accel.zig`: `0x44` WHO_AM_I,
 //! `CTRL1`/`CTRL2` (`IF_ADD_INC`)/`CTRL6` (`FS` 2g/4g/8g/16g), 6-byte burst
 //! `OUT_X_L..OUT_Z_H`, and live `accel.orientation` & `accel.drop` knobs.
 const std = @import("std");

@@ -1,0 +1,19 @@
+.{
+    .name = .zoom,
+    .version = "0.1.0",
+    .fingerprint = 0xb72b7974b52631be,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/zig_build" },
+        .fw_core = .{ .path = "../../../ra8-firmware/libs/core/fw_core" },
+        .fw_mem = .{ .path = "../../../ra8-firmware/libs/core/fw_mem" },
+        .fw_gfx = .{ .path = "../../../ra8-firmware/libs/os/fw_gfx" },
+        .fw_book = .{ .path = "../fw_book" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+    },
+}

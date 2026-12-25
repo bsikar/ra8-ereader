@@ -4,7 +4,7 @@
 //! First-party E-Reader `fw_os.App` implementation (`ReaderApp`).
 //! Connects `ReaderController` (library, reader, annotations, offline Ethos-U55
 //! translate overlay, OPDS/LAN/KOSync/USB-MSC sync, settings) and `render.zig`
-//! cleanly to `libs/fw_os/` with zero heap allocation in steady-state tick.
+//! cleanly to `libs/os/fw_os/` with zero heap allocation in steady-state tick.
 
 const std = @import("std");
 const os = @import("fw_os");

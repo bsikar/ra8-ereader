@@ -26,6 +26,7 @@ pub const comms_sensors_bridge = @import("comms_sensors_bridge.zig");
 pub const storage_sync_bridge = @import("storage_sync_bridge.zig");
 pub const sync_security_bridge = @import("sync_security_bridge.zig");
 pub const epub_fuzz = @import("epub_fuzz.zig");
+pub const book_stack_bridge = @import("book_stack_bridge.zig");
 
 pub const ReaderSettings = settings.ReaderSettings;
 pub const FontFamily = settings.FontFamily;
@@ -79,6 +80,8 @@ pub const encodeFbk1Backup = sync_security_bridge.encodeFbk1Backup;
 pub const decodeFbk1Backup = sync_security_bridge.decodeFbk1Backup;
 pub const HardeningPolicy = epub_fuzz.HardeningPolicy;
 pub const auditZipArchive = epub_fuzz.auditZipArchive;
+pub const LibrarySearchAdapter = book_stack_bridge.LibrarySearchAdapter;
+pub const ReaderDictAdapter = book_stack_bridge.ReaderDictAdapter;
 
 test {
     _ = settings;
@@ -104,5 +107,6 @@ test {
     _ = storage_sync_bridge;
     _ = sync_security_bridge;
     _ = epub_fuzz;
+    _ = book_stack_bridge;
     _ = @import("deep_hardening.zig");
 }

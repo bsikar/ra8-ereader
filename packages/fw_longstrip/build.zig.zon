@@ -1,0 +1,18 @@
+.{
+    .name = .longstrip,
+    .version = "0.1.0",
+    .fingerprint = 0x728d6c6b6c0a7e99,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .ra8_zig_build = .{ .path = "../../../ra8-firmware/tools/zig_build" },
+        .fw_jof = .{ .path = "../fw_jof" },
+        .fw_core = .{ .path = "../../../ra8-firmware/libs/core/fw_core" },
+        .fw_mem = .{ .path = "../../../ra8-firmware/libs/core/fw_mem" },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+    },
+}

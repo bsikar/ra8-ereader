@@ -10,7 +10,7 @@ pub fn build(b: *std.Build) void {
 
     // Optional local checkout roots for multi-repo development (before upstream
     // PRs merge onto ra8-firmware / ra8-emulator dev branches).
-    const fw_root = b.option([]const u8, "fw-root", "Path to local bsikar/ra8-firmware checkout with libs/fw_os & libs/fw_drv_*");
+    const fw_root = b.option([]const u8, "fw-root", "Path to local bsikar/ra8-firmware checkout with libs/{core,os,drivers,boards,hal,codecs,net,security}/");
     const with_emu = b.option(bool, "with-emu", "Enable ra8-emulator CustomPart/BoardRegistry integration & MCP targets") orelse false;
 
     const build_options = b.addOptions();
@@ -38,6 +38,41 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
     }
 
+    // Imported standalone zero-dep book packages (fw_library, fw_reader).
+    const fw_library_mod = b.createModule(.{
+        .root_source_file = b.path("packages/fw_library/src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const fw_reader_mod = b.createModule(.{
+        .root_source_file = b.path("packages/fw_reader/src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fw_library_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fw_reader_mod })).step);
+    const fw_library_suite_mod = b.createModule(.{
+        .root_source_file = b.path("packages/fw_library/tests/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "fw_library", .module = fw_library_mod }},
+    });
+    const fw_reader_suite_mod = b.createModule(.{
+        .root_source_file = b.path("packages/fw_reader/tests/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "fw_reader", .module = fw_reader_mod }},
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fw_library_suite_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = fw_reader_suite_mod })).step);
+
+    const fw_library_fs_mod = b.createModule(.{
+        .root_source_file = b.path("packages/fw_library/src/root.zig"),
+    });
+    const fw_reader_fs_mod = b.createModule(.{
+        .root_source_file = b.path("packages/fw_reader/src/root.zig"),
+    });
+
     // Wire all 12 reusable firmware libraries when -Dfw-root is provided.
     var fw_os_mod: ?*std.Build.Module = null;
     var fw_os_audio_mod: ?*std.Build.Module = null;
@@ -53,23 +88,22 @@ pub fn build(b: *std.Build) void {
     var fw_drv_rtc_mod: ?*std.Build.Module = null;
 
     if (fw_root) |fw| {
-        const fw_rpc_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_rpc/src/fw_rpc.zig" }) },
-        });
+        const fw_rpc_dep = b.lazyDependency("fw_rpc", .{}) orelse return;
+        const fw_rpc_mod = fw_rpc_dep.module("fw_rpc");
         const fw_audio_dsp_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/dsp/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_audio/src/dsp/root.zig" }) },
         });
         const fw_audio_lossless_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/lossless/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_audio/src/lossless/root.zig" }) },
         });
         const fw_audio_lossy_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_audio/src/lossy/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_audio/src/lossy/root.zig" }) },
         });
         fw_os_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os/src/fw_os.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/os/fw_os/src/fw_os.zig" }) },
         });
         fw_os_audio_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_audio/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/os/fw_os_audio/src/root.zig" }) },
             .imports = &.{
                 .{ .name = "fw_rpc", .module = fw_rpc_mod },
                 .{ .name = "fw_audio_dsp", .module = fw_audio_dsp_mod },
@@ -78,42 +112,46 @@ pub fn build(b: *std.Build) void {
             },
         });
         fw_os_security_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_security/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/os/fw_os_security/src/root.zig" }) },
         });
         fw_os_sync_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_sync/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/os/fw_os_sync/src/root.zig" }) },
         });
         fw_os_diagnostics_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_os_diagnostics/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/os/fw_os_diagnostics/src/root.zig" }) },
         });
         fw_drv_audio_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_audio/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_audio/src/root.zig" }) },
         });
         fw_drv_display_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_display/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_display/src/root.zig" }) },
         });
         fw_drv_power_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_power/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_power/src/root.zig" }) },
         });
         fw_drv_camera_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_camera/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_camera/src/root.zig" }) },
         });
         fw_drv_sensors_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_sensors/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_sensors/src/root.zig" }) },
         });
         fw_drv_comms_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_comms/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_comms/src/root.zig" }) },
         });
         fw_drv_rtc_mod = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/fw_drv_rtc/src/root.zig" }) },
+            .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ fw, "libs/drivers/fw_drv_rtc/src/root.zig" }) },
         });
 
-        // Reader app unit tests (depends on fw_os).
+        // Reader app unit tests (depends on fw_os + imported fw_library & fw_reader).
         const reader_mod = b.createModule(.{
             .root_source_file = b.path("src/apps/reader/root.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "fw_os", .module = fw_os_mod.? }},
+            .imports = &.{
+                .{ .name = "fw_os", .module = fw_os_mod.? },
+                .{ .name = "fw_library", .module = fw_library_mod },
+                .{ .name = "fw_reader", .module = fw_reader_mod },
+            },
         });
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = reader_mod })).step);
 
@@ -216,6 +254,8 @@ pub fn build(b: *std.Build) void {
 
     if (fw_os_mod) |os_m| {
         cpu0_mod.addImport("fw_os", os_m);
+        cpu0_mod.addImport("fw_library", fw_library_mod);
+        cpu0_mod.addImport("fw_reader", fw_reader_mod);
         cpu0_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
         cpu0_mod.addImport("fw_os_security", fw_os_security_mod.?);
         cpu0_mod.addImport("fw_os_sync", fw_os_sync_mod.?);
@@ -263,6 +303,8 @@ pub fn build(b: *std.Build) void {
     });
     if (fw_os_mod) |os_m| {
         cpu0_m85_mod.addImport("fw_os", os_m);
+        cpu0_m85_mod.addImport("fw_library", fw_library_fs_mod);
+        cpu0_m85_mod.addImport("fw_reader", fw_reader_fs_mod);
         cpu0_m85_mod.addImport("fw_os_audio", fw_os_audio_mod.?);
         cpu0_m85_mod.addImport("fw_os_security", fw_os_security_mod.?);
         cpu0_m85_mod.addImport("fw_os_sync", fw_os_sync_mod.?);
@@ -353,6 +395,8 @@ pub fn build(b: *std.Build) void {
             b.path("src"),
             b.path("emu"),
             b.path("tests"),
+            b.path("packages"),
+            b.path("tools"),
         },
         .check = true,
     });

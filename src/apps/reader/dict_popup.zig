@@ -4,7 +4,7 @@
 //! Zero-heap offline dictionary popup for tapped words in the E-Reader.
 //! Features a compact freestanding built-in lexicon, morphological inflection
 //! stemmer fallback, pluggable external `DictBackend` vtable (StarDict /
-//! `libs/fw_reader` trie), word lookup history stack, and smart viewport-clamped
+//! `packages/fw_reader` trie), word lookup history stack, and smart viewport-clamped
 //! popup layout with `fw_os.Canvas` rendering.
 
 const std = @import("std");
@@ -63,7 +63,7 @@ pub const DictEntry = struct {
     }
 };
 
-/// External dictionary backend vtable (for StarDict or `libs/fw_reader` `dict_trie`).
+/// External dictionary backend vtable (for StarDict or `packages/fw_reader` `dict_trie`).
 pub const DictBackend = struct {
     ctx: *anyopaque,
     lookup_fn: *const fn (ctx: *anyopaque, normalized_word: []const u8) ?DictEntry,

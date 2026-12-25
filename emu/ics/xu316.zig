@@ -1,7 +1,7 @@
 //! XMOS XU316-1024-QF60B-C24 virtual UAC2 USB-DAC bridge (`I2C_SENS` @ 0x42).
 //!
 //! Register map and UAC2 state machine byte-identical with
-//! `libs/fw_drv_audio/src/{xu316_usb,usb_uac2,self_test}.zig`: magic `0x31`,
+//! `libs/drivers/fw_drv_audio/src/{xu316_usb,usb_uac2,self_test}.zig`: magic `0x31`,
 //! protocol version `0x01`, ready/enum/stream/clock_lock/mute/fault status
 //! bits, `cmd_standby`/`cmd_usb_dac_active`/`cmd_apply_clock`/`cmd_soft_reset`,
 //! active-low `XU_INT_N` (`P012`), and live host stream/volume/mute knobs.

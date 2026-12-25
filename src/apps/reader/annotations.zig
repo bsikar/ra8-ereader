@@ -2,7 +2,7 @@
 //! Copyright (c) 2026 Brighton Sikarskie
 //!
 //! Bookmarks, highlights, notes, CRC-32 binary serialization, and Markdown/JSON
-//! export/import round-trip aligned with `libs/fw_library`. Freestanding Zig.
+//! export/import round-trip aligned with `packages/fw_library`. Freestanding Zig.
 
 const std = @import("std");
 

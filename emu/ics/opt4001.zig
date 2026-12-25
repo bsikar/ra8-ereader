@@ -1,7 +1,7 @@
 //! TI OPT4001DTSR virtual ambient light sensor (`I2C_SENS` @ 0x44).
 //!
 //! 16-bit big-endian register interface byte-identical with
-//! `libs/fw_drv_sensors/src/als.zig`: device ID `0x0121` (`0x121` in bits
+//! `libs/drivers/fw_drv_sensors/src/als.zig`: device ID `0x0121` (`0x121` in bits
 //! [11:0]), exact 4-bit sample CRC over `(exponent, mantissa, counter)`,
 //! `0.4375 mlux/code` encoding, threshold comparator flags, active-low
 //! `ALS_INT_N` (`P011`), and live `als.lux` / CRC-fault emulator knobs.
