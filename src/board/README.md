@@ -48,6 +48,13 @@ from `bsikar/ra8-hardware`:
 - `ipc_layout.zig` -- Cortex-M85 <-> Cortex-M33 64 KiB shared-SRAM mailbox,
   cacheline-separated `fw_rpc` SPSC rings, SeqLock audio snapshot slot, and
   Armv8-M PMSAv8 32-byte non-cacheable MPU region descriptors.
+- `linker_scripts.zig` -- Comptime-verified generator and byte-for-byte
+  contract producing zero-heap GNU ld / LLD scripts (`ra8p1_cpu0_m85.ld` and
+  `ra8p1_cpu1_m33.ld`) directly from `linker_contract.zig` and `ipc_layout.zig`.
+- `hal_mmio.zig` -- Typed, freestanding RA8P1 register-map glue (generic over
+  `MmioBus` with volatile `HardwareMmio` for M85/M33) covering RIIC0/1/2,
+  SCI5/SCI0, OSPI0 CS1, Port 9 `PCNTR3` atomic EPD strobe, GPT10 frontlight
+  PWM, AGT0 timer, and Armv8-M PMSAv8 MPU loader.
 - `bringup.zig` -- Deterministic 10-step cold-boot sequencing state machine
   with reverse-order rollback and idempotent `.safe_halted` fault handling.
 - `validate.zig` -- Compile-time and runtime invariant suite enforcing zero

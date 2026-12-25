@@ -17,15 +17,18 @@ pub const tbds = @import("tbds.zig");
 pub const validate = @import("validate.zig");
 pub const ipc_layout = @import("ipc_layout.zig");
 pub const linker_contract = @import("linker_contract.zig");
+pub const linker_scripts = @import("linker_scripts.zig");
+pub const hal_mmio = @import("hal_mmio.zig");
 pub const bringup = @import("bringup.zig");
 
-// Compile-time guarantee that every BSP table, IPC layout, and partition contract
-// is consistent whenever `src/board/root.zig` is imported.
+// Compile-time guarantee that every BSP table, IPC layout, partition contract,
+// and generated linker script is consistent whenever `src/board/root.zig` is imported.
 comptime {
-    @setEvalBranchQuota(150_000);
+    @setEvalBranchQuota(250_000);
     validate.validateAll() catch |err| @compileError("ra8-ereader BSP invariant failed: " ++ @errorName(err));
     ipc_layout.validateAll() catch |err| @compileError("ra8-ereader IPC layout invariant failed: " ++ @errorName(err));
     linker_contract.validateAll() catch |err| @compileError("ra8-ereader linker contract invariant failed: " ++ @errorName(err));
+    linker_scripts.validateAll() catch |err| @compileError("ra8-ereader linker script invariant failed: " ++ @errorName(err));
 }
 
 test {
@@ -41,5 +44,7 @@ test {
     _ = validate;
     _ = ipc_layout;
     _ = linker_contract;
+    _ = linker_scripts;
+    _ = hal_mmio;
     _ = bringup;
 }
