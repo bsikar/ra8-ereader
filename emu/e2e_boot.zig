@@ -303,7 +303,31 @@ test "e2e boot: live cpu0 Cortex-M85 ELF boots on ra8p1 + ereader, executes inst
     try std.testing.expect(!ra8.session.custom_part.faultReport(brd).hasAny());
 }
 
-test "e2e dual-core boot: live cpu0 M85 + cpu1 M33 ELFs boot together and execute instructions" {
+fn readU32Le(sess: anytype, addr: u32) !u32 {
+    var buf: [4]u8 = undefined;
+    try sess.read(.cpu0, addr, &buf);
+    return std.mem.readInt(u32, &buf, .little);
+}
+
+fn readI16Le(sess: anytype, addr: u32) !i16 {
+    var buf: [2]u8 = undefined;
+    try sess.read(.cpu0, addr, &buf);
+    return std.mem.readInt(i16, &buf, .little);
+}
+
+fn readU16Le(sess: anytype, addr: u32) !u16 {
+    var buf: [2]u8 = undefined;
+    try sess.read(.cpu0, addr, &buf);
+    return std.mem.readInt(u16, &buf, .little);
+}
+
+fn readU8At(sess: anytype, addr: u32) !u8 {
+    var buf: [1]u8 = undefined;
+    try sess.read(.cpu0, addr, &buf);
+    return buf[0];
+}
+
+test "e2e dual-core boot: live cpu0 M85 + cpu1 M33 full-stack boot, EPD flush, touch UI, and audio IPC" {
     var reg = try mcp_main.buildRegistry();
     const cpu0_elf = try loadBootElf(
         std.testing.allocator,
@@ -313,6 +337,7 @@ test "e2e dual-core boot: live cpu0 M85 + cpu1 M33 ELFs boot together and execut
         cpu0_initial_sp,
     );
     defer std.testing.allocator.free(cpu0_elf.bytes);
+    try std.testing.expect(cpu0_elf.is_real_built_elf);
 
     const cpu1_elf = try loadBootElf(
         std.testing.allocator,
@@ -322,6 +347,7 @@ test "e2e dual-core boot: live cpu0 M85 + cpu1 M33 ELFs boot together and execut
         cpu1_initial_sp,
     );
     defer std.testing.allocator.free(cpu1_elf.bytes);
+    try std.testing.expect(cpu1_elf.is_real_built_elf);
 
     var opened = try ra8.session.openWithRegistry(
         std.testing.allocator,
@@ -337,25 +363,126 @@ test "e2e dual-core boot: live cpu0 M85 + cpu1 M33 ELFs boot together and execut
     defer cpu1.close(std.testing.allocator);
 
     const sess = opened.session();
+    const brd = opened.board();
+    const state = board.EreaderState.fromBoard(brd) orelse return error.TestUnexpectedResult;
+    const mounted = brd.custom_part orelse return error.TestUnexpectedResult;
     try std.testing.expect(sess.hasCore(.cpu0));
     try std.testing.expect(sess.hasCore(.cpu1));
 
-    // Hold KILL# high and execute 1024 real instructions on CPU0 (Cortex-M85).
     sess.history = null;
-    board.driveGpioOutput(&opened.board().pins, pins.power_kill_n, true);
-    try sess.setRunBudget(.cpu0, 1024);
-    const ended0 = try sess.run(.cpu0, .run);
-    try std.testing.expectEqual(ra8.session.api.Ended.count, ended0);
+    board.driveGpioOutput(&brd.pins, pins.power_kill_n, true);
 
-    // Switch to CPU1 (Cortex-M33 audio daemon) and execute 1024 real instructions from cpu1 ELF!
-    const cpu1_pc_start = try sess.register(.cpu1, .pc);
-    try std.testing.expectEqual(cpu1_elf.entry_thumb & ~@as(u32, 1), cpu1_pc_start & ~@as(u32, 1));
-    try sess.setRunBudget(.cpu1, 1024);
-    const ended1 = try sess.run(.cpu1, .cont);
-    try std.testing.expectEqual(ra8.session.api.Ended.count, ended1);
+    const blank_crc = state.epd.visibleCrc32();
+    const ipc_base: u32 = 0x2218_0000;
+    const mirror_base: u32 = ipc_base + 0x80;
 
-    // Verify ereader custom board remains mounted and healthy after dual-core execution.
-    const frep = ra8.session.custom_part.faultReport(opened.board());
+    // 1. Boot CPU0 + CPU1 past .bss zeroing and initHardware() into live tick() loops.
+    var cpu0_started = false;
+    var rounds: usize = 0;
+    while (rounds < 50) : (rounds += 1) {
+        try sess.setRunBudget(.cpu0, 2_500_000);
+        const ended0 = if (!cpu0_started) try sess.run(.cpu0, .run) else try sess.run(.cpu0, .cont);
+        cpu0_started = true;
+        try std.testing.expectEqual(ra8.session.api.Ended.count, ended0);
+
+        try sess.setRunBudget(.cpu1, 200_000);
+        const ended1 = try sess.run(.cpu1, .cont);
+        try std.testing.expectEqual(ra8.session.api.Ended.count, ended1);
+
+        const hb0 = try readU32Le(sess, ipc_base + 0x0C);
+        const ready1 = try readU32Le(sess, ipc_base + 0x24);
+        if (hb0 > 0 and (ready1 & 0xFFFF) == 1 and state.epd.refresh_count >= 1) break;
+    }
+
+    // Verify CPU0 booted cleanly (not trapped in faultSpin()), flushed a real non-blank EPD frame,
+    // and CPU1 AudioDaemon booted cleanly with mailbox ack + heartbeat.
+    const cpu0_hb_boot = try readU32Le(sess, ipc_base + 0x0C);
+    const cpu1_ack = try readU32Le(sess, ipc_base + 0x20);
+    const cpu1_ready = try readU32Le(sess, ipc_base + 0x24);
+    const cpu1_hb_boot = try readU32Le(sess, ipc_base + 0x2C);
+    try std.testing.expect(cpu0_hb_boot > 0);
+    try std.testing.expectEqual(@as(u32, 0x5241_3849), cpu1_ack);
+    try std.testing.expectEqual(@as(u32, 1), cpu1_ready & 0xFFFF);
+    try std.testing.expect(cpu1_hb_boot > 0);
+
+    try std.testing.expect(state.epd.refresh_count >= 1);
+    try std.testing.expectEqual(@as(u32, 0), state.epd.hv_not_ready_faults);
+    try std.testing.expectEqual(@as(u32, 0), state.pmic.seq_fault_count);
+    const launcher_crc = state.epd.visibleCrc32();
+    try std.testing.expect(launcher_crc != blank_crc);
+
+    var non_white_bytes: usize = 0;
+    for (state.epd.visible) |b| {
+        if (b != 0xFF) non_white_bytes += 1;
+    }
+    try std.testing.expect(non_white_bytes > 500);
+
+    // Optional live freestanding EPD dump for visual verification artifact generation.
+    if (std.c.getenv("RA8_DUMP_EPD_RAW")) |raw_path_c| {
+        const dump_path = std.mem.span(raw_path_c);
+        const f = try std.Io.Dir.cwd().createFile(std.testing.io, dump_path, .{});
+        defer f.close(std.testing.io);
+        try f.writeStreamingAll(std.testing.io, state.epd.visible);
+    }
+
+    // 2. Inject a real TT21100 touch on Launcher's Music (DAP) tile (2x2 card 1: x=550..1044, y=72..292).
+    try std.testing.expect(mounted.injectTouch(.{
+        .id = 0,
+        .action = .down,
+        .x = 797,
+        .y = 182,
+        .pressure = 180,
+    }));
+
+    // Run CPU0 + CPU1 interleaved so CPU0 polls TT21100 over RIIC0, switches Launcher -> DAP,
+    // flushes a new EPD frame over SPI0, and completes live AudioClient <-> AudioDaemon RPC IPC!
+    var touch_released = false;
+    var ipc_rounds: usize = 0;
+    while (ipc_rounds < 50) : (ipc_rounds += 1) {
+        try sess.setRunBudget(.cpu0, 2_500_000);
+        try std.testing.expectEqual(ra8.session.api.Ended.count, try sess.run(.cpu0, .cont));
+
+        if (!touch_released and !state.touch.report_pending) {
+            _ = mounted.injectTouch(.{ .id = 0, .action = .up, .x = 797, .y = 182, .pressure = 0 });
+            touch_released = true;
+        }
+
+        try sess.setRunBudget(.cpu1, 250_000);
+        try std.testing.expectEqual(ra8.session.api.Ended.count, try sess.run(.cpu1, .cont));
+
+        const st_play = try readU8At(sess, mirror_base + 0x08);
+        const route = try readU8At(sess, mirror_base + 0x09);
+        const eq_p = try readU8At(sess, mirror_base + 0x0B);
+        const vol = try readI16Le(sess, mirror_base + 0x0C);
+        const frames = try readU32Le(sess, mirror_base + 0x14);
+        if (state.epd.refresh_count >= 2 and st_play == 1 and route == 1 and eq_p == 2 and vol == -24 and frames > 0) {
+            break;
+        }
+    }
+
+    // Verify touch triggered a real UI transition & second distinct EPD refresh.
+    try std.testing.expect(state.epd.refresh_count >= 2);
+    try std.testing.expect(state.epd.visibleCrc32() != launcher_crc);
+
+    // Verify CPU0 heartbeat kept advancing (zero faultSpin()) and CPU1 AudioDaemon executed
+    // live RPC commands (greet, play, volume=-24, eq=vocal, output_route=bal_4_4mm) with zero faults.
+    try std.testing.expect((try readU32Le(sess, ipc_base + 0x0C)) > cpu0_hb_boot);
+    try std.testing.expect((try readU32Le(sess, ipc_base + 0x2C)) > cpu1_hb_boot);
+    try std.testing.expectEqual(@as(u32, 0x5241_3849), try readU32Le(sess, mirror_base + 0x00));
+    const snap_seq = try readU32Le(sess, ipc_base + 0x100);
+    try std.testing.expect(snap_seq >= 2 and (snap_seq & 1) == 0);
+    try std.testing.expectEqual(@as(u8, 1), try readU8At(sess, mirror_base + 0x08)); // playing
+    try std.testing.expectEqual(@as(u8, 1), try readU8At(sess, mirror_base + 0x09)); // bal_4_4mm
+    try std.testing.expectEqual(@as(u8, 2), try readU8At(sess, mirror_base + 0x0B)); // vocal EQ
+    try std.testing.expectEqual(@as(i16, -24), try readI16Le(sess, mirror_base + 0x0C)); // -12.0 dB
+    try std.testing.expectEqual(@as(u16, 0), try readU16Le(sess, mirror_base + 0x0E)); // active_faults == 0
+    try std.testing.expectEqual(@as(u32, 0), try readU32Le(sess, mirror_base + 0x10)); // underrun_count == 0
+    try std.testing.expect((try readU32Le(sess, mirror_base + 0x14)) > 0); // frames_rendered > 0
+    try std.testing.expectEqual(@as(u32, 1), try readU32Le(sess, mirror_base + 0x18)); // rpc_peer_ready == 1
+    try std.testing.expectEqual(@as(u32, 0), try readU32Le(sess, mirror_base + 0x1C)); // watchdog_faulted == 0
+
+    // Verify ereader custom board remains mounted and healthy with zero critical faults.
+    const frep = ra8.session.custom_part.faultReport(brd);
     try std.testing.expect(frep.custom_mounted);
     try std.testing.expect(!frep.hasCritical());
 }

@@ -41,6 +41,13 @@ fn readPortPinHigh(mmio: hal_mmio.MmioBus, p: mcu.PortId) bool {
 
 fn writePortPinHigh(mmio: hal_mmio.MmioBus, p: mcu.PortId, high: bool) void {
     const bit: u32 = @as(u32, 1) << p.pin;
+    const pcntr1_addr = hal_mmio.port_io.port0_base +
+        @as(usize, p.bank) * hal_mmio.port_io.port_stride +
+        hal_mmio.port_io.off_pcntr1;
+    const cur = mmio.read32(pcntr1_addr);
+    if ((cur & bit) == 0) {
+        mmio.write32(pcntr1_addr, cur | bit);
+    }
     const val: u32 = if (high) bit else (bit << 16);
     mmio.write32(hal_mmio.port_io.pcntr3Addr(p.bank), val);
 }

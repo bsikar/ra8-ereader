@@ -16,6 +16,7 @@ pub const power = @import("power.zig");
 pub const tbds = @import("tbds.zig");
 pub const validate = @import("validate.zig");
 pub const ipc_layout = @import("ipc_layout.zig");
+pub const ipc_transport = @import("ipc_transport.zig");
 pub const linker_contract = @import("linker_contract.zig");
 pub const linker_scripts = @import("linker_scripts.zig");
 pub const hal_mmio = @import("hal_mmio.zig");
@@ -53,6 +54,7 @@ test {
     _ = tbds;
     _ = validate;
     _ = ipc_layout;
+    _ = ipc_transport;
     _ = linker_contract;
     _ = linker_scripts;
     _ = hal_mmio;

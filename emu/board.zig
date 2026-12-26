@@ -27,6 +27,7 @@ const cp = ra8.board.custom_part;
 const gpio = ra8.chip.periph.gpio;
 const riic = ra8.chip.periph.riic;
 const sci = ra8.chip.periph.sci;
+const spi = ra8.chip.periph.spi;
 
 pub const part_name = "ereader";
 pub const part_aliases = [_][]const u8{ "ereader-rev1", "ra8-ereader" };
@@ -95,6 +96,14 @@ pub const pins = struct {
 
 const Bridge = ics.i2c_bus.StreamBridge;
 
+pub const EpdSpiBridge = @import("epd_spi_bridge.zig").EpdSpiBridge;
+
+fn epdSpiExchangeThunk(ctx: *anyopaque, byte: u8) u8 {
+    const owner: *EreaderState = @ptrCast(@alignCast(ctx));
+    const hv_ok = owner.pmic.pwrgoodPin() and owner.pmic.isVcomActive();
+    return owner.epd_spi.onByte(&owner.epd, hv_ok, byte);
+}
+
 pub const EreaderState = struct {
     epd: epd_panel.EpdPanel,
     fl_drv: ics.tps61165.Tps61165Dual = .{},
@@ -126,6 +135,7 @@ pub const EreaderState = struct {
     in_gpio_sync: bool = false,
     now_ns: u64 = 0,
     gpio_ref: ?*gpio.Gpio = null,
+    epd_spi: EpdSpiBridge = .{},
 
     // Stable RIIC stream bridges for every MCU-visible I2C target (15 <= 16 max).
     br_pmic: Bridge(ics.tps651851.Tps651851) = .{},
@@ -308,6 +318,10 @@ pub const EreaderState = struct {
             .spi_only = false,
         };
         try host.attachUart(ics.fsc_bt1058.sci_channel, bt_dev);
+        try host.attachSpi(1, .{
+            .context = self,
+            .exchangeFn = epdSpiExchangeThunk,
+        });
 
         host.observeGpio(self, onGpioChanged);
         self.syncInputsToGpio(host.pins);

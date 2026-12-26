@@ -126,6 +126,26 @@ pub const SpscRingCtrl = extern struct {
 };
 
 /// Cacheline-separated boot & doorbell mailbox header placed at `mailbox_header.base`.
+/// ABI-stable little-endian audio state mirror at `mailbox_header.base + 0x80`
+/// (cacheline 4, strictly inside the 256-byte `IPC_MAILBOX_HEADER` window).
+/// Written by CPU1 (`AudioDaemon`) alongside `SharedSnapshot` (`0x2218_0100`)
+/// for target-independent host/emulator inspection.
+pub const audio_mirror_offset: u32 = 0x80;
+pub const AudioIpcMirror = extern struct {
+    magic: u32 = mailbox_magic,
+    snapshot_seq: u32 = 0,
+    playback_state: u8 = 0,
+    output_route: u8 = 0,
+    amp_mode: u8 = 0,
+    eq_preset: u8 = 0,
+    volume_half_db: i16 = -40,
+    active_faults: u16 = 0,
+    underrun_count: u32 = 0,
+    frames_rendered: u32 = 0,
+    rpc_peer_ready: u32 = 0,
+    watchdog_faulted: u32 = 0,
+};
+
 pub const MailboxHeader = extern struct {
     // Cacheline 0: written exclusively by CPU0 (Cortex-M85).
     magic: u32 align(32) = mailbox_magic,

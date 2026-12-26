@@ -182,6 +182,7 @@ pub const Cpu0InitConfig = struct {
     ospi_read_cmd: u8 = sdram_ospi_init.nor_xip.cmd_fast_read_4b,
     ospi_addr_bytes: u8 = 4,
     ospi_enable_dtr: bool = false,
+    ospi_require_jedec: bool = true,
     cpu1_vtor_addr: u32 = linker_contract.mram_cpu1_audio_dsp.base,
     cpu1_release_poll_limit: u32 = 100_000,
     bringup_policy: bringup.Policy = .{},
@@ -425,7 +426,25 @@ const HardwareBringupCtx = struct {
             self.cfg.ospi_read_cmd,
             self.cfg.ospi_addr_bytes,
             self.cfg.ospi_enable_dtr,
-        ) catch {
+        ) catch |err| {
+            if (err == error.UnexpectedJedecId and !self.cfg.ospi_require_jedec) {
+                var liocfg1 = self.mmio.read32(hal_mmio.ospi0.base_addr + hal_mmio.ospi0.off_liocfg1);
+                if (self.cfg.ospi_enable_dtr) {
+                    liocfg1 |= sdram_ospi_init.nor_xip.liocfg_ddren;
+                } else {
+                    liocfg1 &= ~sdram_ospi_init.nor_xip.liocfg_ddren;
+                }
+                self.mmio.write32(hal_mmio.ospi0.base_addr + hal_mmio.ospi0.off_liocfg1, liocfg1);
+                self.mmio.write32(
+                    hal_mmio.ospi0.base_addr + sdram_ospi_init.nor_xip.off_cmcfg_read_cmd,
+                    @as(u32, self.cfg.ospi_read_cmd) << 16,
+                );
+                self.mmio.write32(hal_mmio.ospi0.base_addr + sdram_ospi_init.nor_xip.off_cmcfg_addr, self.cfg.ospi_addr_bytes);
+                self.mmio.write32(hal_mmio.ospi0.base_addr + hal_mmio.ospi0.off_bmctl0, sdram_ospi_init.nor_xip.bmctl0_read_only);
+                self.mmio.write32(hal_mmio.ospi0.base_addr + hal_mmio.ospi0.off_cmctlch1, sdram_ospi_init.nor_xip.cmctl_xipen);
+                self.mmio.barrier();
+                return .ok;
+            }
             return .{ .fault = .ospi_id_failed };
         };
         return .ok;
@@ -439,6 +458,12 @@ const HardwareBringupCtx = struct {
 
     fn probeI2cAndIsolators(ptr: *anyopaque) bringup.StepOutcome {
         const self: *HardwareBringupCtx = @ptrCast(@alignCast(ptr));
+        // Cancel RA8P1 module-stop for RIIC0/1/2 (MSTPCRB bits 9/8/7) before touching RIIC regs.
+        const mstpcrb_addr: usize = 0x4020_3004;
+        const riic_mstp_mask: u32 = (@as(u32, 1) << 9) | (@as(u32, 1) << 8) | (@as(u32, 1) << 7);
+        self.mmio.write32(mstpcrb_addr, self.mmio.read32(mstpcrb_addr) & ~riic_mstp_mask);
+        _ = self.mmio.read32(mstpcrb_addr);
+        self.mmio.barrier();
         for ([_]u8{ 0, 1, 2 }) |ch| {
             if (!hal_mmio.riic.configureController(self.mmio, ch, 1, 0x10, 0x0F, false)) {
                 return .{ .fault = .i2c_bus_stuck };
@@ -468,7 +493,15 @@ const HardwareBringupCtx = struct {
             self.skipped.epd_hv = true;
             return .ok;
         }
-        return if (self.cfg.probes.initEpdHv) |f| f(self.cfg.probes.ptr, self.mmio) else .ok;
+        if (self.cfg.probes.initEpdHv) |f| {
+            return f(self.cfg.probes.ptr, self.mmio);
+        }
+        // Sequence TPS651851 HV rails in strict datasheet order: WAKEUP -> PWRUP -> VCOM_CTRL.
+        driveGpio(self.mmio, gpio.epd.wakeup, true);
+        driveGpio(self.mmio, gpio.epd.pwrup, true);
+        driveGpio(self.mmio, gpio.epd.vcom_ctrl, true);
+        self.mmio.barrier();
+        return .ok;
     }
 
     fn releaseCpu1M33(ptr: *anyopaque) bringup.StepOutcome {
