@@ -7,8 +7,8 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .ra8_firmware = .{
-            .url = "https://github.com/bsikar/ra8-firmware/archive/c0804510581ec0dbabcb793b5ab9a5326f5edb72.tar.gz",
-            .hash = "ra8_firmware-0.1.0-Hagwjc3slQm_YfqNyXU265F8edIbZ19BLlkfF5jKz375",
+            .url = "https://github.com/bsikar/ra8-firmware/archive/refs/tags/v0.1.0.tar.gz",
+            .hash = "ra8_firmware-0.1.0-HagwjWL5lAkOh0GKlzdj-h_8ujrgnkWWkCpds1qFJv0l",
             .lazy = true,
         },
         .ra8_emulator = .{
