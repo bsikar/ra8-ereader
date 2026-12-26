@@ -149,7 +149,7 @@ pub const TouchController = struct {
     fn handleNowPlayingTouch(app: *dap_app.DapApp, vw: u16, vh: u16, input: TouchInput) HitResult {
         const art_size: u16 = @min(440, vw -| 80);
         const info_y: u16 = 92 + art_size + 28;
-        const bar_y: u16 = @min(info_y + 168, vh -| 220);
+        const bar_y: u16 = @min(info_y + 172, vh -| 240);
         const bar_w: u16 = vw -| 72;
 
         // Progress scrubber tap or drag (with generous +/- 16px touch target)
@@ -161,17 +161,19 @@ pub const TouchController = struct {
         }
 
         if (input.kind != .tap) return .none;
-        const ctrl_y: u16 = bar_y +| 44;
-        if (input.y >= ctrl_y and input.y <= ctrl_y +| 64) {
-            if (input.x >= 36 and input.x <= 216) {
+        const ctrl_y: u16 = bar_y +| 68;
+        const row_w: u16 = 664;
+        const start_x: u16 = if (vw > row_w) (vw - row_w) / 2 else 36;
+        if (input.y >= ctrl_y and input.y <= ctrl_y +| 68) {
+            if (input.x >= start_x and input.x <= start_x +| 200) {
                 app.handleAction(.prev_track);
                 return .transport_prev;
             }
-            if (input.x >= 240 and input.x <= 460) {
+            if (input.x >= start_x +| 232 and input.x <= start_x +| 432) {
                 app.handleAction(.toggle_play_pause);
                 return .transport_play_pause;
             }
-            if (input.x >= 484 and input.x <= 664) {
+            if (input.x >= start_x +| 464 and input.x <= start_x +| 664) {
                 app.handleAction(.next_track);
                 return .transport_next;
             }
@@ -181,17 +183,18 @@ pub const TouchController = struct {
 
     fn handleEqTouch(app: *dap_app.DapApp, vw: u16, vh: u16, input: TouchInput) HitResult {
         const chart_top: u16 = 148;
-        const chart_h: u16 = @min(520, vh -| 300);
-        const margin: u16 = 36;
-        const usable_w: u16 = vw -| (margin * 2);
+        const chart_h: u16 = @min(560, vh -| 340);
+        const margin_l: u16 = 92;
+        const margin_r: u16 = 32;
+        const usable_w: u16 = vw -| (margin_l + margin_r);
         if (usable_w == 0 or chart_h < 24) return .none;
 
-        if (input.x >= margin and input.x < margin + usable_w and
+        if (input.x >= margin_l and input.x < margin_l + usable_w and
             input.y >= chart_top and input.y < chart_top + chart_h)
         {
             const col_w: u16 = usable_w / @as(u16, dap_dsp.eq_band_count);
             if (col_w == 0) return .none;
-            const band: usize = @min((input.x - margin) / col_w, dap_dsp.eq_band_count - 1);
+            const band: usize = @min((input.x - margin_l) / col_w, dap_dsp.eq_band_count - 1);
             const rel_y: i32 = @intCast(input.y - chart_top);
             const mid: i32 = @intCast(chart_h / 2);
             const half_h: i32 = @max(mid - 12, 1);
@@ -208,24 +211,24 @@ pub const TouchController = struct {
         const card_w: u16 = (vw -| 100) / 2;
         if (card_w == 0) return .none;
 
-        // 4 Output Route cards: (32 + col*(card_w+36), 96 + row*124, card_w, 100)
+        // 4 Output Route cards: (32 + col*(card_w+36), 120 + row*124, card_w, 100)
         const routes = [_]dap_out.OutputRoute{ .se_3_5mm, .bal_4_4mm, .bluetooth, .usb_dac };
         for (routes, 0..) |r, idx| {
             const col: u16 = @intCast(idx % 2);
             const row: u16 = @intCast(idx / 2);
             const cx: u16 = 32 + col * (card_w + 36);
-            const cy: u16 = 96 + row * 124;
+            const cy: u16 = 120 + row * 124;
             if (input.x >= cx and input.x < cx + card_w and input.y >= cy and input.y < cy + 100) {
                 app.handleAction(.{ .select_output_route = r });
                 return .output_route_card;
             }
         }
 
-        // Portable vs Desktop cards: y = 380..488
+        // Portable vs Desktop cards: y = 418..526
         const modes = [_]dap_out.AmpMode{ .portable, .desktop };
         for (modes, 0..) |m, idx| {
             const cx: u16 = 32 + @as(u16, @intCast(idx)) * (card_w + 36);
-            if (input.x >= cx and input.x < cx + card_w and input.y >= 380 and input.y < 488) {
+            if (input.x >= cx and input.x < cx + card_w and input.y >= 418 and input.y < 526) {
                 app.handleAction(.{ .select_amp_mode = m });
                 return .amp_mode_card;
             }
@@ -329,24 +332,24 @@ test "dap interaction hits library tabs, rows, scrubber, transport, 10-band eq d
     try std.testing.expectEqual(dap_app.Screen.now_playing, dap.screen);
     try std.testing.expectEqual(dap_app.PlaybackState.playing, dap.playback);
 
-    // Scrubber drag halfway -> ~100s; transport pause button toggles pause.
+    // Scrubber drag halfway -> ~100s; centered transport pause button toggles pause.
     const art_size: u16 = 440;
-    const bar_y: u16 = 92 + art_size + 28 + 168;
+    const bar_y: u16 = 92 + art_size + 28 + 172;
     try std.testing.expectEqual(HitResult.scrubber_seek, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = 536, .y = bar_y + 8 }));
     try std.testing.expect(dap.position_ms >= 95_000 and dap.position_ms <= 105_000);
-    try std.testing.expectEqual(HitResult.transport_play_pause, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 320, .y = bar_y + 64 }));
+    try std.testing.expectEqual(HitResult.transport_play_pause, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 536, .y = bar_y + 92 }));
     try std.testing.expectEqual(dap_app.PlaybackState.paused, dap.playback);
 
     // Bottom nav tap slot 2 -> EQ editor; drag band 0 near top -> positive boost.
     try std.testing.expectEqual(HitResult.nav_tab, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 500, .y = 1310 }));
     try std.testing.expectEqual(dap_app.Screen.eq_editor, dap.screen);
-    try std.testing.expectEqual(HitResult.eq_band_drag, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = 60, .y = 180 }));
+    try std.testing.expectEqual(HitResult.eq_band_drag, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = 120, .y = 180 }));
     try std.testing.expect(dap.dsp_state.bands_half_db[0] > 12);
 
     // Bottom nav tap slot 3 -> Output/Amp; tap BAL card -> bal_4_4mm.
     try std.testing.expectEqual(HitResult.nav_tab, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 720, .y = 1310 }));
     try std.testing.expectEqual(dap_app.Screen.output_amp, dap.screen);
-    try std.testing.expectEqual(HitResult.output_route_card, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 700, .y = 140 }));
+    try std.testing.expectEqual(HitResult.output_route_card, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .tap, .x = 700, .y = 160 }));
     try std.testing.expectEqual(dap_out.OutputRoute.bal_4_4mm, dap.out_ctrl.route);
 }
 
@@ -366,7 +369,7 @@ test "dap interaction fault injection: maxInt(u16) coords, tiny viewports, EQ sy
     // EQ bar drag emits sync_dsp to the audio daemon.
     dap.screen = .eq_editor;
     const seq_before = dap.command_seq;
-    try std.testing.expectEqual(HitResult.eq_band_drag, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = 60, .y = 180 }));
+    try std.testing.expectEqual(HitResult.eq_band_drag, TouchController.handleTouch(&dap, 1072, 1344, .{ .kind = .drag, .x = 120, .y = 180 }));
     try std.testing.expectEqual(dap_app.DaemonCommandKind.sync_dsp, dap.last_command.kind);
     try std.testing.expectEqual(seq_before +% 1, dap.command_seq);
 

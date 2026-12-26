@@ -33,6 +33,19 @@ pub const SyncAction = sync_mod.SyncAction;
 pub const UserConflictChoice = sync_mod.UserConflictChoice;
 
 pub const MAX_SAVED_POSITIONS: usize = library_mod.MAX_BOOKS;
+pub const MAX_PAGE_TEXT_LINES: usize = 42;
+pub const MAX_PAGE_LINE_BYTES: usize = 96;
+
+pub const PageTextLine = struct {
+    buf: [MAX_PAGE_LINE_BYTES]u8 = @splat(0),
+    len: u8 = 0,
+    is_paragraph_end: bool = false,
+    is_heading: bool = false,
+
+    pub fn text(self: *const PageTextLine) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
 
 pub const Screen = enum(u8) {
     library = 0,
@@ -63,11 +76,17 @@ pub const ReaderController = struct {
     saved_positions: [MAX_SAVED_POSITIONS]SavedPosition = @splat(.{}),
     saved_position_count: usize = 0,
 
+    page_lines: [MAX_PAGE_TEXT_LINES]PageTextLine = @splat(.{}),
+    page_line_count: usize = 0,
+    chapter_heading_buf: [80]u8 = @splat(0),
+    chapter_heading_len: u8 = 0,
+
     needs_redraw: bool = true,
     pending_refresh: RefreshHint = .gc16_full,
     frontlight_dirty: bool = true,
     cadence_dirty: bool = true,
     settings_dirty: bool = false,
+    theme_toggle_requested: bool = false,
     now_ts: u64 = 0,
 
     pub fn init() ReaderController {
@@ -81,6 +100,34 @@ pub const ReaderController = struct {
     pub fn setViewport(self: *ReaderController, width: u16, height: u16) void {
         self.engine.viewport_w = @max(width, 1);
         self.engine.viewport_h = @max(height, 1);
+    }
+
+    pub fn clearPageText(self: *ReaderController) void {
+        self.page_line_count = 0;
+        self.chapter_heading_len = 0;
+    }
+
+    pub fn setChapterHeading(self: *ReaderController, title: []const u8) void {
+        const n = @min(title.len, self.chapter_heading_buf.len);
+        @memcpy(self.chapter_heading_buf[0..n], title[0..n]);
+        self.chapter_heading_len = @intCast(n);
+    }
+
+    pub fn chapterHeading(self: *const ReaderController) []const u8 {
+        return self.chapter_heading_buf[0..self.chapter_heading_len];
+    }
+
+    pub fn appendPageTextLine(self: *ReaderController, line: []const u8, is_paragraph_end: bool, is_heading: bool) void {
+        if (self.page_line_count >= MAX_PAGE_TEXT_LINES) return;
+        var slot = PageTextLine{
+            .is_paragraph_end = is_paragraph_end,
+            .is_heading = is_heading,
+        };
+        const n = @min(line.len, MAX_PAGE_LINE_BYTES);
+        @memcpy(slot.buf[0..n], line[0..n]);
+        slot.len = @intCast(n);
+        self.page_lines[self.page_line_count] = slot;
+        self.page_line_count += 1;
     }
 
     pub fn navigate(self: *ReaderController, next_screen: Screen) void {
@@ -118,8 +165,24 @@ pub const ReaderController = struct {
     }
 
     pub fn handleTap(self: *ReaderController, x: u16, y: u16) bool {
+        const w = @max(self.engine.viewport_w, 1);
         switch (self.screen) {
             .reading => {
+                // Top HUD toolbar (y < 60) matching "BACK | TOC | ANNOT | TRANSLATE | SYNC | SETTINGS"
+                if (self.engine.hud_visible and y < 60) {
+                    const slot = (@as(usize, x) * 6) / w;
+                    switch (slot) {
+                        0 => self.closeCurrentBook(),
+                        1 => self.navigate(.toc),
+                        2 => self.navigate(.annotations),
+                        3 => {
+                            _ = self.toggleTranslateOverlay();
+                        },
+                        4 => self.navigate(.sync),
+                        else => self.navigate(.settings),
+                    }
+                    return true;
+                }
                 if (self.translate.tapBubbleAt(x, y) != null) {
                     self.markDirty(.du_fast);
                     return true;
@@ -128,11 +191,17 @@ pub const ReaderController = struct {
                 self.afterReaderAction(action);
                 return action != .none;
             },
-            .library => {
-                return self.handleLibraryTap(x, y);
-            },
+            .library => return self.handleLibraryTap(x, y),
             .toc => {
-                const row: usize = y / 72;
+                const drawer_w: u16 = @intCast(@min(@max((@as(u32, w) * 3) / 5, 280), @as(u32, w)));
+                const drawer_x: u16 = if (self.engine.rtl_active) (w - drawer_w) else 0;
+                if (x < drawer_x or x >= drawer_x +| drawer_w) {
+                    self.screen = if (self.engine.book_open) .reading else .library;
+                    self.markDirty(.gc16_full);
+                    return true;
+                }
+                if (y < 72) return true;
+                const row: usize = (y - 72) / 54;
                 if (row < self.engine.toc_count) {
                     _ = self.engine.jumpToToc(row) catch return false;
                     self.screen = .reading;
@@ -141,16 +210,18 @@ pub const ReaderController = struct {
                 }
                 return false;
             },
-            .kosync_conflict => {
-                const choice: UserConflictChoice = if (x < self.engine.viewport_w / 2)
-                    .keep_local
-                else
-                    .use_remote;
-                _ = self.resolveKosyncConflict(choice) catch return false;
-                return true;
+            .settings => return self.handleSettingsTap(x, y),
+            .annotations, .sync => {
+                if (y < 64 and x >= 16 and x <= 144) {
+                    self.screen = if (self.engine.book_open) .reading else .library;
+                    self.markDirty(.gc16_full);
+                    return true;
+                }
+                return false;
             },
-            else => {
-                self.markDirty(.du_fast);
+            .kosync_conflict => {
+                const choice: UserConflictChoice = if (x < w / 2) .keep_local else .use_remote;
+                _ = self.resolveKosyncConflict(choice) catch return false;
                 return true;
             },
         }
@@ -361,22 +432,146 @@ pub const ReaderController = struct {
     }
 
     fn handleLibraryTap(self: *ReaderController, x: u16, y: u16) bool {
-        if (self.shelf.book_count == 0) return false;
+        const w = @max(self.engine.viewport_w, 1);
+        const h = @max(self.engine.viewport_h, 1);
+
+        // Header row (y < 64): GRID/LIST pill (w-252..w-144) & SORT pill (w-132..w-16)
+        if (y < 64) {
+            if (x >= w -| 252 and x < w -| 144) {
+                self.shelf.setViewMode(if (self.shelf.view_mode == .grid) .list else .grid);
+                self.markDirty(.gc16_full);
+                return true;
+            }
+            if (x >= w -| 132 and x < w -| 16) {
+                const next_sort: library_mod.SortKey = switch (self.shelf.sort_key) {
+                    .recent => .title_asc,
+                    .title_asc => .author_asc,
+                    .author_asc => .progress_desc,
+                    else => .recent,
+                };
+                self.shelf.setSortKey(next_sort);
+                self.markDirty(.gc16_full);
+                return true;
+            }
+            return false;
+        }
+
+        // Collection tabs strip (y = 64..110) matching renderLibrary pill layout
+        if (y < 110) {
+            var tab_x: u16 = 16;
+            if (x >= tab_x and x < tab_x +| 72) {
+                self.shelf.setFilter(.all);
+                self.markDirty(.gc16_full);
+                return true;
+            }
+            tab_x += 82;
+            for (self.shelf.collections) |col| {
+                if (!col.active) continue;
+                const tab_w: u16 = @min(@as(u16, @intCast(col.name_len)) * 12 + 24, 180);
+                if (@as(u32, tab_x) + @as(u32, tab_w) + 16 > w) break;
+                if (x >= tab_x and x < tab_x +| tab_w) {
+                    self.shelf.setFilter(.{ .collection = col.id });
+                    self.markDirty(.gc16_full);
+                    return true;
+                }
+                tab_x += tab_w + 10;
+            }
+            return false;
+        }
+
+        // Book shelf cards (content_top = 118, footer_h = 40) matching renderLibrary
+        const content_top: u16 = 118;
+        const footer_h: u16 = 40;
+        if (y < content_top or y >= h -| footer_h or self.shelf.book_count == 0) return false;
         var indices: [library_mod.MAX_BOOKS]usize = undefined;
         const visible = self.shelf.queryShelf("", &indices);
         if (visible == 0) return false;
 
-        const metrics = self.shelf.layoutMetrics(self.engine.viewport_w, self.engine.viewport_h);
-        const col: usize = @min(x / @max(metrics.cell_width_px, 1), metrics.columns - 1);
-        const row: usize = y / @max(metrics.cell_height_px, 1);
+        const avail_h: u16 = h -| (content_top + footer_h);
+        const metrics = self.shelf.layoutMetrics(w -| 24, avail_h);
+        const rel_x: u16 = x -| 12;
+        const rel_y: u16 = y - content_top;
+        const cols: usize = @max(metrics.columns, 1);
+        const col: usize = @min(rel_x / @max(metrics.cell_width_px, 1), cols - 1);
+        const row: usize = rel_y / @max(metrics.cell_height_px, 1);
         const page_off = std.math.mul(usize, self.shelf.page_index, metrics.items_per_page) catch return false;
-        const row_off = std.math.mul(usize, row, metrics.columns) catch return false;
+        const row_off = std.math.mul(usize, row, cols) catch return false;
         const slot = std.math.add(usize, page_off, row_off +| col) catch return false;
         if (slot >= visible) return false;
 
         const book_id = self.shelf.books[indices[slot]].id;
         self.openBookById(book_id) catch return false;
         return true;
+    }
+
+    fn handleSettingsTap(self: *ReaderController, x: u16, y: u16) bool {
+        const w = @max(self.engine.viewport_w, 1);
+        const row_w: u16 = w -| 48;
+        // Header: < BACK (16..144), LIGHT/DARK pill (w-152..w-16)
+        if (y < 64) {
+            if (x >= 16 and x <= 144) {
+                self.screen = if (self.engine.book_open) .reading else .library;
+                self.markDirty(.gc16_full);
+                return true;
+            }
+            if (x >= w -| 152 and x <= w -| 16) {
+                self.theme_toggle_requested = true;
+                self.markDirty(.gc16_full);
+                return true;
+            }
+            return false;
+        }
+        // Font family pills: y = 114..154, x = 24 + i*188, w = 176
+        if (y >= 114 and y <= 154 and x >= 24) {
+            const idx = (x - 24) / 188;
+            const fonts = [_]settings_mod.FontFamily{ .serif, .sans_serif, .monospace, .dyslexic, .cjk_mincho };
+            if (idx < fonts.len) {
+                self.settings.font_family = fonts[idx];
+                self.settings_dirty = true;
+                self.markDirty(.gc16_full);
+                return true;
+            }
+        }
+        // Typography row (y = 172..218): A- (w-196..w-116) & A+ (w-108..w-28)
+        if (y >= 172 and y <= 218) {
+            if (x >= w -| 196 and x < w -| 116) {
+                self.settings.font_size_pt = @max(self.settings.font_size_pt -| 2, settings_mod.MIN_FONT_SIZE_PT);
+                self.settings_dirty = true;
+                self.markDirty(.gc16_full);
+                return true;
+            }
+            if (x >= w -| 108 and x <= w -| 24) {
+                self.settings.font_size_pt = @min(self.settings.font_size_pt +| 2, settings_mod.MAX_FONT_SIZE_PT);
+                self.settings_dirty = true;
+                self.markDirty(.gc16_full);
+                return true;
+            }
+        }
+        // Brightness bar (y = 316..352) & Warmth bar (y = 352..388): x = 200..200+(row_w-268)
+        const bar_w: u16 = row_w -| 268;
+        if (bar_w > 0 and x >= 200 and x <= 200 +| bar_w) {
+            const pct: u8 = @intCast(@min((@as(u32, x - 200) * 100) / bar_w, 100));
+            if (y >= 316 and y < 352) {
+                self.settings.frontlight.brightness_pct = pct;
+                self.frontlight_dirty = true;
+                self.markDirty(.du_fast);
+                return true;
+            }
+            if (y >= 352 and y <= 388) {
+                self.settings.frontlight.warmth_pct = pct;
+                self.frontlight_dirty = true;
+                self.markDirty(.du_fast);
+                return true;
+            }
+        }
+        // Display/RTL row (y = 440..486): tap right half toggles rtl_default
+        if (y >= 440 and y <= 486 and x >= w / 2) {
+            self.settings.rtl_default = !self.settings.rtl_default;
+            self.settings_dirty = true;
+            self.markDirty(.gc16_full);
+            return true;
+        }
+        return false;
     }
 
     fn persistPosition(self: *ReaderController, pos: SavedPosition) void {
@@ -548,18 +743,33 @@ test "controller grid tap, TOC tap, pinch zoom, and NPU tick/suspend/resume" {
     });
     _ = try ctrl.shelf.addBook(.{ .id = 77, .title = "Tap Open", .format = .cbz, .total_pages = 40 });
 
-    // Library tap on first grid cell opens book 77.
-    try std.testing.expect(ctrl.handleTap(80, 80));
+    // Library tap on first grid cell (y >= 118) opens book 77; header pill toggles view mode.
+    try std.testing.expect(ctrl.handleTap(ctrl.engine.viewport_w - 200, 32));
+    try std.testing.expectEqual(library_mod.ViewMode.list, ctrl.shelf.view_mode);
+    try std.testing.expect(ctrl.handleTap(ctrl.engine.viewport_w - 200, 32));
+    try std.testing.expectEqual(library_mod.ViewMode.grid, ctrl.shelf.view_mode);
+    try std.testing.expect(ctrl.handleTap(80, 180));
     try std.testing.expectEqual(Screen.reading, ctrl.screen);
     try std.testing.expectEqual(@as(u32, 77), ctrl.engine.book_id);
 
-    // TOC navigation via screen tap.
+    // TOC navigation via screen tap (rows start at y=72, pitch=54px -> row 1 is y=126..179).
     try ctrl.engine.addTocEntry("Ch 1", 0, 0, 0);
     try ctrl.engine.addTocEntry("Ch 2", 1, 20, 0);
     ctrl.navigate(.toc);
-    try std.testing.expect(ctrl.handleTap(200, 80));
+    // Tap outside TOC drawer closes back to reading without changing page.
+    try std.testing.expect(ctrl.handleTap(900, 300));
+    try std.testing.expectEqual(Screen.reading, ctrl.screen);
+    ctrl.navigate(.toc);
+    try std.testing.expect(ctrl.handleTap(200, 140));
     try std.testing.expectEqual(Screen.reading, ctrl.screen);
     try std.testing.expectEqual(@as(u32, 20), ctrl.engine.current_page);
+
+    // Reading HUD toolbar tap opens Reading Settings, < BACK returns to reading.
+    ctrl.engine.hud_visible = true;
+    try std.testing.expect(ctrl.handleTap(960, 28));
+    try std.testing.expectEqual(Screen.settings, ctrl.screen);
+    try std.testing.expect(ctrl.handleTap(80, 32));
+    try std.testing.expectEqual(Screen.reading, ctrl.screen);
 
     // Pinch zoom and double-tap reset.
     try std.testing.expect(ctrl.handlePinch(1500));

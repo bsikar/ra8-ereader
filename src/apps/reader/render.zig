@@ -331,7 +331,8 @@ pub fn renderAnnotationsDrawer(ctrl: *const ReaderController, canvas: *os.Canvas
 
     p.fillRect(os.Rect.init(0, 0, w, 64), p.palette.surface);
     p.drawHLine(0, 63, w, p.palette.border_strong);
-    p.drawTextFit(20, 22, w -| 260, "ANNOTATIONS", p.palette.fg, 2);
+    p.drawPill(16, 14, 124, 36, "< BACK", false, 2);
+    p.drawTextFit(156, 22, w -| 396, "ANNOTATIONS", p.palette.fg, 2);
 
     var cnt_buf: [40]u8 = undefined;
     const cnt_txt = std.fmt.bufPrint(&cnt_buf, "BM:{d} HL:{d}", .{
@@ -405,7 +406,8 @@ pub fn renderSettingsSheet(ctrl: *const ReaderController, canvas: *os.Canvas, mo
 
     p.fillRect(os.Rect.init(0, 0, w, 64), p.palette.surface);
     p.drawHLine(0, 63, w, p.palette.border_strong);
-    p.drawTextFit(20, 22, w -| 180, "READING SETTINGS", p.palette.fg, 2);
+    p.drawPill(16, 14, 124, 36, "< BACK", false, 2);
+    p.drawTextFit(156, 22, w -| 336, "READING SETTINGS", p.palette.fg, 2);
     p.drawPill(w -| 152, 14, 136, 36, if (mode == .dark) "DARK" else "LIGHT", true, 2);
 
     const s = ctrl.settings;
@@ -431,7 +433,11 @@ pub fn renderSettingsSheet(ctrl: *const ReaderController, canvas: *os.Canvas, mo
         s.line_spacing_pct,
         s.margins.left,
     }) catch "";
-    drawSettingsRow(&p, 24, y, row_w, typo);
+    drawSettingsRow(&p, 24, y, row_w -| 180, typo);
+    if (w > 220) {
+        p.drawPill(w - 196, y + 4, 80, 38, "A-", false, 2);
+        p.drawPill(w - 108, y + 4, 84, 38, "A+", true, 2);
+    }
     y += 66;
 
     // Frontlight section.
@@ -444,11 +450,16 @@ pub fn renderSettingsSheet(ctrl: *const ReaderController, canvas: *os.Canvas, mo
     }) catch "";
     drawSettingsRow(&p, 24, y, row_w, fl_label);
     y += 58;
+    const bar_w = row_w -| 268;
     p.drawTextFit(24, y, 160, "BRIGHTNESS", p.palette.fg, 2);
-    p.drawProgressBar(200, y + 2, row_w -| 180, 16, @as(u16, s.frontlight.brightness_pct) * 10, false);
+    p.drawProgressBar(200, y + 2, bar_w, 16, @as(u16, s.frontlight.brightness_pct) * 10, false);
+    const bp_txt = std.fmt.bufPrint(&val_buf, "{d}%", .{s.frontlight.brightness_pct}) catch "";
+    p.drawTextFit(200 +| bar_w +| 14, y, 76, bp_txt, p.palette.fg, 2);
     y += 36;
     p.drawTextFit(24, y, 160, "WARMTH", p.palette.fg, 2);
-    p.drawProgressBar(200, y + 2, row_w -| 180, 16, @as(u16, s.frontlight.warmth_pct) * 10, false);
+    p.drawProgressBar(200, y + 2, bar_w, 16, @as(u16, s.frontlight.warmth_pct) * 10, false);
+    const wp_txt = std.fmt.bufPrint(&val_buf, "{d}%", .{s.frontlight.warmth_pct}) catch "";
+    p.drawTextFit(200 +| bar_w +| 14, y, 76, wp_txt, p.palette.fg, 2);
     y += 52;
 
     // E-Ink & RTL section.
@@ -473,7 +484,8 @@ pub fn renderSyncModal(ctrl: *const ReaderController, canvas: *os.Canvas, mode: 
 
     p.fillRect(os.Rect.init(0, 0, w, 64), p.palette.surface);
     p.drawHLine(0, 63, w, p.palette.border_strong);
-    p.drawTextFit(20, 22, w -| 40, "OPDS / LAN DROP / KOSYNC / USB", p.palette.fg, 2);
+    p.drawPill(16, 14, 124, 36, "< BACK", false, 2);
+    p.drawTextFit(156, 22, w -| 176, "OPDS / LAN DROP / KOSYNC / USB", p.palette.fg, 2);
 
     var y: u16 = 80;
     const card_w: u16 = w -| 40;
@@ -588,9 +600,9 @@ fn drawReadingContents(p: *Painter, ctrl: *const ReaderController) void {
     // Header strip: title + symmetric RTL/LTR badge + bookmark indicator.
     const header_y: u16 = @min(m.top / 3, 18);
     const dir_tag = if (rtl) "RTL" else "LTR";
-    const badge_w: u16 = 60;
+    const badge_w: u16 = 72;
     const badge_x: u16 = if (rtl) m.left else (m.left + cw -| badge_w);
-    p.drawPill(badge_x, header_y, badge_w, 24, dir_tag, false, 1);
+    p.drawPill(badge_x, header_y, badge_w, 26, dir_tag, false, 2);
 
     if (ctrl.shelf.findBook(ctrl.engine.book_id)) |book| {
         const title_x: u16 = if (rtl) m.left + badge_w + 12 else m.left;
@@ -607,7 +619,11 @@ fn drawReadingContents(p: *Painter, ctrl: *const ReaderController) void {
     p.strokeRect(page_rect, 2, p.palette.border);
 
     if (ctrl.engine.mode == .paged_reflow) {
-        drawReflowPlaceholderLines(p, page_rect, rtl);
+        if (ctrl.page_line_count > 0) {
+            drawReflowRealText(p, ctrl, page_rect);
+        } else {
+            drawReflowPlaceholderLines(p, page_rect, rtl);
+        }
     } else {
         drawMangaPanelFrames(p, page_rect, ctrl.engine.mode == .longstrip);
     }
@@ -652,6 +668,34 @@ fn drawReadingContents(p: *Painter, ctrl: *const ReaderController) void {
     }
 }
 
+fn drawReflowRealText(p: *Painter, ctrl: *const ReaderController, page: os.Rect) void {
+    if (page.w < 64 or page.h < 80) return;
+    const pad_x: u16 = 28;
+    const text_w: u16 = page.w -| (pad_x * 2);
+    var y: u16 = page.y + 30;
+    const y_limit: u32 = @as(u32, page.y) + @as(u32, page.h) -| 20;
+
+    if (ctrl.chapterHeading().len > 0 and @as(u32, y) + 34 < y_limit) {
+        p.drawTextFit(page.x + pad_x, y, text_w, ctrl.chapterHeading(), p.palette.fg, 3);
+        y += 32;
+        p.drawHLine(page.x + pad_x, y, @min(text_w, 240), p.palette.border_strong);
+        y += 22;
+    }
+
+    const scale: u8 = if (ctrl.settings.font_size_pt >= 24) 3 else 2;
+    const line_step: u16 = @max((@as(u16, 7 * scale) * ctrl.settings.line_spacing_pct) / 100 + 8, 26);
+    const para_gap: u16 = 14;
+
+    for (ctrl.page_lines[0..ctrl.page_line_count]) |*ln| {
+        const s_eff: u8 = if (ln.is_heading) 3 else scale;
+        const lh: u16 = 7 * @as(u16, s_eff);
+        if (@as(u32, y) + lh > y_limit) break;
+        p.drawTextFit(page.x + pad_x, y, text_w, ln.text(), p.palette.fg, s_eff);
+        y +|= if (ln.is_heading) lh + 16 else line_step;
+        if (ln.is_paragraph_end) y +|= para_gap;
+    }
+}
+
 fn drawReflowPlaceholderLines(p: *Painter, page: os.Rect, rtl: bool) void {
     if (page.w < 48 or page.h < 64) return;
     var y: u16 = page.y + 36;
@@ -683,8 +727,8 @@ fn drawMangaPanelFrames(p: *Painter, page: os.Rect, is_longstrip: bool) void {
 }
 
 fn drawZoomMinimap(p: *Painter, ctrl: *const ReaderController, page: os.Rect, rtl: bool) void {
-    const map_w: u16 = 112;
-    const map_h: u16 = 148;
+    const map_w: u16 = 128;
+    const map_h: u16 = 164;
     if (page.w < map_w + 24 or page.h < map_h + 24) return;
     const mx: u16 = if (rtl) (page.x + 14) else (page.x + page.w -| (map_w + 14));
     const my: u16 = page.y + page.h -| (map_h + 14);
@@ -710,7 +754,7 @@ fn drawZoomMinimap(p: *Painter, ctrl: *const ReaderController, page: os.Rect, rt
 
     var z_buf: [16]u8 = undefined;
     const z_txt = std.fmt.bufPrint(&z_buf, "{d}%", .{ctrl.engine.zoom.scale_pct}) catch "";
-    p.drawTextFit(box.x + 8, box.y + map_h -| 18, map_w -| 16, z_txt, p.palette.fg, 1);
+    p.drawTextFit(box.x + 10, box.y + map_h -| 22, map_w -| 20, z_txt, p.palette.fg, 2);
 }
 
 fn drawTranslateOverlay(p: *Painter, ctrl: *const ReaderController) void {
@@ -793,23 +837,35 @@ fn renderLibraryGrid(
         p.fillRect(card, p.palette.bg);
         p.strokeRect(card, 2, p.palette.border_strong);
 
-        // Cover art frame with left spine bar.
-        const cover_h: u16 = (card.h * 55) / 100;
+        // Typographic book cover with spine, inner border, and title/author plate.
+        const cover_h: u16 = (card.h * 58) / 100;
         const cover = os.Rect.init(card.x + 10, card.y + 10, card.w -| 20, cover_h);
         p.fillRect(cover, p.palette.surface_alt);
-        p.strokeRect(cover, 1, p.palette.border);
-        p.drawVLine(cover.x + 10, cover.y + 2, cover.h -| 4, p.palette.border_strong);
-        p.drawPill(cover.x + 18, cover.y + 10, @min(cover.w -| 26, 76), 24, book.format.badge(), true, 1);
+        p.strokeRect(cover, 2, p.palette.border_strong);
+        p.fillRect(os.Rect.init(cover.x + 2, cover.y + 2, 12, cover.h -| 4), p.palette.border_strong);
+        p.drawPill(cover.x + 22, cover.y + 12, @min(cover.w -| 32, 92), 28, book.format.badge(), true, 2);
+        const cov_tx = cover.x + 22;
+        const cov_tw = cover.w -| 32;
+        if (cover.h > 110 and cov_tw > 40) {
+            const title_s = book.title();
+            const split_at = @min(title_s.len, @max(cov_tw / 12, 1));
+            p.drawTextFit(cov_tx, cover.y + 56, cov_tw, title_s[0..split_at], p.palette.fg, 2);
+            if (title_s.len > split_at) {
+                p.drawTextFit(cov_tx, cover.y + 80, cov_tw, std.mem.trimStart(u8, title_s[split_at..], " "), p.palette.fg, 2);
+            }
+            p.drawHLine(cov_tx, cover.y + cover.h -| 44, @min(cov_tw, 120), p.palette.border_strong);
+            p.drawTextFit(cov_tx, cover.y + cover.h -| 30, cov_tw, book.author(), p.palette.fg_muted, 2);
+        }
 
-        // Title, author, and progress bar.
+        // Metadata + progress bar with readable scale=2 labels.
         const meta_y: u16 = cover.y + cover.h + 10;
         p.drawTextFit(card.x + 12, meta_y, card.w -| 24, book.title(), p.palette.fg, 2);
-        p.drawTextFit(card.x + 12, meta_y + 22, card.w -| 24, book.author(), p.palette.fg_muted, 1);
-        p.drawProgressBar(card.x + 12, card.y + card.h -| 22, card.w -| 64, 10, book.progress_permille, false);
+        p.drawTextFit(card.x + 12, meta_y + 24, card.w -| 24, book.author(), p.palette.fg_muted, 2);
+        p.drawProgressBar(card.x + 12, card.y + card.h -| 24, card.w -| 84, 12, book.progress_permille, false);
 
         var pct_buf: [12]u8 = undefined;
         const pct_txt = std.fmt.bufPrint(&pct_buf, "{d}%", .{book.progressPercent()}) catch "";
-        p.drawTextFit(card.x + card.w -| 44, card.y + card.h -| 22, 36, pct_txt, p.palette.fg_muted, 1);
+        p.drawTextFit(card.x + card.w -| 64, card.y + card.h -| 26, 56, pct_txt, p.palette.fg, 2);
     }
 }
 
@@ -856,26 +912,66 @@ fn drawSettingsRow(p: *Painter, x: u16, y: u16, w: u16, text: []const u8) void {
     p.drawTextFit(row.x + 14, row.y + 16, row.w -| 28, text, p.palette.fg, 2);
 }
 
-fn utf8SafeLen(slice: []const u8) usize {
-    if (slice.len == 0) return 0;
-    var end = slice.len;
-    var cont: usize = 0;
-    while (end > 0 and (slice[end - 1] & 0xC0) == 0x80 and cont < 4) {
-        end -= 1;
-        cont += 1;
+fn foldAsciiPunct(text: []const u8, out: []u8) usize {
+    var i: usize = 0;
+    var n: usize = 0;
+    while (i < text.len and n < out.len) {
+        const b = text[i];
+        if (b < 0x80) {
+            out[n] = if (b >= 0x20 and b <= 0x7E) b else ' ';
+            n += 1;
+            i += 1;
+        } else if (b == 0xC2 and i + 1 < text.len and text[i + 1] == 0xA0) {
+            out[n] = ' ';
+            n += 1;
+            i += 2;
+        } else if (b == 0xE2 and i + 2 < text.len and text[i + 1] == 0x80) {
+            const c = text[i + 2];
+            if (c == 0x98 or c == 0x99) {
+                out[n] = 0x27;
+                n += 1;
+            } else if (c == 0x9C or c == 0x9D) {
+                out[n] = '"';
+                n += 1;
+            } else if (c == 0x93 or c == 0x94) {
+                out[n] = '-';
+                n += 1;
+                if (c == 0x94 and n < out.len) {
+                    out[n] = '-';
+                    n += 1;
+                }
+            } else if (c == 0xA6) {
+                for (0..3) |_| {
+                    if (n < out.len) {
+                        out[n] = '.';
+                        n += 1;
+                    }
+                }
+            }
+            i += 3;
+        } else {
+            const seq: usize = std.unicode.utf8ByteSequenceLength(b) catch 1;
+            i = @min(i + seq, text.len);
+        }
     }
-    if (end == 0) return 0;
-    const expected: usize = std.unicode.utf8ByteSequenceLength(slice[end - 1]) catch return end - 1;
-    if ((end - 1) + expected <= slice.len) return slice.len;
-    return end - 1;
+    return n;
 }
 
 fn truncateText(text: []const u8, max_chars: usize, buf: []u8) []const u8 {
     const cap = @min(max_chars, buf.len);
-    if (text.len <= cap) return text;
-    if (cap <= 3) return text[0..utf8SafeLen(text[0..cap])];
-    const keep = utf8SafeLen(text[0 .. cap - 3]);
-    @memcpy(buf[0..keep], text[0..keep]);
+    var folded: [160]u8 = undefined;
+    const flen = foldAsciiPunct(text, &folded);
+    const clean = folded[0..flen];
+    if (clean.len <= cap) {
+        @memcpy(buf[0..clean.len], clean);
+        return buf[0..clean.len];
+    }
+    if (cap <= 3) {
+        @memcpy(buf[0..cap], clean[0..cap]);
+        return buf[0..cap];
+    }
+    const keep = cap - 3;
+    @memcpy(buf[0..keep], clean[0..keep]);
     @memcpy(buf[keep .. keep + 3], "...");
     return buf[0 .. keep + 3];
 }
@@ -895,18 +991,6 @@ fn sortLabel(key: library_mod.SortKey) []const u8 {
         .added_desc => "NEWEST",
         .size_desc => "SIZE",
     };
-}
-
-fn framebufferCrc32(bytes: []const u8) u32 {
-    var crc: u32 = 0xFFFF_FFFF;
-    for (bytes) |b| {
-        crc ^= @as(u32, b);
-        for (0..8) |_| {
-            const mask: u32 = if ((crc & 1) != 0) 0xEDB8_8320 else 0;
-            crc = (crc >> 1) ^ mask;
-        }
-    }
-    return ~crc;
 }
 
 test "render all 1072x1448 views with zero OOB draws, non-empty pixels, and deterministic CRC-32" {
@@ -1131,4 +1215,16 @@ test "render Light and Dark mode inversion and viewport-cropped canvas safety" {
     try std.testing.expectEqual(os.WHITE, cl.getPixel(4, 4));
     try std.testing.expectEqual(os.BLACK, cd.getPixel(4, 4));
     try std.testing.expect(framebufferCrc32(fb_light) != framebufferCrc32(fb_dark));
+}
+
+fn framebufferCrc32(bytes: []const u8) u32 {
+    var crc: u32 = 0xFFFF_FFFF;
+    for (bytes) |b| {
+        crc ^= @as(u32, b);
+        for (0..8) |_| {
+            const mask: u32 = if ((crc & 1) != 0) 0xEDB8_8320 else 0;
+            crc = (crc >> 1) ^ mask;
+        }
+    }
+    return ~crc;
 }

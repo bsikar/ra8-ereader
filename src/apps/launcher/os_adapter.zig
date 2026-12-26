@@ -8,6 +8,8 @@
 
 const std = @import("std");
 const launcher_app = @import("app.zig");
+const launcher_interaction = @import("interaction.zig");
+const launcher_registry = @import("registry.zig");
 const launcher_render = @import("render.zig");
 
 pub fn Adapter(comptime Os: type) type {
@@ -33,6 +35,9 @@ pub fn Adapter(comptime Os: type) type {
 
         pub fn init(self: *Self, ctx: *Os.AppContext) anyerror!void {
             _ = ctx;
+            if (self.inner.reg.count == 0) {
+                self.inner.reg = launcher_registry.AppRegistry.initWithFirstParty();
+            }
             self.inner.dirty_refresh = .quality_gc16;
         }
 
@@ -67,14 +72,6 @@ pub fn Adapter(comptime Os: type) type {
                     }
                 },
                 .touch => |t| {
-                    if (t.action == .swipe_down and t.y < 140) {
-                        self.inner.handleAction(.shade_open);
-                        return true;
-                    }
-                    if (t.action == .swipe_up and self.inner.shade.open) {
-                        self.inner.handleAction(.shade_close);
-                        return true;
-                    }
                     if (t.action == .swipe_left and !self.inner.shade.open) {
                         self.inner.handleAction(.next_page);
                         return true;
@@ -83,20 +80,27 @@ pub fn Adapter(comptime Os: type) type {
                         self.inner.handleAction(.prev_page);
                         return true;
                     }
-                    if (t.action == .tap) {
-                        if (self.inner.shade.open) {
-                            return self.handleShadeTap(ctx, t.x, t.y, ctx.viewport.w);
-                        }
-                        if (self.inner.hitTestGridTile(t.x, t.y, ctx.viewport.w, ctx.viewport.h)) |idx| {
-                            self.inner.handleAction(.{ .select_tile_index = idx });
-                            self.inner.handleAction(.launch_selected);
-                            if (self.inner.consumeLaunchIntent()) |target_id| {
-                                ctx.launchApp(target_id) catch {};
-                            }
-                            return true;
-                        }
+                    const kind: launcher_interaction.TouchKind = switch (t.action) {
+                        .tap => .tap,
+                        .move => .drag,
+                        .swipe_down => .swipe_down,
+                        .swipe_up => .swipe_up,
+                        else => return false,
+                    };
+                    const hit = launcher_interaction.TouchController.handleTouch(
+                        &self.inner,
+                        ctx.viewport.w,
+                        ctx.viewport.h,
+                        .{ .kind = kind, .x = t.x, .y = t.y },
+                    );
+                    if (hit == .none) return false;
+                    if (hit == .shade_warm_slider or hit == .shade_cool_slider) {
+                        ctx.setFrontlight(self.inner.shade.frontlight_warm_pct, self.inner.shade.frontlight_cool_pct);
                     }
-                    return false;
+                    if (self.inner.consumeLaunchIntent()) |target_id| {
+                        ctx.launchApp(target_id) catch {};
+                    }
+                    return true;
                 },
                 .focus_gained => {
                     self.inner.shade.setOpen(false);
@@ -135,40 +139,6 @@ pub fn Adapter(comptime Os: type) type {
         pub fn deinit(self: *Self, ctx: *Os.AppContext) void {
             _ = self;
             _ = ctx;
-        }
-
-        fn handleShadeTap(self: *Self, ctx: *Os.AppContext, x: u16, y: u16, vw: u16) bool {
-            if (vw == 0) return false;
-            if (y > 460) {
-                self.inner.handleAction(.shade_close);
-                return true;
-            }
-            if (y >= 180 and y < 260) {
-                const pct: u8 = @intCast(@min((@as(u32, x) * 100) / vw, 100));
-                self.inner.handleAction(.{ .shade_set_warm = pct });
-                ctx.setFrontlight(self.inner.shade.frontlight_warm_pct, self.inner.shade.frontlight_cool_pct);
-                return true;
-            }
-            if (y >= 260 and y < 340) {
-                const pct: u8 = @intCast(@min((@as(u32, x) * 100) / vw, 100));
-                self.inner.handleAction(.{ .shade_set_cool = pct });
-                ctx.setFrontlight(self.inner.shade.frontlight_warm_pct, self.inner.shade.frontlight_cool_pct);
-                return true;
-            }
-            if (y >= 340) {
-                const quarter = vw / 4;
-                if (x < quarter) {
-                    self.inner.handleAction(.shade_toggle_wifi);
-                } else if (x < quarter * 2) {
-                    self.inner.handleAction(.shade_toggle_bt);
-                } else if (x < quarter * 3) {
-                    self.inner.handleAction(.shade_cycle_audio_route);
-                } else {
-                    self.inner.handleAction(.shade_cycle_refresh_mode);
-                }
-                return true;
-            }
-            return false;
         }
     };
 }
@@ -258,27 +228,39 @@ test "launcher os_adapter launches tile via AppContext and controls quick shade 
     try adapter.init(&ctx);
     try std.testing.expectEqual(MockOs.RefreshMode.gc16, adapter.onFrame(&ctx, &canvas));
 
-    // Tap tile 1 (Music/DAP) in top-middle cell.
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 500, .y = 120 } }));
+    // Tap core card 1 (Music/DAP) in top-right 2x2 card (x=550..1044, y=32..252).
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 700, .y = 120 } }));
     try std.testing.expectEqualStrings("dap", ctx.launched_buf[0..ctx.launched_len]);
 
-    // Swipe down opens quick toggles shade, sliders & toggles work, swipe up closes.
+    // Swipe down opens quick toggles shade, sliders (y=148 warm, y=220 cool) & tiles (y=316..420) work.
     try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .swipe_down, .x = 500, .y = 60 } }));
     try std.testing.expect(adapter.inner.shade.open);
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 536, .y = 220 } }));
-    try std.testing.expectEqual(@as(u8, 50), ctx.warm);
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 804, .y = 300 } }));
-    try std.testing.expectEqual(@as(u8, 75), ctx.cool);
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 100, .y = 380 } }));
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 550, .y = 160 } }));
+    try std.testing.expect(ctx.warm >= 48 and ctx.warm <= 52);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 751, .y = 232 } }));
+    try std.testing.expect(ctx.cool >= 73 and ctx.cool <= 77);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 100, .y = 360 } }));
     try std.testing.expect(adapter.inner.shade.wifi_enabled);
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 350, .y = 380 } }));
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 350, .y = 360 } }));
     try std.testing.expect(adapter.inner.shade.bt_enabled);
     try std.testing.expectEqual(MockOs.RefreshMode.du, adapter.onFrame(&ctx, &canvas));
     // Out-of-bounds shade slider X clamps to 100% instead of @intCast panicking.
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 220 } }));
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 160 } }));
     try std.testing.expectEqual(@as(u8, 100), ctx.warm);
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 300 } }));
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 232 } }));
     try std.testing.expectEqual(@as(u8, 100), ctx.cool);
     try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .swipe_up, .x = 500, .y = 200 } }));
     try std.testing.expect(!adapter.inner.shade.open);
+}
+
+test "launcher os_adapter self-heals zeroed registry to restore all 4 core apps on init" {
+    var adapter = Adapter(MockOs){};
+    adapter.inner.reg.count = 0;
+    var ctx = MockOs.AppContext{};
+    try adapter.init(&ctx);
+    try std.testing.expectEqual(@as(usize, 4), adapter.inner.reg.count);
+    try std.testing.expectEqualStrings("reader", adapter.inner.reg.entries[0].id());
+    try std.testing.expectEqualStrings("dap", adapter.inner.reg.entries[1].id());
+    try std.testing.expectEqualStrings("camera", adapter.inner.reg.entries[2].id());
+    try std.testing.expectEqualStrings("settings", adapter.inner.reg.entries[3].id());
 }

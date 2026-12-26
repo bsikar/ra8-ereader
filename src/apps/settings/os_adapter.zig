@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const settings_app = @import("app.zig");
+const settings_interaction = @import("interaction.zig");
 const settings_render = @import("render.zig");
 
 const menu_sections = [_]settings_app.Section{
@@ -103,17 +104,21 @@ pub fn Adapter(comptime Os: type) type {
                     }
                 },
                 .touch => |t| {
-                    if (t.action == .tap and self.inner.section == .root_menu) {
-                        if (t.y >= 80) {
-                            const row = (t.y - 80) / 96;
-                            if (row < menu_sections.len) {
-                                self.inner.menu_index = row;
-                                self.inner.handleAction(.{ .open_section = menu_sections[row] });
-                                return true;
-                            }
-                        }
+                    const kind: settings_interaction.TouchKind = switch (t.action) {
+                        .tap => .tap,
+                        .move => .drag,
+                        else => return false,
+                    };
+                    const hit = settings_interaction.TouchController.handleTouch(
+                        &self.inner,
+                        ctx.viewport.w,
+                        .{ .kind = kind, .x = t.x, .y = t.y },
+                    );
+                    if (hit == .none) return false;
+                    if (hit == .display_warm_slider or hit == .display_cool_slider) {
+                        ctx.setFrontlight(self.inner.display.frontlight_warm_pct, self.inner.display.frontlight_cool_pct);
                     }
-                    return false;
+                    return true;
                 },
                 .focus_lost => {
                     self.inner.reset.cancel();
@@ -234,8 +239,15 @@ test "settings os_adapter opens sections by tap, updates frontlight via AppConte
     try adapter.init(&ctx);
     try std.testing.expectEqual(MockOs.RefreshMode.gc16, adapter.onFrame(&ctx, &canvas));
 
-    // Tap row 2 -> .display section.
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 200, .y = 80 + 2 * 96 + 10 } }));
+    // Tap row 2 -> .display section (rendered y = 84 + 2*96 = 276..356).
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 200, .y = 84 + 2 * 96 + 20 } }));
+    try std.testing.expectEqual(settings_app.Section.display, adapter.inner.section);
+    // Tap Eclipse Dark Mode toggle & < BACK button by touch inside detail screen.
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 960, .y = 380 } }));
+    try std.testing.expect(adapter.inner.display.dark_mode);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 80, .y = 32 } }));
+    try std.testing.expectEqual(settings_app.Section.root_menu, adapter.inner.section);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 200, .y = 84 + 2 * 96 + 20 } }));
     try std.testing.expectEqual(settings_app.Section.display, adapter.inner.section);
 
     // Volume up/down adjusts warm frontlight and pushes to fw_os AppContext.

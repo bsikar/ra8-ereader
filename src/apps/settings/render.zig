@@ -39,7 +39,14 @@ pub fn Renderer(comptime Os: type) type {
             canvas.clear(bg);
             canvas.fillRect(.{ .x = 0, .y = 0, .w = w, .h = 68 }, subtle);
             canvas.drawHLine(0, 68, w, fg);
-            canvas.drawText(24, 24, app.section.title(), fg, 2);
+            if (app.section != .root_menu) {
+                canvas.fillRect(.{ .x = 16, .y = 12, .w = 136, .h = 44 }, bg);
+                canvas.strokeRect(.{ .x = 16, .y = 12, .w = 136, .h = 44 }, 2, fg);
+                canvas.drawText(30, 26, "< BACK", fg, 2);
+                canvas.drawText(172, 24, app.section.title(), fg, 2);
+            } else {
+                canvas.drawText(24, 24, app.section.title(), fg, 2);
+            }
 
             switch (app.section) {
                 .root_menu => drawRootMenu(app, canvas, w, fg, subtle),
@@ -137,14 +144,38 @@ pub fn Renderer(comptime Os: type) type {
         }
 
         fn drawDisplay(app: *const settings_app.SettingsApp, canvas: *Os.Canvas, w: u16, fg: u4, bg: u4) void {
+            var wbuf: [16]u8 = undefined;
+            const wpct = std.fmt.bufPrint(&wbuf, "{d}%", .{app.display.frontlight_warm_pct}) catch "";
             canvas.drawText(32, 96, "Warm Frontlight", fg, 2);
+            if (w > 140) canvas.drawText(w - 112, 96, wpct, fg, 2);
             drawSlider(canvas, 32, 136, w -| 64, app.display.frontlight_warm_pct, fg);
+
+            var cbuf: [16]u8 = undefined;
+            const cpct = std.fmt.bufPrint(&cbuf, "{d}%", .{app.display.frontlight_cool_pct}) catch "";
             canvas.drawText(32, 196, "Cool Frontlight", fg, 2);
+            if (w > 140) canvas.drawText(w - 112, 196, cpct, fg, 2);
             drawSlider(canvas, 32, 236, w -| 64, app.display.frontlight_cool_pct, fg);
 
-            canvas.drawText(32, 308, app.display.refresh_pref.label(), fg, 2);
+            canvas.drawText(32, 306, "Refresh Waveform", fg, 2);
+            if (w > 420) {
+                const px: u16 = w - 392;
+                canvas.strokeRect(.{ .x = px, .y = 292, .w = 360, .h = 48 }, 2, fg);
+                canvas.drawText(px + 20, 308, app.display.refresh_pref.label(), fg, 2);
+            }
+
             canvas.drawText(32, 376, "Eclipse Dark Mode", fg, 2);
             drawToggle(canvas, w -| 136, 364, app.display.dark_mode, fg, bg);
+
+            if (w > 120) {
+                canvas.strokeRect(.{ .x = 32, .y = 448, .w = w -| 64, .h = 148 }, 2, fg);
+                canvas.drawText(52, 468, "PANEL: ED060KHE 1072x1448 (300 PPI)", fg, 2);
+                var gbuf: [48]u8 = undefined;
+                const gstr = std.fmt.bufPrint(&gbuf, "GC16 CADENCE: EVERY {d} PAGES", .{app.display.gc16_cadence_pages}) catch "";
+                canvas.drawText(52, 508, gstr, fg, 2);
+                var sbuf: [48]u8 = undefined;
+                const sstr = std.fmt.bufPrint(&sbuf, "AUTO-SLEEP: {d} SEC", .{app.display.sleep_timeout_s}) catch "";
+                canvas.drawText(52, 548, sstr, fg, 2);
+            }
         }
 
         fn drawPower(app: *const settings_app.SettingsApp, canvas: *Os.Canvas, w: u16, fg: u4, bg: u4) void {
@@ -166,6 +197,28 @@ pub fn Renderer(comptime Os: type) type {
 
             canvas.drawText(32, 316, "80% Longevity Charge Limit", fg, 2);
             drawToggle(canvas, w -| 136, 304, app.power.charge_limit_80_pct, fg, bg);
+
+            if (w > 120) {
+                canvas.strokeRect(.{ .x = 32, .y = 384, .w = w -| 64, .h = 200 }, 2, fg);
+                canvas.drawText(52, 404, "2S PACK & SAFETY TELEMETRY", fg, 2);
+                var t1: [64]u8 = undefined;
+                const l1 = std.fmt.bufPrint(&t1, "CELL DELTA: {d} mV   HEALTH: {d}%", .{
+                    app.power.cell_delta_mv,
+                    app.power.health_pct,
+                }) catch "";
+                canvas.drawText(52, 444, l1, fg, 2);
+                var t2: [64]u8 = undefined;
+                const l2 = std.fmt.bufPrint(&t2, "CYCLES: {d}   EST RUNTIME: {d} MIN", .{
+                    app.power.cycle_count,
+                    app.power.time_to_empty_min,
+                }) catch "";
+                canvas.drawText(52, 484, l2, fg, 2);
+                const amp_msg = if (app.power.pd_watts >= 20 or app.power.desktop_amp_capable)
+                    "DESKTOP HV AMP (+/-12V): PD READY"
+                else
+                    "DESKTOP HV AMP (+/-12V): NEEDS PD >= 20W";
+                canvas.drawText(52, 524, amp_msg, fg, 2);
+            }
         }
 
         fn drawStorage(app: *const settings_app.SettingsApp, canvas: *Os.Canvas, w: u16, fg: u4) void {

@@ -44,15 +44,16 @@ pub const TouchController = struct {
                 app.handleAction(.shade_close);
                 return .shade_closed;
             }
-            const sw: u16 = vw -| 184;
-            if (sw > 0 and input.x >= 148 and input.x <= 148 +| sw) {
+            const sw: u16 = vw -| 268;
+            if (sw > 0 and input.x >= 148) {
+                const clamped_dx: u32 = @min(@as(u32, input.x - 148), @as(u32, sw));
                 if (input.y +| 12 >= 148 and input.y <= 192) {
-                    const pct: u8 = @intCast(@min((@as(u32, input.x - 148) * 100) / sw, 100));
+                    const pct: u8 = @intCast(@min((clamped_dx * 100) / sw, 100));
                     app.handleAction(.{ .shade_set_warm = pct });
                     return .shade_warm_slider;
                 }
                 if (input.y +| 12 >= 220 and input.y <= 264) {
-                    const pct: u8 = @intCast(@min((@as(u32, input.x - 148) * 100) / sw, 100));
+                    const pct: u8 = @intCast(@min((clamped_dx * 100) / sw, 100));
                     app.handleAction(.{ .shade_set_cool = pct });
                     return .shade_cool_slider;
                 }
@@ -245,7 +246,7 @@ test "launcher interaction handles swipe quick shade, 2x2 core cards, fwapp stri
     try std.testing.expect(home.shade.open);
     try std.testing.expectEqual(HitResult.shade_warm_slider, TouchController.handleTouch(&home, 1072, 1408, .{
         .kind = .drag,
-        .x = 592,
+        .x = 550,
         .y = 160,
     }));
     try std.testing.expect(home.shade.frontlight_warm_pct >= 48 and home.shade.frontlight_warm_pct <= 52);

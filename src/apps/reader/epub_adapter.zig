@@ -12,7 +12,7 @@ const settings_mod = @import("settings.zig");
 
 pub const ReaderSettings = settings_mod.ReaderSettings;
 
-pub const MAX_MANIFEST_ITEMS: usize = 64;
+pub const MAX_MANIFEST_ITEMS: usize = 256;
 pub const MAX_SPINE_ITEMS: usize = 64;
 pub const MAX_TOC_POINTS: usize = 64;
 pub const MAX_CHAPTER_PAGES: usize = 256;
@@ -320,11 +320,6 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
         if (id_val.len == 0 or href_val.len == 0) continue;
         if (pkg.findManifestById(id_val) != null) continue;
         pkg.total_manifest_count += 1;
-        if (pkg.manifest_count >= MAX_MANIFEST_ITEMS) {
-            pkg.truncated = true;
-            continue;
-        }
-
         const media = extractAttr(tag, "media-type") orelse "";
         var item = ManifestItem{
             .is_xhtml = std.mem.indexOf(u8, media, "xhtml") != null or std.mem.indexOf(u8, media, "html") != null,
@@ -332,8 +327,22 @@ pub fn parseOpf(xml: []const u8) EpubError!OpfPackage {
         };
         item.id_len = copyUtf8Trunc(&item.id_buf, id_val);
         item.href_len = copyUtf8Trunc(&item.href_buf, href_val);
-        pkg.manifest[pkg.manifest_count] = item;
-        pkg.manifest_count += 1;
+        if (pkg.manifest_count < MAX_MANIFEST_ITEMS) {
+            pkg.manifest[pkg.manifest_count] = item;
+            pkg.manifest_count += 1;
+        } else {
+            pkg.truncated = true;
+            if (item.is_xhtml or item.is_ncx) {
+                var r: usize = pkg.manifest_count;
+                while (r > 0) {
+                    r -= 1;
+                    if (!pkg.manifest[r].is_xhtml and !pkg.manifest[r].is_ncx) {
+                        pkg.manifest[r] = item;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     // Check spine page-progression-direction="rtl".

@@ -43,12 +43,16 @@ pub fn Renderer(comptime Os: type) type {
                 canvas.drawText(w - 190, 26, ev_str, Os.WHITE, 2);
             }
 
-            // Viewfinder framing box with rule-of-thirds hairlines
+            // Viewfinder framing box with live/synthesized IMX708 grayscale preview
             const vf_x: u16 = 24;
             const vf_y: u16 = 88;
             const vf_w: u16 = w -| 48;
             const vf_h: u16 = h -| 244;
-            canvas.fillRect(.{ .x = vf_x, .y = vf_y, .w = vf_w, .h = vf_h }, Os.LIGHT_GRAY);
+            if (app.has_preview and vf_w >= 32 and vf_h >= 32) {
+                drawPreviewFrame(app, canvas, vf_x, vf_y, vf_w, vf_h);
+            } else {
+                canvas.fillRect(.{ .x = vf_x, .y = vf_y, .w = vf_w, .h = vf_h }, Os.LIGHT_GRAY);
+            }
             canvas.strokeRect(.{ .x = vf_x, .y = vf_y, .w = vf_w, .h = vf_h }, 3, Os.BLACK);
 
             if (vf_w >= 60 and vf_h >= 60) {
@@ -80,12 +84,19 @@ pub fn Renderer(comptime Os: type) type {
                 .locked => "AF LOCK",
                 .failed => "AF FAIL",
             };
-            canvas.drawText(rx +| 8, ry +| box_s +| 8, af_lbl, Os.BLACK, 1);
+            const af_pill_w: u16 = @intCast(@min(af_lbl.len * 12 + 16, 160));
+            canvas.fillRect(.{ .x = rx, .y = ry +| box_s +| 6, .w = af_pill_w, .h = 26 }, Os.WHITE);
+            canvas.strokeRect(.{ .x = rx, .y = ry +| box_s +| 6, .w = af_pill_w, .h = 26 }, 2, Os.BLACK);
+            canvas.drawText(rx +| 8, ry +| box_s +| 12, af_lbl, Os.BLACK, 2);
 
             // EV bias horizontal gauge bar inside bottom of viewfinder
             const ev_bar_w: u16 = @min(@as(u16, 260), w -| 16);
             const ev_bar_x: u16 = (w -| ev_bar_w) / 2;
             const ev_bar_y: u16 = (vf_y +| vf_h) -| 42;
+            canvas.fillRect(.{ .x = ev_bar_x -| 44, .y = ev_bar_y -| 6, .w = ev_bar_w +| 88, .h = 30 }, Os.WHITE);
+            canvas.strokeRect(.{ .x = ev_bar_x -| 44, .y = ev_bar_y -| 6, .w = ev_bar_w +| 88, .h = 30 }, 1, Os.BLACK);
+            if (ev_bar_x > 36) canvas.drawText(ev_bar_x - 36, ev_bar_y +| 2, "-2", Os.BLACK, 2);
+            if (ev_bar_x +| ev_bar_w +| 36 < w) canvas.drawText(ev_bar_x +| ev_bar_w +| 10, ev_bar_y +| 2, "+2", Os.BLACK, 2);
             canvas.strokeRect(.{ .x = ev_bar_x, .y = ev_bar_y, .w = ev_bar_w, .h = 18 }, 1, Os.BLACK);
             const clamped_ev: i32 = std.math.clamp(
                 @as(i32, app.sensor_ctrl.ev_thirds),
@@ -137,6 +148,40 @@ pub fn Renderer(comptime Os: type) type {
             }
 
             return .{ .screen = .viewfinder, .af_box_drawn = true };
+        }
+
+        fn drawPreviewFrame(app: *const cam_app.CameraApp, canvas: *Os.Canvas, vf_x: u16, vf_y: u16, vf_w: u16, vf_h: u16) void {
+            const pw: u32 = cam_app.CameraApp.preview_w;
+            const ph: u32 = cam_app.CameraApp.preview_h;
+            if (@hasDecl(Os.Canvas, "blitGray8")) {
+                var row_buf: [1072]u8 = undefined;
+                const draw_w: u16 = @min(vf_w, @as(u16, @intCast(row_buf.len)));
+                var dy: u16 = 0;
+                while (dy < vf_h) : (dy += 1) {
+                    const sy: usize = (@as(u32, dy) * ph) / vf_h;
+                    const row_off = sy * pw;
+                    var dx: u16 = 0;
+                    while (dx < draw_w) : (dx += 1) {
+                        const sx: usize = (@as(u32, dx) * pw) / draw_w;
+                        row_buf[dx] = app.preview_luma[row_off + sx];
+                    }
+                    canvas.blitGray8(.{ .x = vf_x, .y = vf_y +| dy, .w = draw_w, .h = 1 }, row_buf[0..draw_w], draw_w);
+                }
+            } else {
+                const tile: u16 = 16;
+                var dy: u16 = 0;
+                while (dy < vf_h) : (dy += tile) {
+                    const sy: usize = (@as(u32, dy) * ph) / vf_h;
+                    const th: u16 = @min(tile, vf_h - dy);
+                    var dx: u16 = 0;
+                    while (dx < vf_w) : (dx += tile) {
+                        const sx: usize = (@as(u32, dx) * pw) / vf_w;
+                        const tw: u16 = @min(tile, vf_w - dx);
+                        const shade: u4 = @truncate(app.preview_luma[sy * pw + sx] >> 4);
+                        canvas.fillRect(.{ .x = vf_x +| dx, .y = vf_y +| dy, .w = tw, .h = th }, shade);
+                    }
+                }
+            }
         }
 
         fn drawGallery(app: *const cam_app.CameraApp, canvas: *Os.Canvas, w: u16, h: u16) RenderStats {
@@ -277,6 +322,17 @@ const TestFbCanvas = struct {
                 }
             }
         }
+        pub fn blitGray8(self: *Canvas, dst: Rect, src: []const u8, src_stride: u16) void {
+            var dy: u16 = 0;
+            while (dy < dst.h) : (dy += 1) {
+                const off: usize = @as(usize, dy) * @as(usize, src_stride);
+                var dx: u16 = 0;
+                while (dx < dst.w) : (dx += 1) {
+                    if (off + dx >= src.len) break;
+                    self.setPixel(dst.x +| dx, dst.y +| dy, @truncate(src[off + dx] >> 4));
+                }
+            }
+        }
         pub fn crc32(self: *const Canvas) u32 {
             return std.hash.Crc32.hash(self.pixels);
         }
@@ -354,4 +410,34 @@ test "camera renderer handles narrow canvases and out-of-range EV/AF ROI without
         cam.handleAction(.open_viewfinder);
         try std.testing.expectEqual(@as(u32, 0), canvas.oob_writes);
     }
+}
+
+test "camera viewfinder blits non-flat synthesized IMX708 preview with multiple gray shades" {
+    const buf = try std.testing.allocator.alloc(u8, (1072 * 1408) / 2);
+    defer std.testing.allocator.free(buf);
+    var canvas = TestFbCanvas.Canvas{ .w = 1072, .h = 1408, .pixels = buf };
+    const R = Renderer(TestFbCanvas);
+
+    var cam = cam_app.CameraApp.init();
+    cam.onEnter();
+    try std.testing.expect(cam.has_preview);
+    _ = R.draw(&cam, &canvas);
+    try std.testing.expectEqual(@as(u32, 0), canvas.oob_writes);
+
+    // Sample interior viewfinder rows and confirm > 4 distinct 4-bit gray levels (not flat LIGHT_GRAY).
+    var seen: [16]bool = @splat(false);
+    var y: usize = 120;
+    while (y < 1100) : (y += 32) {
+        var x: usize = 60;
+        while (x < 1000) : (x += 32) {
+            const byte = buf[(y * 1072 + x) / 2];
+            const g: u4 = if ((x & 1) == 0) @truncate(byte >> 4) else @truncate(byte & 0x0F);
+            seen[g] = true;
+        }
+    }
+    var distinct: usize = 0;
+    for (seen) |v| {
+        if (v) distinct += 1;
+    }
+    try std.testing.expect(distinct >= 5);
 }

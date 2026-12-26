@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const cam_app = @import("app.zig");
+const cam_interaction = @import("interaction.zig");
 const cam_sensor = @import("sensor.zig");
 const cam_render = @import("render.zig");
 
@@ -15,6 +16,7 @@ pub fn Adapter(comptime Os: type) type {
         const Self = @This();
 
         inner: cam_app.CameraApp = cam_app.CameraApp.init(),
+        zoom: cam_interaction.PreviewZoom = .{},
 
         pub fn descriptor() Os.AppDescriptor {
             return .{
@@ -102,35 +104,27 @@ pub fn Adapter(comptime Os: type) type {
                     }
                 },
                 .touch => |t| {
-                    if (t.action == .tap and self.inner.screen == .viewfinder) {
-                        const vw = @max(ctx.viewport.w, 1);
-                        const vh = @max(ctx.viewport.h, 1);
-                        if (t.y >= vh -| 120) {
-                            if (t.x < vw / 3) {
-                                self.inner.handleAction(.open_gallery);
-                            } else if (t.x < (@as(u32, vw) * 2) / 3) {
-                                self.inner.handleAction(.{ .shutter_press = ctx.uptime_ms / 1000 });
-                            } else {
-                                self.inner.handleAction(.cycle_flash_mode);
-                            }
-                            return true;
-                        }
-                        const x_pct: u8 = @intCast(@min((@as(u32, t.x) * 100) / vw, 100));
-                        const y_pct: u8 = @intCast(@min((@as(u32, t.y) * 100) / vh, 100));
-                        self.inner.handleAction(.{ .tap_focus = .{ .x_pct = x_pct, .y_pct = y_pct } });
-                        return true;
-                    }
-                    if (self.inner.screen == .gallery) {
-                        if (t.action == .swipe_left) {
-                            self.inner.handleAction(.gallery_next);
-                            return true;
-                        }
-                        if (t.action == .swipe_right) {
-                            self.inner.handleAction(.gallery_prev);
-                            return true;
-                        }
-                    }
-                    return false;
+                    const kind: cam_interaction.TouchKind = switch (t.action) {
+                        .tap => .tap,
+                        .swipe_left => .swipe_left,
+                        .swipe_right => .swipe_right,
+                        .pinch_in, .pinch_out => .pinch,
+                        else => return false,
+                    };
+                    const hit = cam_interaction.TouchController.handleTouch(
+                        &self.inner,
+                        &self.zoom,
+                        ctx.viewport.w,
+                        ctx.viewport.h,
+                        .{
+                            .kind = kind,
+                            .x = t.x,
+                            .y = t.y,
+                            .scale_permille = t.scale_permille,
+                            .timestamp_s = ctx.uptime_ms / 1000,
+                        },
+                    );
+                    return hit != .none;
                 },
                 .focus_lost => {
                     self.inner.onSuspend();
@@ -280,10 +274,14 @@ test "camera os_adapter fault injection: OOB maxInt(u16) touch coords, zero view
     // Zero viewport must never divide by zero.
     _ = adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 0 } });
 
-    // Extreme OOB touch x=65535 on viewfinder must clamp safely without @intCast overflow!
+    // Extreme OOB touch x=65535 on viewfinder is rejected safely without @intCast overflow.
     ctx.viewport = .{ .x = 0, .y = 0, .w = 1072, .h = 1408 };
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 500 } }));
+    try std.testing.expect(!adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = std.math.maxInt(u16), .y = 500 } }));
+    // Right-edge viewfinder tap sets AF ROI near 90% and HUD tap steps EV.
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 980, .y = 500 } }));
     try std.testing.expectEqual(@as(u8, 90), adapter.inner.sensor_ctrl.af_roi.x_pct);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 960, .y = 32 } }));
+    try std.testing.expectEqual(@as(i8, 1), adapter.inner.sensor_ctrl.ev_thirds);
 
     // focus_lost powers down rails cleanly, focus_gained restores them.
     _ = adapter.onEvent(&ctx, .focus_lost);

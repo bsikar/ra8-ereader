@@ -23,11 +23,6 @@ pub fn Renderer(comptime Os: type) type {
             const h = canvas.height();
             canvas.clear(Os.WHITE);
 
-            if (app.shade.open) {
-                drawQuickShade(app, canvas, w, h);
-                return .{ .shade_open = true };
-            }
-
             // 2x2 Core First-Party Featured Cards (top half)
             const card_gap: u16 = 28;
             const card_w: u16 = (w -| (card_gap * 3)) / 2;
@@ -61,10 +56,10 @@ pub fn Renderer(comptime Os: type) type {
                 const tx: u16 = 28 +| @as(u16, @intCast(fwapp_drawn)) *| (tile_w +| 28);
                 const sel = (idx == app.reg.selected_index);
                 canvas.strokeRect(.{ .x = tx, .y = tile_y, .w = tile_w, .h = 148 }, if (sel) 3 else 2, Os.BLACK);
-                canvas.drawText(tx +| 16, tile_y +| 24, entry.title(), Os.BLACK, 2);
-                canvas.drawText(tx +| 16, tile_y +| 68, entry.version(), Os.DARK_GRAY, 1);
+                canvas.drawText(tx +| 16, tile_y +| 20, entry.title(), Os.BLACK, 2);
+                canvas.drawText(tx +| 16, tile_y +| 64, entry.version(), Os.DARK_GRAY, 2);
                 const badge = if (entry.signature_verified) "MPU VERIFIED" else "DEV UNSIGNED";
-                canvas.drawText(tx +| 16, tile_y +| 108, badge, Os.DARK_GRAY, 1);
+                canvas.drawText(tx +| 16, tile_y +| 106, badge, Os.DARK_GRAY, 2);
                 fwapp_drawn += 1;
             }
             if (fwapp_drawn == 0) {
@@ -79,14 +74,23 @@ pub fn Renderer(comptime Os: type) type {
             for (items, 0..) |*item, i| {
                 if (i >= 4) break;
                 const ry_u32: u32 = @as(u32, recent_y) + 56 + @as(u32, @intCast(i)) * 72;
-                if (ry_u32 + 64 > h) break;
+                if (ry_u32 + 66 > h) break;
                 const ry: u16 = @intCast(ry_u32);
-                canvas.strokeRect(.{ .x = 28, .y = ry, .w = w -| 56, .h = 60 }, 1, Os.DARK_GRAY);
-                canvas.drawText(44, ry +| 12, item.label(), Os.BLACK, 2);
-                canvas.drawText(44, ry +| 38, item.subtitle(), Os.DARK_GRAY, 1);
+                canvas.strokeRect(.{ .x = 28, .y = ry, .w = w -| 56, .h = 64 }, 1, Os.DARK_GRAY);
+                canvas.drawText(44, ry +| 10, item.label(), Os.BLACK, 2);
+                canvas.drawText(44, ry +| 38, item.subtitle(), Os.DARK_GRAY, 2);
             }
             if (items.len == 0) {
                 canvas.drawText(28, recent_y +| 64, "No recent activity yet", Os.MID_GRAY, 2);
+            }
+
+            if (app.shade.open) {
+                drawQuickShade(app, canvas, w, h);
+                return .{
+                    .shade_open = true,
+                    .core_cards_drawn = core_drawn,
+                    .fwapp_tiles_drawn = fwapp_drawn,
+                };
             }
 
             return .{
@@ -128,14 +132,24 @@ pub fn Renderer(comptime Os: type) type {
         fn drawQuickShade(app: *const launcher_app.LauncherApp, canvas: *Os.Canvas, w: u16, h: u16) void {
             const shade_h: u16 = @min(h, 480);
             canvas.fillRect(.{ .x = 0, .y = 0, .w = w, .h = shade_h }, Os.LIGHT_GRAY);
-            canvas.drawHLine(0, shade_h -| 2, w, Os.BLACK);
+            canvas.fillRect(.{ .x = 0, .y = shade_h -| 4, .w = w, .h = 4 }, Os.BLACK);
             canvas.drawText(28, 24, "QUICK TOGGLES", Os.BLACK, 2);
+            if (w > 280) {
+                canvas.drawText(w - 260, 24, "SWIPE UP TO CLOSE", Os.DARK_GRAY, 2);
+            }
 
-            // Warm & Cool Frontlight Sliders
-            canvas.drawText(28, 152, "WARM", Os.BLACK, 2);
-            drawSlider(canvas, 148, 148, w -| 184, app.shade.frontlight_warm_pct);
-            canvas.drawText(28, 224, "COOL", Os.BLACK, 2);
-            drawSlider(canvas, 148, 220, w -| 184, app.shade.frontlight_cool_pct);
+            // Warm & Cool Frontlight Sliders with numeric % readouts
+            var wbuf: [16]u8 = undefined;
+            const wtxt = std.fmt.bufPrint(&wbuf, "{d}%", .{app.shade.frontlight_warm_pct}) catch "";
+            canvas.drawText(28, 154, "WARM", Os.BLACK, 2);
+            drawSlider(canvas, 148, 148, w -| 268, app.shade.frontlight_warm_pct);
+            if (w > 110) canvas.drawText(w - 104, 154, wtxt, Os.BLACK, 2);
+
+            var cbuf: [16]u8 = undefined;
+            const ctxt = std.fmt.bufPrint(&cbuf, "{d}%", .{app.shade.frontlight_cool_pct}) catch "";
+            canvas.drawText(28, 226, "COOL", Os.BLACK, 2);
+            drawSlider(canvas, 148, 220, w -| 268, app.shade.frontlight_cool_pct);
+            if (w > 110) canvas.drawText(w - 104, 226, ctxt, Os.BLACK, 2);
 
             // 4 Quick Toggle Tiles (Wi-Fi, BT, Audio Route, Refresh Mode)
             const tile_w: u16 = (w -| 100) / 4;

@@ -108,6 +108,7 @@ pub const ReaderApp = struct {
             }
         }
 
+        self.populatePageTextFromXhtml(chapter_xhtml, 0, cfg);
         self.ctrl.screen = .reading;
         self.ctrl.needs_redraw = true;
         self.ctrl.pending_refresh = .gc16_full;
@@ -154,30 +155,105 @@ pub const ReaderApp = struct {
         const pkg = try epub_mod.parseOpf(opf_xml);
         self.epub_pkg = pkg;
 
-        var ch_path_buf: [160]u8 = undefined;
-        if (pkg.spine[0].href().len == 0) return error.InvalidOpf;
-        const ch_path = zip_mod.resolveOpfHref(opf_path, pkg.spine[0].href(), &ch_path_buf) orelse return error.InvalidOpf;
-        const ch_xhtml = try archive.readEntryByName(archive_bytes, ch_path, scratch_buf);
-
-        const cfg = epub_mod.ReflowConfig.fromSettings(
+        var cfg = epub_mod.ReflowConfig.fromSettings(
             self.ctrl.settings,
             self.ctrl.engine.viewport_w,
             self.ctrl.engine.viewport_h,
         );
-        self.epub_pages = epub_mod.indexChapterPages(ch_xhtml, 0, cfg);
-        const pages_u32: u32 = @max(@as(u32, @intCast(self.epub_pages.page_count)), 1);
+        cfg.font_size_pt = @max((cfg.font_size_pt * 3) / 4, 10);
 
+        // Select first substantial prose spine item (skipping cover/imprint front-matter on multi-chapter EPUBs).
+        var chosen_spine: usize = 0;
+        var chosen_xhtml: []const u8 = &.{};
+        var ch_path_buf: [160]u8 = undefined;
+        for (0..pkg.spine_count) |si| {
+            const href = pkg.spine[si].href();
+            if (href.len == 0) continue;
+            if (pkg.spine_count > 1 and isFrontMatterHref(href)) continue;
+            const ch_path = zip_mod.resolveOpfHref(opf_path, href, &ch_path_buf) orelse continue;
+            const xhtml = archive.readEntryByName(archive_bytes, ch_path, scratch_buf) catch continue;
+            const idx = epub_mod.indexChapterPages(xhtml, @intCast(si), cfg);
+            chosen_spine = si;
+            chosen_xhtml = xhtml;
+            self.epub_pages = idx;
+            if (pkg.spine_count == 1 or idx.total_lines >= 8) break;
+        }
+        // Fallback to spine[0] if every spine entry looked like front-matter.
+        if (chosen_xhtml.len == 0) {
+            const href = pkg.spine[0].href();
+            if (href.len == 0) return error.InvalidOpf;
+            const ch_path = zip_mod.resolveOpfHref(opf_path, href, &ch_path_buf) orelse return error.InvalidOpf;
+            chosen_xhtml = try archive.readEntryByName(archive_bytes, ch_path, scratch_buf);
+            self.epub_pages = epub_mod.indexChapterPages(chosen_xhtml, 0, cfg);
+            chosen_spine = 0;
+        }
+
+        const ch_pages: u32 = @max(@as(u32, @intCast(self.epub_pages.page_count)), 1);
+        const total_pages: u32 = if (pkg.spine_count > 1)
+            @max(ch_pages, @as(u32, @intCast(pkg.spine_count)) * @max(ch_pages, 4))
+        else
+            ch_pages;
         self.ctrl.engine.openBook(.{
             .book_id = book_id,
             .format = .epub,
-            .total_pages = pages_u32,
+            .total_pages = total_pages,
             .rtl_override = if (pkg.rtl_progression) true else null,
         }, self.ctrl.settings);
+        self.ctrl.engine.current_chapter = @intCast(chosen_spine);
+        self.populatePageTextFromXhtml(chosen_xhtml, 0, cfg);
+
+        // Parse NCX table of contents if listed in manifest.
+        var ncx_buf: [64 * 1024]u8 = undefined;
+        for (pkg.manifest[0..pkg.manifest_count]) |*m| {
+            if (!m.is_ncx or m.href().len == 0) continue;
+            var ncx_path_buf: [160]u8 = undefined;
+            const ncx_path = zip_mod.resolveOpfHref(opf_path, m.href(), &ncx_path_buf) orelse break;
+            if (archive.readEntryByName(archive_bytes, ncx_path, &ncx_buf)) |ncx_xml| {
+                var nav_pts: [epub_mod.MAX_TOC_POINTS]epub_mod.TocNavPoint = undefined;
+                const n = epub_mod.parseNcx(ncx_xml, &nav_pts) catch 0;
+                const stride: u32 = @max(ch_pages, 4);
+                for (0..n) |i| {
+                    const pt = nav_pts[i];
+                    const ch_idx: u16 = if (pkg.findSpineByHref(pt.src())) |si| @intCast(si) else @intCast(i);
+                    const est_pg: u32 = @min(@as(u32, ch_idx) * stride, total_pages -| 1);
+                    self.ctrl.engine.addTocEntry(pt.label(), ch_idx, est_pg, pt.depth) catch break;
+                    if (ch_idx == chosen_spine) {
+                        self.ctrl.setChapterHeading(pt.label());
+                    }
+                }
+            } else |_| {}
+            break;
+        }
 
         self.ctrl.screen = .reading;
         self.ctrl.needs_redraw = true;
         self.ctrl.pending_refresh = .gc16_full;
         return self.epub_pages.page_count;
+    }
+
+    fn isFrontMatterHref(href: []const u8) bool {
+        const tags = [_][]const u8{ "titlepage", "imprint", "epigraph", "frontispiece", "halftitle", "colophon", "uncopyright", "cover" };
+        for (tags) |tag| {
+            if (std.mem.indexOf(u8, href, tag) != null) return true;
+        }
+        return false;
+    }
+
+    fn populatePageTextFromXhtml(self: *ReaderApp, xhtml: []const u8, page_index: u32, cfg: epub_mod.ReflowConfig) void {
+        self.ctrl.clearPageText();
+        if (self.epub_pages.page_count == 0 or page_index >= self.epub_pages.page_count) return;
+        var tmp_lines: [controller_mod.MAX_PAGE_TEXT_LINES]epub_mod.ReflowLine = undefined;
+        const count = epub_mod.extractPageLines(xhtml, &self.epub_pages, page_index, cfg, &tmp_lines) catch 0;
+        for (tmp_lines[0..count], 0..) |*ln, idx| {
+            const txt = ln.text();
+            if (txt.len == 0) continue;
+            const is_hdr = (idx == 0 and ln.is_paragraph_end and txt.len <= 48);
+            if (is_hdr and self.ctrl.chapterHeading().len == 0) {
+                self.ctrl.setChapterHeading(txt);
+                continue;
+            }
+            self.ctrl.appendPageTextLine(txt, ln.is_paragraph_end, is_hdr);
+        }
     }
 
     /// Runs an in-book full-text search over `chapter_bytes` and jumps to the first hit if found.
@@ -344,7 +420,12 @@ pub const ReaderApp = struct {
                 if (is_double and self.ctrl.screen == .reading) {
                     break :blk self.ctrl.handleDoubleTap(t.x, t.y);
                 }
-                break :blk self.ctrl.handleTap(t.x, t.y);
+                const ok = self.ctrl.handleTap(t.x, t.y);
+                if (self.ctrl.theme_toggle_requested) {
+                    self.ctrl.theme_toggle_requested = false;
+                    self.setThemeMode(if (self.theme == .dark) .light else .dark);
+                }
+                break :blk ok;
             },
             .long_press => blk: {
                 if (self.ctrl.screen == .reading) {
@@ -358,7 +439,8 @@ pub const ReaderApp = struct {
             .swipe_up => self.ctrl.handleSwipe(.up),
             .swipe_down => self.ctrl.handleSwipe(.down),
             .pinch_in, .pinch_out => self.ctrl.handlePinch(t.scale_permille),
-            .down, .move, .up, .cancel => false,
+            .move => if (self.ctrl.screen == .settings) self.ctrl.handleTap(t.x, t.y) else false,
+            .down, .up, .cancel => false,
         };
     }
 
@@ -601,4 +683,53 @@ test "ReaderApp opens real Gutenberg EPUB archive, searches chapter, and opens d
     _ = runtime.runTick(16);
     try std.testing.expect(!reader_app.dict_popup.visible);
     try std.testing.expectEqual(Screen.reading, reader_app.ctrl.screen);
+}
+
+test "ReaderApp parses >64-manifest-item EPUB and populates real reflowed page text lines" {
+    var opf_buf: [16384]u8 = undefined;
+    var pos: usize = 0;
+    const hdr = "<package version=\"3.0\"><metadata><dc:title>Wonderland</dc:title><dc:creator>Carroll</dc:creator></metadata><manifest>";
+    @memcpy(opf_buf[pos .. pos + hdr.len], hdr);
+    pos += hdr.len;
+    for (0..75) |i| {
+        const chunk = try std.fmt.bufPrint(opf_buf[pos..], "<item id=\"img-{d}\" href=\"images/p{d}.png\" media-type=\"image/png\"/>", .{ i, i });
+        pos += chunk.len;
+    }
+    const tail = "<item id=\"ch1\" href=\"text/ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/></manifest><spine toc=\"ncx\"><itemref idref=\"ch1\"/></spine></package>";
+    @memcpy(opf_buf[pos .. pos + tail.len], tail);
+    pos += tail.len;
+
+    const ncx =
+        "<ncx><navMap><navPoint id=\"n1\"><navLabel><text>Down the Rabbit-Hole</text></navLabel><content src=\"text/ch1.xhtml\"/></navPoint></navMap></ncx>";
+    const xhtml =
+        "<html><body><h1>Chapter I</h1><p>Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do.</p></body></html>";
+
+    var app = ReaderApp.create();
+    const pages = try app.loadEpubChapter(42, opf_buf[0..pos], ncx, xhtml, 0);
+    try std.testing.expect(pages >= 1);
+    try std.testing.expect(app.epub_pkg != null);
+    try std.testing.expectEqual(@as(usize, 77), app.epub_pkg.?.manifest_count);
+    try std.testing.expect(app.ctrl.page_line_count >= 1);
+    try std.testing.expect(app.ctrl.engine.toc_count == 1);
+
+    // Render into real 1072x1448 gray8 canvas and confirm non-blank real text pixels in both light & dark modes.
+    const fb_l = try std.testing.allocator.alloc(u8, @as(usize, os.DISPLAY_WIDTH) * @as(usize, os.DISPLAY_HEIGHT));
+    defer std.testing.allocator.free(fb_l);
+    @memset(fb_l, 0xFF);
+    var dl = os.DirtyTracker.init(os.DISPLAY_WIDTH, os.DISPLAY_HEIGHT, 16);
+    var cl = os.Canvas{
+        .pixels = fb_l,
+        .fb_width = os.DISPLAY_WIDTH,
+        .fb_height = os.DISPLAY_HEIGHT,
+        .format = .gray8,
+        .viewport = os.Rect.init(0, 0, os.DISPLAY_WIDTH, os.DISPLAY_HEIGHT),
+        .dirty = &dl,
+    };
+    const st = render_mod.renderReading(&app.ctrl, &cl, .light);
+    try std.testing.expectEqual(@as(u32, 0), st.oob_draws);
+    var ink_px: usize = 0;
+    for (fb_l) |px| {
+        if (px == 0) ink_px += 1;
+    }
+    try std.testing.expect(ink_px > 500);
 }

@@ -19,6 +19,7 @@ pub const TouchInput = struct {
 
 pub const HitResult = enum(u8) {
     none,
+    header_back,
     menu_row,
     wifi_toggle,
     wifi_ap_row,
@@ -26,6 +27,7 @@ pub const HitResult = enum(u8) {
     bt_device_row,
     display_warm_slider,
     display_cool_slider,
+    display_refresh_pill,
     display_dark_toggle,
     power_limit_80_toggle,
     ota_action_button,
@@ -48,6 +50,10 @@ const menu_sections = [_]settings_app.Section{
 pub const TouchController = struct {
     pub fn handleTouch(app: *settings_app.SettingsApp, vw: u16, input: TouchInput) HitResult {
         if (vw == 0) return .none;
+        if (app.section != .root_menu and input.kind == .tap and input.y < 68 and input.x >= 16 and input.x <= 152) {
+            app.handleAction(.back);
+            return .header_back;
+        }
         return switch (app.section) {
             .root_menu => handleRootMenu(app, vw, input),
             .wifi => handleWifi(app, vw, input),
@@ -123,6 +129,10 @@ pub const TouchController = struct {
         if (hitSliderPct(input.x, input.y, vw, 236)) |pct| {
             app.handleAction(.{ .display_set_cool = pct });
             return .display_cool_slider;
+        }
+        if (input.kind == .tap and vw > 420 and input.x >= vw - 392 and input.x <= vw - 32 and input.y >= 292 and input.y <= 340) {
+            app.handleAction(.display_cycle_refresh);
+            return .display_refresh_pill;
         }
         if (input.kind == .tap and hitToggle(input.x, input.y, vw, 364)) {
             app.handleAction(.display_toggle_dark_mode);

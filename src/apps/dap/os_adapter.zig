@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const dap_app = @import("app.zig");
+const dap_interaction = @import("interaction.zig");
 const dap_render = @import("render.zig");
 
 pub fn Adapter(comptime Os: type) type {
@@ -92,26 +93,20 @@ pub fn Adapter(comptime Os: type) type {
                     }
                 },
                 .touch => |t| {
-                    if (t.action == .swipe_left) {
-                        if (self.inner.screen == .now_playing) {
-                            self.inner.handleAction(.next_track);
-                        } else {
-                            self.inner.handleAction(.next_browse_tab);
-                        }
-                        return true;
-                    }
-                    if (t.action == .swipe_right) {
-                        if (self.inner.screen == .now_playing) {
-                            self.inner.handleAction(.prev_track);
-                        } else {
-                            self.inner.handleAction(.prev_browse_tab);
-                        }
-                        return true;
-                    }
-                    if (t.action == .tap) {
-                        return self.handleTap(t.x, t.y, ctx.viewport.w, ctx.viewport.h);
-                    }
-                    return false;
+                    const kind: dap_interaction.TouchKind = switch (t.action) {
+                        .tap => .tap,
+                        .move => .drag,
+                        .swipe_left => .swipe_left,
+                        .swipe_right => .swipe_right,
+                        else => return false,
+                    };
+                    const hit = dap_interaction.TouchController.handleTouch(
+                        &self.inner,
+                        ctx.viewport.w,
+                        ctx.viewport.h,
+                        .{ .kind = kind, .x = t.x, .y = t.y },
+                    );
+                    return hit != .none;
                 },
                 .focus_gained => {
                     self.inner.onResume();
@@ -150,24 +145,6 @@ pub fn Adapter(comptime Os: type) type {
         pub fn deinit(self: *Self, ctx: *Os.AppContext) void {
             _ = ctx;
             self.inner.onSuspend();
-        }
-
-        fn handleTap(self: *Self, x: u16, y: u16, vw: u16, vh: u16) bool {
-            if (vw == 0 or vh == 0) return false;
-            if (y >= vh -| 80) {
-                const slot = @min((@as(usize, x) * 5) / vw, 4);
-                const target: dap_app.Screen = @fromBackingInt(@intCast(slot));
-                self.inner.handleAction(.{ .open_screen = target });
-                return true;
-            }
-            if (self.inner.screen == .now_playing and y >= 280 and y <= 340 and vw > 48) {
-                const rel_x: u32 = if (x > 24) x - 24 else 0;
-                const bar_w: u32 = vw - 48;
-                const target_ms: u32 = @intCast((@as(u64, @min(rel_x, bar_w)) * self.inner.duration_ms) / bar_w);
-                self.inner.handleAction(.{ .seek_to_ms = target_ms });
-                return true;
-            }
-            return false;
         }
     };
 }
@@ -258,9 +235,14 @@ test "dap os_adapter routes buttons, seek taps, screen bar, and renders all scre
     try std.testing.expectEqual(MockOs.RefreshMode.gc16, adapter.onFrame(&ctx, &canvas));
     try std.testing.expect(canvas.draw_calls > 0);
 
-    // Seek bar tap halfway across 1072px jumps near 100s.
-    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 536, .y = 308 } }));
+    // Seek bar tap halfway across 1072px at rendered bar_y=732 jumps near 100s.
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 536, .y = 740 } }));
     try std.testing.expect(adapter.inner.position_ms >= 95_000 and adapter.inner.position_ms <= 105_000);
+    // Centered transport PLAY/PAUSE button toggles pause and resumes via touch.
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 536, .y = 824 } }));
+    try std.testing.expectEqual(dap_app.PlaybackState.paused, adapter.inner.playback);
+    try std.testing.expect(adapter.onEvent(&ctx, .{ .touch = .{ .action = .tap, .x = 536, .y = 824 } }));
+    try std.testing.expectEqual(dap_app.PlaybackState.playing, adapter.inner.playback);
 
     // Volume button increments in 0.5 dB steps.
     const step_before = adapter.inner.dsp_state.volume.step;
