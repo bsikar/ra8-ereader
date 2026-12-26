@@ -1,227 +1,246 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 740" width="1160" role="img" aria-label="ra8-ereader dual-core RA8P1 12-library architecture: Cortex-M85 apps and OS/driver libs, Cortex-M33 fw_os_audio DSP daemon, shared SRAM IPC, board_init BSP with VBTBKR partitioning, Rev 1.1 hardware subsystems, and emu/ virtual board plugin">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 834" width="1160" role="img" aria-label="ra8-ereader dual-core RA8P1 architecture: Cortex-M85 apps and ra8-firmware 8-domain OS and driver libraries, Cortex-M33 fw_os_audio DSP daemon, shared SRAM fw-rpc IPC, board_init BSP with VBTBKR partitioning, Rev 1.1 hardware subsystems, 12 pure-Zig book packages and 8 host tools plus 4 repo gates, and emu/ virtual board plugin on ra8-emulator v0.1.0">
   <defs>
-    <marker id="aBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
     </marker>
-    <marker id="aGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
     </marker>
-    <marker id="aPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#bc8cff"/>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
     </marker>
-    <marker id="aCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#39c5cf"/>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
     </marker>
-    <marker id="aAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#d29922"/>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
+    </marker>
+    <marker id="aMut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="1160" height="740" fill="#0d1117"/>
+  <rect x="0" y="0" width="1160" height="834" fill="#fdfdfb"/>
 
   <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
-    <text x="24" y="34" fill="#e6edf3" font-size="15" font-weight="bold">ra8-ereader -- Dual-Core RA8P1 12-Library Firmware &amp; Virtual Board Architecture (Rev 1.1)</text>
-    <text x="24" y="54" fill="#8b949e" font-size="10">Pure-Zig product firmware (src/) + 12 reusable platform libraries (ra8-firmware) + custom BoardRegistry emulator plugin (emu/)</text>
+    <text x="24" y="30" fill="#1b1f24" font-size="14" font-weight="bold">ra8-ereader -- Dual-Core RA8P1 Firmware, Book Packages &amp; Virtual Board (Rev 1.1)</text>
+    <text x="24" y="48" fill="#57606a" font-size="9">Pure-Zig firmware (src/) + 12 book packages (packages/) + 8 host tools &amp; 4 repo gates (tools/) + ra8-firmware 8-domain libs/ + emu/ (ra8-emulator v0.1.0)</text>
 
-    <rect x="20" y="72" width="840" height="516" rx="10" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
-    <text x="36" y="94" fill="#58a6ff" font-size="12" font-weight="bold">Renesas RA8P1 (R7KA8P1KFLCAC, BGA289) -- Dual-Core Freestanding Firmware</text>
+    <!-- ================= Renesas RA8P1 Dual-Core Firmware ================= -->
+    <rect x="20" y="64" width="840" height="516" rx="8" fill="none" stroke="#1b1f24" stroke-width="1.4"/>
+    <text x="36" y="86" fill="#1b1f24" font-size="12" font-weight="bold">Renesas RA8P1 (R7KA8P1KFLCAC, BGA289) -- Dual-Core Freestanding Firmware</text>
 
     <!-- CPU0 -->
-    <rect x="36" y="108" width="528" height="378" rx="8" fill="#0d1117" stroke="#30363d" stroke-width="1.2"/>
-    <text x="50" y="128" fill="#e6edf3" font-size="11" font-weight="bold">CPU0 -- Cortex-M85 @ 1 GHz + Ethos-U55 NPU (src/main.zig @ 0x0201_0000)</text>
+    <rect x="36" y="100" width="528" height="378" rx="6" fill="none" stroke="#1b1f24" stroke-width="1.2"/>
+    <text x="50" y="120" fill="#1b1f24" font-size="11" font-weight="bold">CPU0 -- Cortex-M85 @ 1 GHz + Ethos-U55 NPU (src/main.zig @ 0x0201_0000)</text>
 
     <!-- src/apps -->
-    <rect x="50" y="140" width="500" height="68" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.1"/>
-    <text x="62" y="157" fill="#58a6ff" font-size="10" font-weight="bold">src/apps/ -- First-Party Applications (shell, chords, flight recorder, sync)</text>
-    <rect x="62" y="166" width="88" height="32" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="106" y="186" text-anchor="middle" fill="#e6edf3" font-size="10">launcher</text>
-    <rect x="158" y="166" width="88" height="32" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="202" y="186" text-anchor="middle" fill="#e6edf3" font-size="10">reader</text>
-    <rect x="254" y="166" width="88" height="32" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="298" y="186" text-anchor="middle" fill="#e6edf3" font-size="10">dap</text>
-    <rect x="350" y="166" width="88" height="32" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="394" y="186" text-anchor="middle" fill="#e6edf3" font-size="10">camera</text>
-    <rect x="446" y="166" width="92" height="32" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="492" y="186" text-anchor="middle" fill="#e6edf3" font-size="10">settings</text>
+    <rect x="50" y="132" width="500" height="68" rx="5" fill="#fdfdfb" stroke="#0969da" stroke-width="1.2"/>
+    <text x="62" y="149" fill="#0969da" font-size="10" font-weight="bold">src/apps/ -- First-Party Applications (shell, chords, flight recorder, sync)</text>
+    <rect x="62" y="158" width="88" height="32" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="106" y="178" text-anchor="middle" fill="#1b1f24" font-size="10">launcher</text>
+    <rect x="158" y="158" width="88" height="32" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="202" y="178" text-anchor="middle" fill="#1b1f24" font-size="10">reader</text>
+    <rect x="254" y="158" width="88" height="32" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="298" y="178" text-anchor="middle" fill="#1b1f24" font-size="10">dap</text>
+    <rect x="350" y="158" width="88" height="32" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="394" y="178" text-anchor="middle" fill="#1b1f24" font-size="10">camera</text>
+    <rect x="446" y="158" width="92" height="32" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="492" y="178" text-anchor="middle" fill="#1b1f24" font-size="10">settings</text>
 
-    <line x1="300" y1="208" x2="300" y2="224" stroke="#58a6ff" stroke-width="1.3" marker-end="url(#aBlue)"/>
+    <line x1="300" y1="200" x2="300" y2="216" stroke="#0969da" stroke-width="1.3" marker-end="url(#aAcc)"/>
 
-    <!-- 5 OS Libs (4 on CPU0 + fw_os_audio client) -->
-    <rect x="50" y="226" width="500" height="96" rx="6" fill="#161b22" stroke="#3fb950" stroke-width="1.2"/>
-    <text x="62" y="244" fill="#3fb950" font-size="10" font-weight="bold">5 Reusable OS Libraries (ra8-firmware: fw_os* -- Zero MMIO, Comptime Traits)</text>
-    <rect x="62" y="254" width="114" height="58" rx="4" fill="#1f242c" stroke="#3fb950"/>
-    <text x="119" y="271" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_os</text>
-    <text x="119" y="286" text-anchor="middle" fill="#8b949e" font-size="8">Apps/UI/Compositor</text>
-    <text x="119" y="299" text-anchor="middle" fill="#8b949e" font-size="8">StateStore/OTA/.fwapp</text>
+    <!-- 5 OS Libs (4 on CPU0 + fw_os_audio on CPU1) -->
+    <rect x="50" y="218" width="500" height="96" rx="5" fill="#fdfdfb" stroke="#1a7f37" stroke-width="1.2"/>
+    <text x="62" y="236" fill="#1a7f37" font-size="10" font-weight="bold">5 Reusable OS Libraries (ra8-firmware libs/: fw_os* -- Zero MMIO, Comptime)</text>
+    <rect x="62" y="246" width="114" height="58" rx="4" fill="#fdfdfb" stroke="#1a7f37"/>
+    <text x="119" y="263" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_os</text>
+    <text x="119" y="278" text-anchor="middle" fill="#57606a" font-size="8">Apps/UI/Compositor</text>
+    <text x="119" y="291" text-anchor="middle" fill="#57606a" font-size="8">StateStore/OTA/.fwapp</text>
 
-    <rect x="184" y="254" width="114" height="58" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="241" y="271" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_os_security</text>
-    <text x="241" y="286" text-anchor="middle" fill="#8b949e" font-size="8">TZ KeyStore/OTA</text>
-    <text x="241" y="299" text-anchor="middle" fill="#8b949e" font-size="8">TLS Pins/RA8B AEAD</text>
+    <rect x="184" y="246" width="114" height="58" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="241" y="263" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_os_security</text>
+    <text x="241" y="278" text-anchor="middle" fill="#57606a" font-size="8">TZ KeyStore/OTA</text>
+    <text x="241" y="291" text-anchor="middle" fill="#57606a" font-size="8">TLS Pins/RA8B AEAD</text>
 
-    <rect x="306" y="254" width="114" height="58" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="363" y="271" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_os_sync</text>
-    <text x="363" y="286" text-anchor="middle" fill="#8b949e" font-size="8">OPDS/KOSync/FSWL</text>
-    <text x="363" y="299" text-anchor="middle" fill="#8b949e" font-size="8">FBK1 Bundle/Queue</text>
+    <rect x="306" y="246" width="114" height="58" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="363" y="263" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_os_sync</text>
+    <text x="363" y="278" text-anchor="middle" fill="#57606a" font-size="8">OPDS/KOSync/FSWL</text>
+    <text x="363" y="291" text-anchor="middle" fill="#57606a" font-size="8">FBK1 Bundle/Queue</text>
 
-    <rect x="428" y="254" width="110" height="58" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="483" y="271" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_os_diagnostics</text>
-    <text x="483" y="286" text-anchor="middle" fill="#8b949e" font-size="8">FLR1/BMR1/Thermal</text>
-    <text x="483" y="299" text-anchor="middle" fill="#8b949e" font-size="8">Scrubbed JSON</text>
+    <rect x="428" y="246" width="110" height="58" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="483" y="263" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_os_diagnostics</text>
+    <text x="483" y="278" text-anchor="middle" fill="#57606a" font-size="8">FLR1/BMR1/Thermal</text>
+    <text x="483" y="291" text-anchor="middle" fill="#57606a" font-size="8">Scrubbed JSON</text>
 
-    <line x1="300" y1="322" x2="300" y2="338" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
+    <line x1="300" y1="314" x2="300" y2="330" stroke="#1a7f37" stroke-width="1.3" marker-end="url(#aGrn)"/>
 
     <!-- 7 Driver Libs -->
-    <rect x="50" y="340" width="500" height="134" rx="6" fill="#161b22" stroke="#d29922" stroke-width="1.2"/>
-    <text x="62" y="358" fill="#d29922" font-size="10" font-weight="bold">7 Reusable Driver Libraries (ra8-firmware: fw_drv_* -- Freestanding ICs)</text>
+    <rect x="50" y="332" width="500" height="134" rx="5" fill="#fdfdfb" stroke="#bc4c00" stroke-width="1.2"/>
+    <text x="62" y="350" fill="#bc4c00" font-size="10" font-weight="bold">7 Reusable Driver Libraries (ra8-firmware libs/: fw_drv_* -- Freestanding ICs)</text>
 
-    <rect x="62" y="368" width="114" height="44" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="119" y="385" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_display</text>
-    <text x="119" y="400" text-anchor="middle" fill="#8b949e" font-size="8">ED060KHE/TPS651851</text>
+    <rect x="62" y="360" width="114" height="44" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="119" y="377" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_display</text>
+    <text x="119" y="392" text-anchor="middle" fill="#57606a" font-size="8">ED060KHE/TPS651851</text>
 
-    <rect x="184" y="368" width="114" height="44" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="241" y="385" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_power</text>
-    <text x="241" y="400" text-anchor="middle" fill="#8b949e" font-size="8">PD/BQ25798/LTC/Ship</text>
+    <rect x="184" y="360" width="114" height="44" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="241" y="377" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_power</text>
+    <text x="241" y="392" text-anchor="middle" fill="#57606a" font-size="8">PD/BQ25798/LTC/Ship</text>
 
-    <rect x="306" y="368" width="114" height="44" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="363" y="385" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_camera</text>
-    <text x="363" y="400" text-anchor="middle" fill="#8b949e" font-size="8">IMX708/DW9807/ISP</text>
+    <rect x="306" y="360" width="114" height="44" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="363" y="377" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_camera</text>
+    <text x="363" y="392" text-anchor="middle" fill="#57606a" font-size="8">IMX708/DW9807/ISP</text>
 
-    <rect x="428" y="368" width="110" height="44" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="483" y="385" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_comms</text>
-    <text x="483" y="400" text-anchor="middle" fill="#8b949e" font-size="8">C6/HTTP/TLS/FAT32</text>
+    <rect x="428" y="360" width="110" height="44" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="483" y="377" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_comms</text>
+    <text x="483" y="392" text-anchor="middle" fill="#57606a" font-size="8">C6/HTTP/TLS/FAT32</text>
 
-    <rect x="62" y="420" width="152" height="44" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="138" y="437" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_sensors</text>
-    <text x="138" y="452" text-anchor="middle" fill="#8b949e" font-size="8">OPT4001/LIS2DTW12/DRV5032/TT</text>
+    <rect x="62" y="412" width="152" height="44" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="138" y="429" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_sensors</text>
+    <text x="138" y="444" text-anchor="middle" fill="#57606a" font-size="8">OPT4001/LIS2DTW12/DRV5032/TT</text>
 
-    <rect x="224" y="420" width="152" height="44" rx="4" fill="#1f242c" stroke="#30363d"/>
-    <text x="300" y="437" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_rtc</text>
-    <text x="300" y="452" text-anchor="middle" fill="#8b949e" font-size="8">DST/SNTP Slew/VBTBKR[8..23]</text>
+    <rect x="224" y="412" width="152" height="44" rx="4" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="300" y="429" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_rtc</text>
+    <text x="300" y="444" text-anchor="middle" fill="#57606a" font-size="8">DST/SNTP Slew/VBTBKR[8..23]</text>
 
-    <rect x="386" y="420" width="152" height="44" rx="4" fill="#1f242c" stroke="#bc8cff"/>
-    <text x="462" y="437" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">fw_drv_audio (ctrl)</text>
-    <text x="462" y="452" text-anchor="middle" fill="#8b949e" font-size="8">ES9039/XU316/K404-5/BT</text>
+    <rect x="386" y="412" width="152" height="44" rx="4" fill="#fdfdfb" stroke="#8250df"/>
+    <text x="462" y="429" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">fw_drv_audio (ctrl)</text>
+    <text x="462" y="444" text-anchor="middle" fill="#57606a" font-size="8">ES9039/XU316/K404-5/BT</text>
 
     <!-- CPU1 -->
-    <rect x="590" y="108" width="254" height="378" rx="8" fill="#0d1117" stroke="#bc8cff" stroke-width="1.3"/>
-    <text x="604" y="128" fill="#bc8cff" font-size="11" font-weight="bold">CPU1 -- Cortex-M33 @ 250 MHz</text>
-    <text x="604" y="144" fill="#8b949e" font-size="9">src/cpu1_main.zig @ 0x020C_0000</text>
+    <rect x="590" y="100" width="254" height="378" rx="6" fill="none" stroke="#8250df" stroke-width="1.2"/>
+    <text x="604" y="120" fill="#8250df" font-size="11" font-weight="bold">CPU1 -- Cortex-M33 @ 250 MHz</text>
+    <text x="604" y="136" fill="#57606a" font-size="9">src/cpu1_main.zig @ 0x020C_0000</text>
 
-    <rect x="604" y="156" width="226" height="122" rx="6" fill="#161b22" stroke="#bc8cff" stroke-width="1.1"/>
-    <text x="616" y="175" fill="#bc8cff" font-size="10" font-weight="bold">fw_os_audio (5th OS Lib)</text>
-    <text x="616" y="193" fill="#c9d1d9" font-size="9">- Zero-heap DSP daemon</text>
-    <text x="616" y="209" fill="#c9d1d9" font-size="9">- 10-band ISO f64 EQ + Xfeed</text>
-    <text x="616" y="225" fill="#c9d1d9" font-size="9">- EBU R128 + soft-mute ramp</text>
-    <text x="616" y="241" fill="#c9d1d9" font-size="9">- TPDF dither + DC watchdog</text>
-    <text x="616" y="257" fill="#8b949e" font-size="8">- Gapless FLAC/ALAC/DSD/PCM</text>
+    <rect x="604" y="148" width="226" height="122" rx="5" fill="#fdfdfb" stroke="#8250df" stroke-width="1.1"/>
+    <text x="616" y="167" fill="#8250df" font-size="10" font-weight="bold">fw_os_audio (5th OS Lib)</text>
+    <text x="616" y="185" fill="#1b1f24" font-size="9">- Zero-heap DSP daemon</text>
+    <text x="616" y="201" fill="#1b1f24" font-size="9">- 10-band ISO f64 EQ + Xfeed</text>
+    <text x="616" y="217" fill="#1b1f24" font-size="9">- EBU R128 + soft-mute ramp</text>
+    <text x="616" y="233" fill="#1b1f24" font-size="9">- TPDF dither + DC watchdog</text>
+    <text x="616" y="249" fill="#57606a" font-size="8">- Gapless FLAC/ALAC/DSD/PCM</text>
 
-    <rect x="604" y="292" width="226" height="80" rx="6" fill="#161b22" stroke="#39c5cf" stroke-width="1.1"/>
-    <text x="616" y="311" fill="#39c5cf" font-size="10" font-weight="bold">64 KiB Shared SRAM IPC</text>
-    <text x="616" y="328" fill="#c9d1d9" font-size="9">PMSAv8 non-cacheable MPU</text>
-    <text x="616" y="344" fill="#8b949e" font-size="8">fw_rpc SPSC rings + SeqLock</text>
-    <text x="616" y="359" fill="#8b949e" font-size="8">M85 commands &lt;-&gt; M33 meters</text>
+    <rect x="604" y="284" width="226" height="80" rx="5" fill="#fdfdfb" stroke="#0969da" stroke-width="1.1"/>
+    <text x="616" y="303" fill="#0969da" font-size="10" font-weight="bold">64 KiB Shared SRAM IPC</text>
+    <text x="616" y="320" fill="#1b1f24" font-size="9">PMSAv8 non-cacheable MPU</text>
+    <text x="616" y="336" fill="#57606a" font-size="8">fw-rpc v0.1.1 SPSC + SeqLock</text>
+    <text x="616" y="351" fill="#57606a" font-size="8">M85 commands &lt;-&gt; M33 meters</text>
 
-    <rect x="604" y="386" width="226" height="88" rx="6" fill="#161b22" stroke="#d29922" stroke-width="1.1"/>
-    <text x="616" y="405" fill="#d29922" font-size="10" font-weight="bold">fw_drv_audio (Realtime I/O)</text>
-    <text x="616" y="423" fill="#c9d1d9" font-size="9">- SSI1 DMA &lt;-&gt; ES9039Q2M</text>
-    <text x="616" y="439" fill="#c9d1d9" font-size="9">- XU316 UAC2 16.16 feedback</text>
-    <text x="616" y="455" fill="#c9d1d9" font-size="9">- TLV320ADC5120 + K404/K405</text>
+    <rect x="604" y="378" width="226" height="88" rx="5" fill="#fdfdfb" stroke="#bc4c00" stroke-width="1.1"/>
+    <text x="616" y="397" fill="#bc4c00" font-size="10" font-weight="bold">fw_drv_audio (Realtime I/O)</text>
+    <text x="616" y="415" fill="#1b1f24" font-size="9">- SSI1 DMA &lt;-&gt; ES9039Q2M</text>
+    <text x="616" y="431" fill="#1b1f24" font-size="9">- XU316 UAC2 16.16 feedback</text>
+    <text x="616" y="447" fill="#1b1f24" font-size="9">- TLV320ADC5120 + K404/K405</text>
 
     <!-- IPC arrow between CPU0 and CPU1 -->
-    <line x1="550" y1="332" x2="602" y2="332" stroke="#39c5cf" stroke-width="1.6" marker-start="url(#aCyan)" marker-end="url(#aCyan)"/>
+    <line x1="550" y1="324" x2="602" y2="324" stroke="#0969da" stroke-width="1.4" marker-start="url(#aAcc)" marker-end="url(#aAcc)"/>
 
     <!-- BSP Bar -->
-    <rect x="36" y="498" width="808" height="76" rx="8" fill="#0d1117" stroke="#39c5cf" stroke-width="1.2"/>
-    <text x="50" y="517" fill="#39c5cf" font-size="10" font-weight="bold">src/board/ -- Unified Rev 1.1 BSP (board_init.zig, bsp_bindings.zig, hal_mmio.zig, dma_channels.zig, power_modes.zig)</text>
-    <text x="50" y="535" fill="#c9d1d9" font-size="9">199-port pinmux | 5 I2C buses | DMAC0(8)+DTC0(11) | 64M SDRAM (0x6800_0000) + 64M OSPI0 NOR (0x9000_0000) | 7-check selftest</text>
-    <text x="50" y="552" fill="#3fb950" font-size="9">VBATT Retention: VBTBKR[0..5] = 'RA8B' BootControlBlock (crash-loop Safe Mode) | VBTBKR[8..23] = 'RBK2' A/B fw_drv_rtc store</text>
-    <text x="50" y="566" fill="#8b949e" font-size="8">NOINIT_CRASHLOG (0x220F_FF00, 256B CRC-32) | CPU_CTRL (0x4000_F000) M33 boot | 10-step cold bringup w/ reverse rollback</text>
+    <rect x="36" y="490" width="808" height="76" rx="5" fill="#fdfdfb" stroke="#0969da" stroke-width="1.2"/>
+    <text x="50" y="509" fill="#0969da" font-size="10" font-weight="bold">src/board/ -- Unified Rev 1.1 BSP (board_init.zig, bsp_bindings.zig, hal_mmio.zig, dma_channels.zig, power_modes.zig)</text>
+    <text x="50" y="527" fill="#1b1f24" font-size="9">199-port pinmux | 5 I2C buses | DMAC0(8)+DTC0(11) | 64M SDRAM (0x6800_0000) + 64M OSPI0 NOR (0x9000_0000) | 7-check selftest</text>
+    <text x="50" y="544" fill="#1a7f37" font-size="9">VBATT Retention: VBTBKR[0..5] = 'RA8B' BootControlBlock (crash-loop Safe Mode) | VBTBKR[8..23] = 'RBK2' A/B fw_drv_rtc store</text>
+    <text x="50" y="558" fill="#57606a" font-size="8">NOINIT_CRASHLOG (0x220F_FF00, 256B CRC-32) | CPU_CTRL (0x4000_F000) M33 boot | 10-step cold bringup w/ reverse rollback</text>
 
     <!-- Arrows down to External HW -->
-    <line x1="250" y1="588" x2="250" y2="606" stroke="#39c5cf" stroke-width="1.4" marker-end="url(#aCyan)"/>
-    <line x1="650" y1="588" x2="650" y2="606" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+    <line x1="250" y1="580" x2="250" y2="598" stroke="#0969da" stroke-width="1.3" marker-end="url(#aAcc)"/>
+    <line x1="650" y1="580" x2="650" y2="598" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
 
-    <!-- External Hardware Subsystems -->
-    <rect x="20" y="608" width="840" height="114" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.3"/>
-    <text x="36" y="628" fill="#e6edf3" font-size="11" font-weight="bold">Rev 1.1 External Hardware Subsystems</text>
+    <!-- ================= External Hardware Subsystems ================= -->
+    <rect x="20" y="600" width="840" height="106" rx="8" fill="none" stroke="#aeb4bb" stroke-width="1.3"/>
+    <text x="36" y="620" fill="#1b1f24" font-size="11" font-weight="bold">Rev 1.1 External Hardware Subsystems</text>
 
-    <rect x="34" y="638" width="156" height="72" rx="5" fill="#0d1117" stroke="#58a6ff"/>
-    <text x="112" y="656" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">EPD &amp; Frontlight</text>
-    <text x="112" y="672" text-anchor="middle" fill="#8b949e" font-size="8">ED060KHE 1072x1448</text>
-    <text x="112" y="685" text-anchor="middle" fill="#8b949e" font-size="8">TPS651851 (0x68/U301)</text>
-    <text x="112" y="698" text-anchor="middle" fill="#8b949e" font-size="8">2x TPS61165 + TT21100</text>
+    <rect x="34" y="628" width="156" height="68" rx="5" fill="#fdfdfb" stroke="#0969da"/>
+    <text x="112" y="646" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">EPD &amp; Frontlight</text>
+    <text x="112" y="661" text-anchor="middle" fill="#57606a" font-size="8">ED060KHE 1072x1448</text>
+    <text x="112" y="674" text-anchor="middle" fill="#57606a" font-size="8">TPS651851 (0x68/U301)</text>
+    <text x="112" y="687" text-anchor="middle" fill="#57606a" font-size="8">2x TPS61165 + TT21100</text>
 
-    <rect x="198" y="638" width="156" height="72" rx="5" fill="#0d1117" stroke="#bc8cff"/>
-    <text x="276" y="656" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Audiophile DAP</text>
-    <text x="276" y="672" text-anchor="middle" fill="#8b949e" font-size="8">ES9039Q2M (0x48)</text>
-    <text x="276" y="685" text-anchor="middle" fill="#8b949e" font-size="8">XU316 (0x42) + ADC (0x4E)</text>
-    <text x="276" y="698" text-anchor="middle" fill="#8b949e" font-size="8">OPA/BUF634A + K404/K405</text>
+    <rect x="198" y="628" width="156" height="68" rx="5" fill="#fdfdfb" stroke="#8250df"/>
+    <text x="276" y="646" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">Audiophile DAP</text>
+    <text x="276" y="661" text-anchor="middle" fill="#57606a" font-size="8">ES9039Q2M (0x48)</text>
+    <text x="276" y="674" text-anchor="middle" fill="#57606a" font-size="8">XU316 (0x42) + ADC (0x4E)</text>
+    <text x="276" y="687" text-anchor="middle" fill="#57606a" font-size="8">OPA/BUF634A + K404/K405</text>
 
-    <rect x="362" y="638" width="156" height="72" rx="5" fill="#0d1117" stroke="#d29922"/>
-    <text x="440" y="656" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Power &amp; Safety</text>
-    <text x="440" y="672" text-anchor="middle" fill="#8b949e" font-size="8">2x TPS25751S (0x20/21)</text>
-    <text x="440" y="685" text-anchor="middle" fill="#8b949e" font-size="8">BQ25798 (0x6B proxy)</text>
-    <text x="440" y="698" text-anchor="middle" fill="#8b949e" font-size="8">MAX17261+TMP1075+LTC</text>
+    <rect x="362" y="628" width="156" height="68" rx="5" fill="#fdfdfb" stroke="#bc4c00"/>
+    <text x="440" y="646" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">Power &amp; Safety</text>
+    <text x="440" y="661" text-anchor="middle" fill="#57606a" font-size="8">2x TPS25751S (0x20/21)</text>
+    <text x="440" y="674" text-anchor="middle" fill="#57606a" font-size="8">BQ25798 (0x6B proxy)</text>
+    <text x="440" y="687" text-anchor="middle" fill="#57606a" font-size="8">MAX17261+TMP1075+LTC</text>
 
-    <rect x="526" y="638" width="158" height="72" rx="5" fill="#0d1117" stroke="#3fb950"/>
-    <text x="605" y="656" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Camera &amp; Sensors</text>
-    <text x="605" y="672" text-anchor="middle" fill="#8b949e" font-size="8">IMX708(0x1A)+DW9807(0C)</text>
-    <text x="605" y="685" text-anchor="middle" fill="#8b949e" font-size="8">TPS61052(0x33) + U328</text>
-    <text x="605" y="698" text-anchor="middle" fill="#8b949e" font-size="8">OPT4001+LIS2DTW12+Hall</text>
+    <rect x="526" y="628" width="158" height="68" rx="5" fill="#fdfdfb" stroke="#1a7f37"/>
+    <text x="605" y="646" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">Camera &amp; Sensors</text>
+    <text x="605" y="661" text-anchor="middle" fill="#57606a" font-size="8">IMX708(0x1A)+DW9807(0C)</text>
+    <text x="605" y="674" text-anchor="middle" fill="#57606a" font-size="8">TPS61052(0x33) + U328</text>
+    <text x="605" y="687" text-anchor="middle" fill="#57606a" font-size="8">OPT4001+LIS2DTW12+Hall</text>
 
-    <rect x="692" y="638" width="154" height="72" rx="5" fill="#0d1117" stroke="#39c5cf"/>
-    <text x="769" y="656" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Radios &amp; Storage</text>
-    <text x="769" y="672" text-anchor="middle" fill="#8b949e" font-size="8">ESP32-C6 Wi-Fi/TLS</text>
-    <text x="769" y="685" text-anchor="middle" fill="#8b949e" font-size="8">FSC-BT1058 (SCI5)</text>
-    <text x="769" y="698" text-anchor="middle" fill="#8b949e" font-size="8">SDHI uSD + 64M NOR/SDRAM</text>
+    <rect x="692" y="628" width="154" height="68" rx="5" fill="#fdfdfb" stroke="#0969da"/>
+    <text x="769" y="646" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">Radios &amp; Storage</text>
+    <text x="769" y="661" text-anchor="middle" fill="#57606a" font-size="8">ESP32-C6 Wi-Fi/TLS</text>
+    <text x="769" y="674" text-anchor="middle" fill="#57606a" font-size="8">FSC-BT1058 (SCI5)</text>
+    <text x="769" y="687" text-anchor="middle" fill="#57606a" font-size="8">SDHI uSD + 64M NOR/SDRAM</text>
 
-    <!-- Right Column: emu/ Virtual Board -->
-    <rect x="882" y="72" width="258" height="650" rx="10" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
-    <text x="898" y="94" fill="#3fb950" font-size="12" font-weight="bold">emu/ -- Virtual Board</text>
-    <text x="898" y="111" fill="#8b949e" font-size="9">Custom BoardRegistry plugin</text>
+    <!-- ================= Right Column: emu/ Virtual Board ================= -->
+    <rect x="882" y="64" width="258" height="642" rx="8" fill="none" stroke="#1a7f37" stroke-width="1.4"/>
+    <text x="898" y="86" fill="#1a7f37" font-size="12" font-weight="bold">emu/ -- Virtual Board</text>
+    <text x="898" y="102" fill="#57606a" font-size="9">Custom BoardRegistry plugin</text>
 
-    <rect x="898" y="126" width="226" height="92" rx="6" fill="#0d1117" stroke="#58a6ff"/>
-    <text x="1011" y="146" text-anchor="middle" fill="#58a6ff" font-size="10" font-weight="bold">ra8-ereader-mcp</text>
-    <text x="1011" y="163" text-anchor="middle" fill="#c9d1d9" font-size="9">emu/mcp_main.zig</text>
-    <text x="1011" y="179" text-anchor="middle" fill="#8b949e" font-size="8">CustomPart "ereader" (Rev 1.1)</text>
-    <text x="1011" y="194" text-anchor="middle" fill="#8b949e" font-size="8">stdio + Mode-3 --mcp-http</text>
-    <text x="1011" y="209" text-anchor="middle" fill="#8b949e" font-size="8">23 live Mounted.control knobs</text>
+    <rect x="898" y="114" width="226" height="92" rx="5" fill="#fdfdfb" stroke="#0969da"/>
+    <text x="1011" y="133" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">ra8-ereader-mcp</text>
+    <text x="1011" y="149" text-anchor="middle" fill="#1b1f24" font-size="9">emu/mcp_main.zig (zig-mcp v0.1.1)</text>
+    <text x="1011" y="165" text-anchor="middle" fill="#57606a" font-size="8">CustomPart "ereader" (Rev 1.1)</text>
+    <text x="1011" y="180" text-anchor="middle" fill="#57606a" font-size="8">stdio + Mode-3 --mcp-http</text>
+    <text x="1011" y="195" text-anchor="middle" fill="#57606a" font-size="8">23 live Mounted.control knobs</text>
 
-    <line x1="1011" y1="218" x2="1011" y2="238" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
+    <line x1="1011" y1="206" x2="1011" y2="226" stroke="#1a7f37" stroke-width="1.3" marker-end="url(#aGrn)"/>
 
-    <rect x="898" y="240" width="226" height="110" rx="6" fill="#0d1117" stroke="#3fb950"/>
-    <text x="1011" y="260" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">ra8-emulator Core</text>
-    <text x="1011" y="278" text-anchor="middle" fill="#c9d1d9" font-size="9">RA8P1 CM85 + CM33 + U55</text>
-    <text x="1011" y="294" text-anchor="middle" fill="#8b949e" font-size="8">Unmodified ARM MRAM ELFs</text>
-    <text x="1011" y="309" text-anchor="middle" fill="#8b949e" font-size="8">history_frames=240 rewind</text>
-    <text x="1011" y="324" text-anchor="middle" fill="#8b949e" font-size="8">Telemetry (50/64) &amp; FaultSink</text>
-    <text x="1011" y="339" text-anchor="middle" fill="#8b949e" font-size="8">1072x1448 EPD + touch inject</text>
+    <rect x="898" y="228" width="226" height="110" rx="5" fill="#fdfdfb" stroke="#1a7f37"/>
+    <text x="1011" y="247" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">ra8-emulator v0.1.0 Core</text>
+    <text x="1011" y="264" text-anchor="middle" fill="#1b1f24" font-size="9">RA8P1 CM85 + CM33 + U55</text>
+    <text x="1011" y="280" text-anchor="middle" fill="#57606a" font-size="8">Unmodified ARM MRAM ELFs</text>
+    <text x="1011" y="295" text-anchor="middle" fill="#57606a" font-size="8">history_frames=240 rewind</text>
+    <text x="1011" y="310" text-anchor="middle" fill="#57606a" font-size="8">Telemetry (50/64) &amp; FaultSink</text>
+    <text x="1011" y="325" text-anchor="middle" fill="#57606a" font-size="8">1072x1448 EPD + touch inject</text>
 
-    <line x1="1011" y1="350" x2="1011" y2="370" stroke="#3fb950" stroke-width="1.3" marker-end="url(#aGreen)"/>
+    <line x1="1011" y1="338" x2="1011" y2="358" stroke="#1a7f37" stroke-width="1.3" marker-end="url(#aGrn)"/>
 
-    <rect x="898" y="372" width="226" height="270" rx="6" fill="#0d1117" stroke="#30363d"/>
-    <text x="1011" y="392" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">emu/ics/ (15 RIIC + UART/IO)</text>
-    <text x="910" y="412" fill="#c9d1d9" font-size="9">- TPS25751S + BQ25798 proxy</text>
-    <text x="910" y="428" fill="#c9d1d9" font-size="9">- MAX17261 + TMP1075</text>
-    <text x="910" y="444" fill="#c9d1d9" font-size="9">- TPS651851 + ED060KHE</text>
-    <text x="910" y="460" fill="#c9d1d9" font-size="9">- 2x TPS61165 frontlight</text>
-    <text x="910" y="476" fill="#c9d1d9" font-size="9">- TT21100 multi-touch (0x24)</text>
-    <text x="910" y="492" fill="#3fb950" font-size="9">- OPT4001 ALS + 4-bit CRC</text>
-    <text x="910" y="508" fill="#3fb950" font-size="9">- LIS2DTW12 accel (0x18)</text>
-    <text x="910" y="524" fill="#3fb950" font-size="9">- DRV5032 Hall cover (P412)</text>
-    <text x="910" y="540" fill="#bc8cff" font-size="9">- XU316 UAC2 bridge (0x42)</text>
-    <text x="910" y="556" fill="#c9d1d9" font-size="9">- ES9039Q2M + TLV320ADC</text>
-    <text x="910" y="572" fill="#c9d1d9" font-size="9">- K404/K405 + FSC-BT1058</text>
-    <text x="910" y="588" fill="#c9d1d9" font-size="9">- IMX708 + DW9807 + TPS61052</text>
-    <text x="910" y="604" fill="#c9d1d9" font-size="9">- U328 PCA9306 isolator</text>
-    <text x="910" y="620" fill="#c9d1d9" font-size="9">- ESP32-C6 + LTC2954 + uSD</text>
+    <rect x="898" y="360" width="226" height="272" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="1011" y="380" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">emu/ics/ (15 RIIC + UART/IO)</text>
+    <text x="910" y="399" fill="#1b1f24" font-size="9">- TPS25751S + BQ25798 proxy</text>
+    <text x="910" y="415" fill="#1b1f24" font-size="9">- MAX17261 + TMP1075</text>
+    <text x="910" y="431" fill="#1b1f24" font-size="9">- TPS651851 + ED060KHE</text>
+    <text x="910" y="447" fill="#1b1f24" font-size="9">- 2x TPS61165 frontlight</text>
+    <text x="910" y="463" fill="#1b1f24" font-size="9">- TT21100 multi-touch (0x24)</text>
+    <text x="910" y="479" fill="#1a7f37" font-size="9">- OPT4001 ALS + 4-bit CRC</text>
+    <text x="910" y="495" fill="#1a7f37" font-size="9">- LIS2DTW12 accel (0x18)</text>
+    <text x="910" y="511" fill="#1a7f37" font-size="9">- DRV5032 Hall cover (P412)</text>
+    <text x="910" y="527" fill="#8250df" font-size="9">- XU316 UAC2 bridge (0x42)</text>
+    <text x="910" y="543" fill="#1b1f24" font-size="9">- ES9039Q2M + TLV320ADC</text>
+    <text x="910" y="559" fill="#1b1f24" font-size="9">- K404/K405 + FSC-BT1058</text>
+    <text x="910" y="575" fill="#1b1f24" font-size="9">- IMX708 + DW9807 + TPS61052</text>
+    <text x="910" y="591" fill="#1b1f24" font-size="9">- U328 PCA9306 isolator</text>
+    <text x="910" y="607" fill="#1b1f24" font-size="9">- ESP32-C6 + LTC2954 + uSD</text>
+    <text x="910" y="623" fill="#57606a" font-size="8">- Parity checked on every CI run</text>
 
-    <rect x="898" y="654" width="226" height="54" rx="6" fill="#0d1117" stroke="#30363d"/>
-    <text x="1011" y="674" text-anchor="middle" fill="#e6edf3" font-size="9" font-weight="bold">Cross-Driver Parity Verified</text>
-    <text x="1011" y="692" text-anchor="middle" fill="#8b949e" font-size="8">Live fw_drv_* &lt;-&gt; emu/ics/ RIIC</text>
+    <rect x="898" y="644" width="226" height="50" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="1011" y="663" text-anchor="middle" fill="#1b1f24" font-size="9" font-weight="bold">Cross-Driver Parity Verified</text>
+    <text x="1011" y="681" text-anchor="middle" fill="#57606a" font-size="8">Live fw_drv_* &lt;-&gt; emu/ics/ RIIC</text>
 
     <!-- Bidirectional link between Firmware and Emulator -->
-    <line x1="860" y1="295" x2="896" y2="295" stroke="#3fb950" stroke-width="1.6" stroke-dasharray="4,3" marker-start="url(#aGreen)" marker-end="url(#aGreen)"/>
+    <line x1="860" y1="286" x2="896" y2="286" stroke="#1a7f37" stroke-width="1.4" stroke-dasharray="4 3" marker-start="url(#aGrn)" marker-end="url(#aGrn)"/>
+
+    <!-- ================= Bottom Tier: packages/ + tools/ ================= -->
+    <rect x="20" y="720" width="1120" height="96" rx="8" fill="none" stroke="#aeb4bb" stroke-width="1.2"/>
+    <text x="36" y="739" fill="#1b1f24" font-size="11" font-weight="bold">Product Book Packages (packages/) &amp; Host Tooling / Repo Gates (tools/)</text>
+
+    <rect x="34" y="747" width="546" height="58" rx="5" fill="#fdfdfb" stroke="#0969da"/>
+    <text x="46" y="764" fill="#0969da" font-size="9" font-weight="bold">packages/ -- 12 Pure-Zig Book &amp; Reader Packages (freestanding + host)</text>
+    <text x="46" y="780" fill="#57606a" font-size="8">fw_book, fw_comic, fw_epub, fw_fmt, fw_jof, fw_library, fw_longstrip,</text>
+    <text x="46" y="794" fill="#57606a" font-size="8">fw_rabook_compile, fw_rabook_import, fw_reader, fw_reflow, fw_zoom</text>
+
+    <rect x="592" y="747" width="534" height="58" rx="5" fill="#fdfdfb" stroke="#1a7f37"/>
+    <text x="604" y="764" fill="#1a7f37" font-size="9" font-weight="bold">tools/ -- 8 Host Book Tools + 4 Python Repo Gates</text>
+    <text x="604" y="780" fill="#57606a" font-size="8">cache_bench, cbz2jof, epub_compile, image_pyramid, mkbookimg, rabook_imagepack,</text>
+    <text x="604" y="794" fill="#57606a" font-size="8">rabook_viewer, reader_vmem | check_driver_parity, hygiene, SBOM, manifest</text>
   </g>
 </svg>

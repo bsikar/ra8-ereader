@@ -217,7 +217,7 @@ test "e2e mode-3 --mcp-http: live PR #2358 server serves well-known, 401 auth, i
         "--port",
         port_str,
         "--public-url",
-        "https://mcp.locked.cv/mcp",
+        "https://mcp.example.com/mcp",
         "--allow-host",
         allow_host,
         "--token",
@@ -256,7 +256,7 @@ test "e2e mode-3 --mcp-http: live PR #2358 server serves well-known, 401 auth, i
     var wk = wk_resp orelse return error.ServerDidNotStart;
     defer wk.deinit(gpa);
     try std.testing.expectEqual(@as(u16, 200), wk.status);
-    try std.testing.expect(std.mem.indexOf(u8, wk.body, "\"resource\":\"https://mcp.locked.cv/mcp\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, wk.body, "\"resource\":\"https://mcp.example.com/mcp\"") != null);
 
     // 1. Missing Bearer token -> 401 + WWW-Authenticate resource_metadata
     const noauth_req = try std.fmt.allocPrint(

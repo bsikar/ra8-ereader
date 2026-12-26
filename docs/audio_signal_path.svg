@@ -1,192 +1,192 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 640" width="1160" role="img" aria-label="ra8-ereader Rev 1.1 audiophile signal path: CPU1 fw_os_audio zero-heap DSP pipeline, XU316 UAC2 bridge with USB2512B hub, FSC-BT1058 Bluetooth, dual MCLK bank, ES9039Q2M DAC, portable and desktop headphone amplifier stages, Omron K404/K405 break-before-make relays, and TLV320ADC5120 capture path">
   <defs>
-    <marker id="aBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+    <marker id="aInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b1f24"/>
     </marker>
-    <marker id="aPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#bc8cff"/>
+    <marker id="aAcc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0969da"/>
     </marker>
-    <marker id="aGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/>
+    <marker id="aWarm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/>
     </marker>
-    <marker id="aAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#d29922"/>
+    <marker id="aGrn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1a7f37"/>
     </marker>
-    <marker id="aCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#39c5cf"/>
+    <marker id="aVnr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8250df"/>
     </marker>
-    <marker id="aRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#f85149"/>
+    <marker id="aMut" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="1160" height="640" fill="#0d1117"/>
+  <rect x="0" y="0" width="1160" height="640" fill="#fdfdfb"/>
 
   <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
-    <text x="24" y="34" fill="#e6edf3" font-size="15" font-weight="bold">Audiophile Signal Path (Rev 1.1) -- Zero-Heap DSP, XU316 UAC2, Dual Amp Stages &amp; Capture</text>
-    <text x="24" y="54" fill="#8b949e" font-size="10">Cortex-M33 fw_os_audio + XU316 (0x42) + FSC-BT1058 -&gt; ES9039Q2M (0x48) -&gt; OPA1622 / OPA1656+BUF634A -&gt; Omron K404/K405 BBM relays</text>
+    <text x="24" y="32" fill="#1b1f24" font-size="14" font-weight="bold">Audiophile Signal Path (Rev 1.1) -- Zero-Heap DSP, XU316 UAC2, Dual Amp Stages &amp; Capture</text>
+    <text x="24" y="50" fill="#57606a" font-size="9">Cortex-M33 fw_os_audio + XU316 (0x42) + FSC-BT1058 -&gt; ES9039Q2M (0x48) -&gt; OPA1622 / OPA1656+BUF634A -&gt; Omron K404/K405 BBM relays</text>
 
     <!-- Band 1: CPU1 DSP Pipeline -->
-    <rect x="20" y="72" width="1120" height="114" rx="8" fill="#161b22" stroke="#bc8cff" stroke-width="1.4"/>
-    <text x="36" y="93" fill="#bc8cff" font-size="11" font-weight="bold">CPU1 (Cortex-M33) -- fw_os_audio Zero-Heap DspAudioPipeline (128-frame stereo chunks, DC Watchdog)</text>
+    <rect x="20" y="68" width="1120" height="114" rx="8" fill="none" stroke="#8250df" stroke-width="1.3"/>
+    <text x="36" y="89" fill="#8250df" font-size="11" font-weight="bold">CPU1 (Cortex-M33) -- fw_os_audio Zero-Heap DspAudioPipeline (128-frame stereo chunks, DC Watchdog)</text>
 
-    <rect x="36" y="106" width="158" height="66" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="115" y="125" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">1. Gapless</text>
-    <text x="115" y="142" text-anchor="middle" fill="#8b949e" font-size="8">GaplessPipeline</text>
-    <text x="115" y="157" text-anchor="middle" fill="#8b949e" font-size="8">delay/padding trim</text>
+    <rect x="36" y="102" width="158" height="66" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="115" y="121" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">1. Gapless</text>
+    <text x="115" y="138" text-anchor="middle" fill="#57606a" font-size="8">GaplessPipeline</text>
+    <text x="115" y="153" text-anchor="middle" fill="#57606a" font-size="8">delay/padding trim</text>
 
-    <line x1="194" y1="139" x2="216" y2="139" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+    <line x1="194" y1="135" x2="216" y2="135" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
 
-    <rect x="218" y="106" width="158" height="66" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="297" y="125" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">2. 10-Band EQ</text>
-    <text x="297" y="142" text-anchor="middle" fill="#8b949e" font-size="8">ParametricEq10F64</text>
-    <text x="297" y="157" text-anchor="middle" fill="#8b949e" font-size="8">ISO biquads (f64)</text>
+    <rect x="218" y="102" width="158" height="66" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="297" y="121" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">2. 10-Band EQ</text>
+    <text x="297" y="138" text-anchor="middle" fill="#57606a" font-size="8">ParametricEq10F64</text>
+    <text x="297" y="153" text-anchor="middle" fill="#57606a" font-size="8">ISO biquads (f64)</text>
 
-    <line x1="376" y1="139" x2="398" y2="139" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+    <line x1="376" y1="135" x2="398" y2="135" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
 
-    <rect x="400" y="106" width="158" height="66" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="479" y="125" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">3. Crossfeed</text>
-    <text x="479" y="142" text-anchor="middle" fill="#8b949e" font-size="8">CrossfeedF64</text>
-    <text x="479" y="157" text-anchor="middle" fill="#8b949e" font-size="8">Bauer / Meier</text>
+    <rect x="400" y="102" width="158" height="66" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="479" y="121" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">3. Crossfeed</text>
+    <text x="479" y="138" text-anchor="middle" fill="#57606a" font-size="8">CrossfeedF64</text>
+    <text x="479" y="153" text-anchor="middle" fill="#57606a" font-size="8">Bauer / Meier</text>
 
-    <line x1="558" y1="139" x2="580" y2="139" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+    <line x1="558" y1="135" x2="580" y2="135" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
 
-    <rect x="582" y="106" width="166" height="66" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="665" y="125" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">4. R128 Limiter</text>
-    <text x="665" y="142" text-anchor="middle" fill="#8b949e" font-size="8">ReplayGainPreamp</text>
-    <text x="665" y="157" text-anchor="middle" fill="#8b949e" font-size="8">EBU R128 + peak</text>
+    <rect x="582" y="102" width="166" height="66" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="665" y="121" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">4. R128 Limiter</text>
+    <text x="665" y="138" text-anchor="middle" fill="#57606a" font-size="8">ReplayGainPreamp</text>
+    <text x="665" y="153" text-anchor="middle" fill="#57606a" font-size="8">EBU R128 + peak</text>
 
-    <line x1="748" y1="139" x2="770" y2="139" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+    <line x1="748" y1="135" x2="770" y2="135" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
 
-    <rect x="772" y="106" width="168" height="66" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="856" y="125" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">5. Soft-Mute Ramp</text>
-    <text x="856" y="142" text-anchor="middle" fill="#8b949e" font-size="8">SoftMuteRamp</text>
-    <text x="856" y="157" text-anchor="middle" fill="#8b949e" font-size="8">0.5 dB + 64f de-click</text>
+    <rect x="772" y="102" width="168" height="66" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="856" y="121" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">5. Soft-Mute Ramp</text>
+    <text x="856" y="138" text-anchor="middle" fill="#57606a" font-size="8">SoftMuteRamp</text>
+    <text x="856" y="153" text-anchor="middle" fill="#57606a" font-size="8">0.5 dB + 64f de-click</text>
 
-    <line x1="940" y1="139" x2="962" y2="139" stroke="#bc8cff" stroke-width="1.4" marker-end="url(#aPurple)"/>
+    <line x1="940" y1="135" x2="962" y2="135" stroke="#8250df" stroke-width="1.3" marker-end="url(#aVnr)"/>
 
-    <rect x="964" y="106" width="160" height="66" rx="5" fill="#0d1117" stroke="#bc8cff"/>
-    <text x="1044" y="125" text-anchor="middle" fill="#bc8cff" font-size="10" font-weight="bold">6. Stereo Dither</text>
-    <text x="1044" y="142" text-anchor="middle" fill="#8b949e" font-size="8">TPDF 16/24/32-bit</text>
-    <text x="1044" y="157" text-anchor="middle" fill="#8b949e" font-size="8">SSI1 DMA -&gt; DAC</text>
+    <rect x="964" y="102" width="160" height="66" rx="5" fill="#fdfdfb" stroke="#8250df"/>
+    <text x="1044" y="121" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">6. Stereo Dither</text>
+    <text x="1044" y="138" text-anchor="middle" fill="#57606a" font-size="8">TPDF 16/24/32-bit</text>
+    <text x="1044" y="153" text-anchor="middle" fill="#57606a" font-size="8">SSI1 DMA -&gt; DAC</text>
 
-    <!-- Arrow down from DSP into Digital Sources / Mux -->
-    <line x1="136" y1="186" x2="136" y2="212" stroke="#bc8cff" stroke-width="1.5" marker-end="url(#aPurple)"/>
+    <!-- Arrow down from DSP into Digital Sources -->
+    <line x1="136" y1="182" x2="136" y2="210" stroke="#8250df" stroke-width="1.4" marker-end="url(#aVnr)"/>
 
     <!-- Band 2: Digital Sources + DAC + Dual Amp Stages + Relays + Jacks -->
     <!-- Digital Sources & MCLK Bank -->
-    <rect x="20" y="214" width="232" height="274" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.3"/>
-    <text x="34" y="235" fill="#58a6ff" font-size="10" font-weight="bold">Digital Sources &amp; Clocks</text>
+    <rect x="20" y="212" width="232" height="274" rx="8" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="34" y="233" fill="#0969da" font-size="10" font-weight="bold">Digital Sources &amp; Clocks</text>
 
-    <rect x="34" y="246" width="204" height="52" rx="5" fill="#0d1117" stroke="#bc8cff"/>
-    <text x="44" y="263" fill="#e6edf3" font-size="9" font-weight="bold">RA8P1 SSI1 (CPU1 DAP)</text>
-    <text x="44" y="278" fill="#8b949e" font-size="8">Local FLAC/ALAC/WAV/PCM</text>
-    <text x="44" y="291" fill="#8b949e" font-size="8">Shared SRAM IPC &lt;-&gt; CPU0</text>
+    <rect x="34" y="244" width="204" height="52" rx="5" fill="#fdfdfb" stroke="#8250df"/>
+    <text x="44" y="261" fill="#1b1f24" font-size="9" font-weight="bold">RA8P1 SSI1 (CPU1 DAP)</text>
+    <text x="44" y="276" fill="#57606a" font-size="8">Local FLAC/ALAC/WAV/PCM</text>
+    <text x="44" y="289" fill="#57606a" font-size="8">Shared SRAM IPC &lt;-&gt; CPU0</text>
 
-    <rect x="34" y="306" width="204" height="72" rx="5" fill="#0d1117" stroke="#58a6ff"/>
-    <text x="44" y="323" fill="#58a6ff" font-size="9" font-weight="bold">XMOS XU316 UAC2 (0x42)</text>
-    <text x="44" y="338" fill="#c9d1d9" font-size="8">USB2512B hub (PD07) + P012 IRQ</text>
-    <text x="44" y="352" fill="#c9d1d9" font-size="8">PCM 768k / DoP / Native DSD512</text>
-    <text x="44" y="366" fill="#3fb950" font-size="8">16.16 async FB + excl. USB lock</text>
+    <rect x="34" y="304" width="204" height="72" rx="5" fill="#fdfdfb" stroke="#0969da"/>
+    <text x="44" y="321" fill="#0969da" font-size="9" font-weight="bold">XMOS XU316 UAC2 (0x42)</text>
+    <text x="44" y="336" fill="#1b1f24" font-size="8">USB2512B hub (PD07) + P012 IRQ</text>
+    <text x="44" y="350" fill="#1b1f24" font-size="8">PCM 768k / DoP / Native DSD512</text>
+    <text x="44" y="364" fill="#1a7f37" font-size="8">16.16 async FB + excl. USB lock</text>
 
-    <rect x="34" y="386" width="204" height="44" rx="5" fill="#0d1117" stroke="#39c5cf"/>
-    <text x="44" y="403" fill="#39c5cf" font-size="9" font-weight="bold">FSC-BT1058 BT (SCI5)</text>
-    <text x="44" y="419" fill="#8b949e" font-size="8">aptX Adaptive/Lossless, LDAC</text>
+    <rect x="34" y="384" width="204" height="44" rx="5" fill="#fdfdfb" stroke="#1a7f37"/>
+    <text x="44" y="401" fill="#1a7f37" font-size="9" font-weight="bold">FSC-BT1058 BT (SCI5)</text>
+    <text x="44" y="417" fill="#57606a" font-size="8">aptX Adaptive/Lossless, LDAC</text>
 
-    <rect x="34" y="438" width="204" height="40" rx="5" fill="#0d1117" stroke="#d29922"/>
-    <text x="44" y="454" fill="#d29922" font-size="9" font-weight="bold">Dual MCLK (XU_CLK_SEL P711)</text>
-    <text x="44" y="469" fill="#8b949e" font-size="8">0: 45.1584M | 1: 49.152M (muted)</text>
+    <rect x="34" y="436" width="204" height="40" rx="5" fill="#fdfdfb" stroke="#bc4c00"/>
+    <text x="44" y="452" fill="#bc4c00" font-size="9" font-weight="bold">Dual MCLK (XU_CLK_SEL P711)</text>
+    <text x="44" y="467" fill="#57606a" font-size="8">0: 45.1584M | 1: 49.152M (muted)</text>
 
-    <line x1="252" y1="351" x2="280" y2="351" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#aBlue)"/>
+    <line x1="252" y1="349" x2="280" y2="349" stroke="#0969da" stroke-width="1.4" marker-end="url(#aAcc)"/>
 
     <!-- ES9039Q2M DAC -->
-    <rect x="282" y="256" width="184" height="190" rx="8" fill="#161b22" stroke="#bc8cff" stroke-width="1.4"/>
-    <text x="374" y="278" text-anchor="middle" fill="#bc8cff" font-size="10" font-weight="bold">ESS ES9039Q2M DAC</text>
-    <text x="374" y="295" text-anchor="middle" fill="#e6edf3" font-size="9">I2C_SENS @ 0x48</text>
-    <text x="374" y="311" text-anchor="middle" fill="#8b949e" font-size="8">U424 PCA9306 isolated</text>
-    <text x="374" y="330" text-anchor="middle" fill="#c9d1d9" font-size="9">32-bit HyperStream IV</text>
-    <text x="374" y="346" text-anchor="middle" fill="#c9d1d9" font-size="9">132 dB DNR | 768k/DSD512</text>
-    <text x="374" y="364" text-anchor="middle" fill="#3fb950" font-size="8">0.5 dB vol + ACAL balance</text>
-    <text x="374" y="380" text-anchor="middle" fill="#8b949e" font-size="8">reg 0xE0: lock/dsd/dop</text>
-    <text x="374" y="396" text-anchor="middle" fill="#8b949e" font-size="8">8x FIR filter presets</text>
-    <text x="374" y="416" text-anchor="middle" fill="#bc8cff" font-size="8">+3V3_DAC_AVCC (LT3042)</text>
-    <text x="374" y="432" text-anchor="middle" fill="#8b949e" font-size="8">Differential I/V output</text>
+    <rect x="282" y="254" width="184" height="190" rx="8" fill="#fdfdfb" stroke="#8250df" stroke-width="1.4"/>
+    <text x="374" y="276" text-anchor="middle" fill="#8250df" font-size="10" font-weight="bold">ESS ES9039Q2M DAC</text>
+    <text x="374" y="293" text-anchor="middle" fill="#1b1f24" font-size="9">I2C_SENS @ 0x48</text>
+    <text x="374" y="309" text-anchor="middle" fill="#57606a" font-size="8">U424 PCA9306 isolated</text>
+    <text x="374" y="328" text-anchor="middle" fill="#1b1f24" font-size="9">32-bit HyperStream IV</text>
+    <text x="374" y="344" text-anchor="middle" fill="#1b1f24" font-size="9">132 dB DNR | 768k/DSD512</text>
+    <text x="374" y="362" text-anchor="middle" fill="#1a7f37" font-size="8">0.5 dB vol + ACAL balance</text>
+    <text x="374" y="378" text-anchor="middle" fill="#57606a" font-size="8">reg 0xE0: lock/dsd/dop</text>
+    <text x="374" y="394" text-anchor="middle" fill="#57606a" font-size="8">8x FIR filter presets</text>
+    <text x="374" y="414" text-anchor="middle" fill="#8250df" font-size="8">+3V3_DAC_AVCC (LT3042)</text>
+    <text x="374" y="430" text-anchor="middle" fill="#57606a" font-size="8">Differential I/V output</text>
 
     <!-- Arrows from DAC to Portable and Desktop Amp Stages -->
-    <line x1="466" y1="316" x2="500" y2="290" stroke="#3fb950" stroke-width="1.5" marker-end="url(#aGreen)"/>
-    <line x1="466" y1="386" x2="500" y2="410" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="466" y1="314" x2="500" y2="288" stroke="#1a7f37" stroke-width="1.4" marker-end="url(#aGrn)"/>
+    <line x1="466" y1="384" x2="500" y2="408" stroke="#bc4c00" stroke-width="1.4" marker-end="url(#aWarm)"/>
 
     <!-- Portable Stage -->
-    <rect x="502" y="230" width="218" height="106" rx="8" fill="#161b22" stroke="#3fb950" stroke-width="1.3"/>
-    <text x="516" y="251" fill="#3fb950" font-size="10" font-weight="bold">Portable IEM Stage</text>
-    <text x="516" y="269" fill="#e6edf3" font-size="9">2x OPA1622 (+/-5.0 V quiet)</text>
-    <text x="516" y="285" fill="#8b949e" font-size="9">LT3042 / LT3094 LDO rails</text>
-    <text x="516" y="301" fill="#3fb950" font-size="8">AUDIO_AUX_EN (P107) / PG (PC14)</text>
-    <text x="516" y="317" fill="#3fb950" font-size="8">Ultra-low noise floor for IEMs</text>
+    <rect x="502" y="228" width="218" height="106" rx="8" fill="#fdfdfb" stroke="#1a7f37" stroke-width="1.3"/>
+    <text x="516" y="249" fill="#1a7f37" font-size="10" font-weight="bold">Portable IEM Stage</text>
+    <text x="516" y="267" fill="#1b1f24" font-size="9">2x OPA1622 (+/-5.0 V quiet)</text>
+    <text x="516" y="283" fill="#57606a" font-size="9">LT3042 / LT3094 LDO rails</text>
+    <text x="516" y="299" fill="#1a7f37" font-size="8">AUDIO_AUX_EN (P107) / PG (PC14)</text>
+    <text x="516" y="315" fill="#57606a" font-size="8">Ultra-low noise floor for IEMs</text>
 
     <!-- Desktop Balanced Stage -->
-    <rect x="502" y="356" width="218" height="114" rx="8" fill="#161b22" stroke="#d29922" stroke-width="1.3"/>
-    <text x="516" y="377" fill="#d29922" font-size="10" font-weight="bold">Desktop Balanced Stage</text>
-    <text x="516" y="395" fill="#e6edf3" font-size="9">2x OPA1656 + 8x BUF634A</text>
-    <text x="516" y="411" fill="#d29922" font-size="9">LT8582 +/-8.5 V or +/-12.0 V</text>
-    <text x="516" y="427" fill="#f85149" font-size="8">PD &gt;= 20 W (12V) | TMP1075 &lt; 50 C</text>
-    <text x="516" y="443" fill="#f85149" font-size="8">5-input HW AND gate (4.4 mm only)</text>
-    <text x="516" y="458" fill="#8b949e" font-size="8">SE 3.5 mm plug -&gt; HV lockout</text>
+    <rect x="502" y="354" width="218" height="114" rx="8" fill="#fdfdfb" stroke="#bc4c00" stroke-width="1.3"/>
+    <text x="516" y="375" fill="#bc4c00" font-size="10" font-weight="bold">Desktop Balanced Stage</text>
+    <text x="516" y="393" fill="#1b1f24" font-size="9">2x OPA1656 + 8x BUF634A</text>
+    <text x="516" y="409" fill="#bc4c00" font-size="9">LT8582 +/-8.5 V or +/-12.0 V</text>
+    <text x="516" y="425" fill="#bc4c00" font-size="8">PD &gt;= 20 W (12V) | TMP1075 &lt; 50 C</text>
+    <text x="516" y="441" fill="#bc4c00" font-size="8">5-input HW AND gate (4.4 mm only)</text>
+    <text x="516" y="456" fill="#57606a" font-size="8">SE 3.5 mm plug -&gt; HV lockout</text>
 
-    <line x1="720" y1="283" x2="754" y2="314" stroke="#3fb950" stroke-width="1.5" marker-end="url(#aGreen)"/>
-    <line x1="720" y1="413" x2="754" y2="384" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="720" y1="281" x2="754" y2="312" stroke="#1a7f37" stroke-width="1.4" marker-end="url(#aGrn)"/>
+    <line x1="720" y1="411" x2="754" y2="382" stroke="#bc4c00" stroke-width="1.4" marker-end="url(#aWarm)"/>
 
     <!-- Omron K404/K405 BBM Relays -->
-    <rect x="756" y="264" width="180" height="170" rx="8" fill="#161b22" stroke="#f85149" stroke-width="1.4"/>
-    <text x="846" y="286" text-anchor="middle" fill="#f85149" font-size="10" font-weight="bold">Omron K404 / K405</text>
-    <text x="846" y="304" text-anchor="middle" fill="#e6edf3" font-size="9">Break-Before-Make</text>
-    <text x="846" y="322" text-anchor="middle" fill="#c9d1d9" font-size="9">Mute: P600 (active LOW)</text>
-    <text x="846" y="338" text-anchor="middle" fill="#c9d1d9" font-size="9">Sel: AUDIO_OUT_SEL PC15</text>
-    <text x="846" y="358" text-anchor="middle" fill="#f85149" font-size="8">Mute-before-switch settle</text>
-    <text x="846" y="374" text-anchor="middle" fill="#f85149" font-size="8">Discharge HV before swap</text>
-    <text x="846" y="390" text-anchor="middle" fill="#f85149" font-size="8">AUDIO_FAULT_N P008 -&gt; off</text>
-    <text x="846" y="406" text-anchor="middle" fill="#8b949e" font-size="8">Hot-unplug -&gt; immediate mute</text>
-    <text x="846" y="422" text-anchor="middle" fill="#8b949e" font-size="8">R554 100k defaults to 3.5mm</text>
+    <rect x="756" y="262" width="180" height="170" rx="8" fill="#fdfdfb" stroke="#bc4c00" stroke-width="1.4"/>
+    <text x="846" y="284" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">Omron K404 / K405</text>
+    <text x="846" y="302" text-anchor="middle" fill="#1b1f24" font-size="9">Break-Before-Make</text>
+    <text x="846" y="320" text-anchor="middle" fill="#1b1f24" font-size="9">Mute: P600 (active LOW)</text>
+    <text x="846" y="336" text-anchor="middle" fill="#1b1f24" font-size="9">Sel: AUDIO_OUT_SEL PC15</text>
+    <text x="846" y="356" text-anchor="middle" fill="#bc4c00" font-size="8">Mute-before-switch settle</text>
+    <text x="846" y="372" text-anchor="middle" fill="#bc4c00" font-size="8">Discharge HV before swap</text>
+    <text x="846" y="388" text-anchor="middle" fill="#bc4c00" font-size="8">AUDIO_FAULT_N P008 -&gt; off</text>
+    <text x="846" y="404" text-anchor="middle" fill="#57606a" font-size="8">Hot-unplug -&gt; immediate mute</text>
+    <text x="846" y="420" text-anchor="middle" fill="#57606a" font-size="8">R554 100k defaults to 3.5mm</text>
 
-    <line x1="936" y1="316" x2="972" y2="294" stroke="#3fb950" stroke-width="1.5" marker-end="url(#aGreen)"/>
-    <line x1="936" y1="382" x2="972" y2="404" stroke="#d29922" stroke-width="1.5" marker-end="url(#aAmber)"/>
+    <line x1="936" y1="314" x2="972" y2="292" stroke="#1a7f37" stroke-width="1.4" marker-end="url(#aGrn)"/>
+    <line x1="936" y1="380" x2="972" y2="402" stroke="#bc4c00" stroke-width="1.4" marker-end="url(#aWarm)"/>
 
     <!-- Output Jacks -->
-    <rect x="974" y="242" width="166" height="96" rx="8" fill="#161b22" stroke="#3fb950" stroke-width="1.3"/>
-    <text x="1057" y="263" text-anchor="middle" fill="#3fb950" font-size="10" font-weight="bold">SE 3.5 mm (J401)</text>
-    <text x="1057" y="280" text-anchor="middle" fill="#c9d1d9" font-size="9">CTIA TRRS | +/-5 V max</text>
-    <text x="1057" y="296" text-anchor="middle" fill="#f85149" font-size="8">HV rails HW/FW locked</text>
-    <text x="1057" y="312" text-anchor="middle" fill="#8b949e" font-size="8">Det: P009 (IRQ13-DS)</text>
-    <text x="1057" y="326" text-anchor="middle" fill="#8b949e" font-size="8">Moisture: AN003 (P003)</text>
+    <rect x="974" y="240" width="166" height="96" rx="8" fill="#fdfdfb" stroke="#1a7f37" stroke-width="1.3"/>
+    <text x="1057" y="261" text-anchor="middle" fill="#1a7f37" font-size="10" font-weight="bold">SE 3.5 mm (J401)</text>
+    <text x="1057" y="278" text-anchor="middle" fill="#1b1f24" font-size="9">CTIA TRRS | +/-5 V max</text>
+    <text x="1057" y="294" text-anchor="middle" fill="#bc4c00" font-size="8">HV rails HW/FW locked</text>
+    <text x="1057" y="310" text-anchor="middle" fill="#57606a" font-size="8">Det: P009 (IRQ13-DS)</text>
+    <text x="1057" y="324" text-anchor="middle" fill="#57606a" font-size="8">Moisture: AN003 (P003)</text>
 
-    <rect x="974" y="358" width="166" height="96" rx="8" fill="#161b22" stroke="#d29922" stroke-width="1.3"/>
-    <text x="1057" y="379" text-anchor="middle" fill="#d29922" font-size="10" font-weight="bold">BAL 4.4 mm (J402)</text>
-    <text x="1057" y="396" text-anchor="middle" fill="#c9d1d9" font-size="9">Pentaconn balanced</text>
-    <text x="1057" y="412" text-anchor="middle" fill="#d29922" font-size="8">+/-5 V, +/-8.5 V, +/-12 V</text>
-    <text x="1057" y="428" text-anchor="middle" fill="#8b949e" font-size="8">Det: P010 (IRQ14)</text>
-    <text x="1057" y="442" text-anchor="middle" fill="#8b949e" font-size="8">Moisture: AN007 (P007)</text>
+    <rect x="974" y="356" width="166" height="96" rx="8" fill="#fdfdfb" stroke="#bc4c00" stroke-width="1.3"/>
+    <text x="1057" y="377" text-anchor="middle" fill="#bc4c00" font-size="10" font-weight="bold">BAL 4.4 mm (J402)</text>
+    <text x="1057" y="394" text-anchor="middle" fill="#1b1f24" font-size="9">Pentaconn balanced</text>
+    <text x="1057" y="410" text-anchor="middle" fill="#bc4c00" font-size="8">+/-5 V, +/-8.5 V, +/-12 V</text>
+    <text x="1057" y="426" text-anchor="middle" fill="#57606a" font-size="8">Det: P010 (IRQ14)</text>
+    <text x="1057" y="440" text-anchor="middle" fill="#57606a" font-size="8">Moisture: AN007 (P007)</text>
 
     <!-- Band 3: Audio Capture Path -->
-    <rect x="20" y="510" width="1120" height="110" rx="8" fill="#161b22" stroke="#39c5cf" stroke-width="1.3"/>
-    <text x="36" y="531" fill="#39c5cf" font-size="11" font-weight="bold">Audio Capture Path -- TI TLV320ADC5120IRTER (120 dB DR, up to 768 kHz, U404 PCA9306 Isolated)</text>
+    <rect x="20" y="508" width="1120" height="110" rx="8" fill="none" stroke="#0969da" stroke-width="1.3"/>
+    <text x="36" y="529" fill="#0969da" font-size="11" font-weight="bold">Audio Capture Path -- TI TLV320ADC5120IRTER (120 dB DR, up to 768 kHz, U404 PCA9306 Isolated)</text>
 
-    <rect x="36" y="546" width="268" height="58" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="170" y="566" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">Analog Mic Inputs</text>
-    <text x="170" y="582" text-anchor="middle" fill="#c9d1d9" font-size="9">Onboard IM73A135 diff MEMS</text>
-    <text x="170" y="596" text-anchor="middle" fill="#8b949e" font-size="8">+ J401 3.5 mm CTIA TRRS headset mic</text>
+    <rect x="36" y="544" width="268" height="58" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="170" y="564" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">Analog Mic Inputs</text>
+    <text x="170" y="580" text-anchor="middle" fill="#1b1f24" font-size="9">Onboard IM73A135 diff MEMS</text>
+    <text x="170" y="594" text-anchor="middle" fill="#57606a" font-size="8">+ J401 3.5 mm CTIA TRRS headset mic</text>
 
-    <line x1="304" y1="575" x2="354" y2="575" stroke="#39c5cf" stroke-width="1.5" marker-end="url(#aCyan)"/>
+    <line x1="304" y1="573" x2="354" y2="573" stroke="#0969da" stroke-width="1.4" marker-end="url(#aAcc)"/>
 
-    <rect x="356" y="546" width="352" height="58" rx="5" fill="#0d1117" stroke="#39c5cf"/>
-    <text x="532" y="566" text-anchor="middle" fill="#39c5cf" font-size="10" font-weight="bold">TI TLV320ADC5120 (I2C_SENS @ 0x4E)</text>
-    <text x="532" y="582" text-anchor="middle" fill="#c9d1d9" font-size="9">2-Ch 120 dB ADC | U404 PCA9306 isolated</text>
-    <text x="532" y="596" text-anchor="middle" fill="#8b949e" font-size="8">AUDIO_ADC_INT_N (P908): CTIA button / fault IRQ</text>
+    <rect x="356" y="544" width="352" height="58" rx="5" fill="#fdfdfb" stroke="#0969da"/>
+    <text x="532" y="564" text-anchor="middle" fill="#0969da" font-size="10" font-weight="bold">TI TLV320ADC5120 (I2C_SENS @ 0x4E)</text>
+    <text x="532" y="580" text-anchor="middle" fill="#1b1f24" font-size="9">2-Ch 120 dB ADC | U404 PCA9306 isolated</text>
+    <text x="532" y="594" text-anchor="middle" fill="#57606a" font-size="8">AUDIO_ADC_INT_N (P908): CTIA button / fault IRQ</text>
 
-    <line x1="708" y1="575" x2="758" y2="575" stroke="#39c5cf" stroke-width="1.5" marker-end="url(#aCyan)"/>
+    <line x1="708" y1="573" x2="758" y2="573" stroke="#0969da" stroke-width="1.4" marker-end="url(#aAcc)"/>
 
-    <rect x="760" y="546" width="364" height="58" rx="5" fill="#0d1117" stroke="#30363d"/>
-    <text x="942" y="566" text-anchor="middle" fill="#e6edf3" font-size="10" font-weight="bold">RA8P1 I2S RX -&gt; CPU1 / CPU0</text>
-    <text x="942" y="582" text-anchor="middle" fill="#c9d1d9" font-size="9">Voice notes, CTIA inline controls, DSP meters</text>
-    <text x="942" y="596" text-anchor="middle" fill="#8b949e" font-size="8">+3V3_AUDIO_DIG rail (gated by AUDIO_DIG_EN P712)</text>
+    <rect x="760" y="544" width="364" height="58" rx="5" fill="#fdfdfb" stroke="#aeb4bb"/>
+    <text x="942" y="564" text-anchor="middle" fill="#1b1f24" font-size="10" font-weight="bold">RA8P1 I2S RX -&gt; CPU1 / CPU0</text>
+    <text x="942" y="580" text-anchor="middle" fill="#1b1f24" font-size="9">Voice notes, CTIA inline controls, DSP meters</text>
+    <text x="942" y="594" text-anchor="middle" fill="#57606a" font-size="8">+3V3_AUDIO_DIG rail (gated by AUDIO_DIG_EN P712)</text>
   </g>
 </svg>
